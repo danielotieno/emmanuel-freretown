@@ -33,8 +33,7 @@ const REFUSALS: Record<IssueFwoRefusal, string> = {
     "Record the highest FWO number ever issued first (FWO numbers, on the staff home page), so the suggestion can't reuse an old number (D30).",
   fwo_invalid: "Use digits only (BR-01).",
   fwo_held: "This FWO number already belongs to a member (BR-02). Issue another.",
-  fwo_in_open_registration:
-    "Another registration waiting for review has this FWO number (BR-03). Issue another.",
+  fwo_in_open_registration: "Another open registration has this FWO number (BR-03). Issue another.",
   fwo_issued_before:
     "This FWO number was issued before, to a registration since rejected or withdrawn. FWO numbers are never reused (D2). Issue another.",
   hbc_required: "Choose this member's HBC: they didn't know it when they registered (D49).",

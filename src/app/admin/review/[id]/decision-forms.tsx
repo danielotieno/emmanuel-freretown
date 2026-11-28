@@ -73,6 +73,7 @@ export function DecisionForms(props: {
             hidden={hidden}
             button="Withdraw"
             id="withdraw"
+            danger
           />
         </div>
       </section>
@@ -148,6 +149,7 @@ export function DecisionForms(props: {
           hidden={hidden}
           button="Withdraw"
           id="withdraw"
+          danger
         />
       </div>
     </section>

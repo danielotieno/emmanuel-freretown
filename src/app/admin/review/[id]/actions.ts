@@ -22,8 +22,8 @@ import {
 /**
  * The administrator's decisions on a registration (FR-4, #19), and withdrawing one (#123). Each
  * action checks the staff session and the Membership Administrator role first (CLAUDE.md rule 1;
- * a Super Administrator also qualifies). The registration module enforces the rest: the version the reviewer saw,
- * BR-10, BR-16 and the conflicts. Staff screens are English-only in Release 1 (NFR-5).
+ * a Super Administrator also qualifies). The registration module enforces the rest: the version
+ * the reviewer saw, BR-10, BR-16 and the conflicts. Staff screens are English-only in Release 1 (NFR-5).
  */
 
 export interface DecisionState {
@@ -47,11 +47,11 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   fwo_held:
     "This FWO number already belongs to a member. Reject this registration with a reason; if the member's details have changed, edit the member record instead (D33).",
   fwo_in_open_registration:
-    "Another registration waiting for review has this FWO number. Compare the two and reject the duplicate with a reason first (BR-03, D33).",
+    "Another open registration, waiting for review or for a correction, has this FWO number. Compare the two and reject or withdraw the duplicate with a reason first (BR-03, D33).",
   phone_held:
     "This phone number belongs to another member. Call both people to agree who keeps it (D28), have the registration corrected, then approve.",
   phone_in_open_registration:
-    "Another open registration has this phone number. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone) or rejected, then approve.",
+    "Another open registration has this phone number. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone), rejected or withdrawn, then approve.",
   units: "The HBC or a department on this registration has been deactivated. Ask for a correction.",
 };
 

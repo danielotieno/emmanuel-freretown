@@ -244,7 +244,7 @@ export interface RegistrationForReview {
   live: {
     fwoHeldByMember: boolean;
     phoneHeldByMember: boolean;
-    /** References of other open registrations with this FWO (BR-03): reject the duplicate. */
+    /** Other open registrations with this FWO (BR-03): reject or withdraw the duplicate. */
     fwoInOpenRegistrations: string[];
     /**
      * References of other open registrations with this phone (BR-06, #158): call both people

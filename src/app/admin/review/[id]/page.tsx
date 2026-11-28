@@ -124,7 +124,7 @@ export default async function ReviewRegistrationPage({
   }
   if (reg.live.fwoInOpenRegistrations.length > 0) {
     blocks.push(
-      `Another registration waiting for review has this FWO number: ${reg.live.fwoInOpenRegistrations.join(", ")}. Compare them and reject the duplicate with a reason first (BR-03, D33).`,
+      `Another open registration, waiting for review or for a correction, has this FWO number: ${reg.live.fwoInOpenRegistrations.join(", ")}. Compare them and reject or withdraw the duplicate with a reason first (BR-03, D33).`,
     );
   }
   if (reg.live.phoneHeldByMember) {
@@ -134,7 +134,7 @@ export default async function ReviewRegistrationPage({
   }
   if (reg.live.phoneInOpenRegistrations.length > 0) {
     blocks.push(
-      `Another open registration has this phone number: ${reg.live.phoneInOpenRegistrations.join(", ")}. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone) or rejected (BR-06).`,
+      `Another open registration has this phone number: ${reg.live.phoneInOpenRegistrations.join(", ")}. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone), rejected or withdrawn (BR-06).`,
     );
   }
 

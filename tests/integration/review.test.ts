@@ -630,8 +630,9 @@ describe("withdrawRegistration (requirements §6, #123)", () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const id = await registered(tx);
-      await expect(withdraw(tx, id, "  ")).rejects.toThrow();
-      await expect(withdraw(tx, id, "x".repeat(501))).rejects.toThrow();
+      const invalid = { name: "SafeError", code: "invalid_reason" };
+      await expect(withdraw(tx, id, "  ")).rejects.toMatchObject(invalid);
+      await expect(withdraw(tx, id, "x".repeat(501))).rejects.toMatchObject(invalid);
     });
   });
 
@@ -715,6 +716,21 @@ describe("withdrawRegistration (requirements §6, #123)", () => {
 
       expect((await withdraw(tx, stuck, "Duplicate; member never came back")).ok).toBe(true);
       expect((await approve(tx, holder)).ok).toBe(true);
+    });
+  });
+
+  it("frees the phone of a registration whose member never came back (BR-06, #123)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const stuck = await registered(tx, { phone: "0700 009 400" });
+      const keeper = await registered(tx, { phone: "0700 009 400" });
+      await askForCorrection(tx, stuck);
+      expect(await approve(tx, keeper)).toEqual({
+        ok: false,
+        reason: "phone_in_open_registration",
+      });
+      expect((await withdraw(tx, stuck, "Agreed the other person keeps the phone")).ok).toBe(true);
+      expect((await approve(tx, keeper)).ok).toBe(true);
     });
   });
 
