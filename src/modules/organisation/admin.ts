@@ -4,8 +4,9 @@ import { department, hbc } from "../../db/schema";
 import * as audit from "../audit";
 
 /**
- * Reference data administration (FR-9, #23): Membership Administrators add, rename, reorder,
- * deactivate and reactivate HBCs and departments. A unit is never deleted: registrations,
+ * Reference data administration (FR-9, #23): Membership Administrators rename, reorder,
+ * deactivate and reactivate HBCs and departments. None is added here: the parish's list is fixed
+ * (D63), and a new one would come by a reviewed migration. A unit is never deleted: registrations,
  * members and the audit log refer to it, and a rename keeps its id, so history keeps pointing at
  * it (requirements §4). Every change writes its audit entry in the same transaction (rule 4).
  * Callers check for a Membership Administrator first (CLAUDE.md rule 1).

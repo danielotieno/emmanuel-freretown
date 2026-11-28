@@ -3,7 +3,10 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { removeTestRegistration } from "../../scripts/remove-test-registration";
+import {
+  describeRegistration,
+  removeTestRegistration,
+} from "../../scripts/remove-test-registration";
 import { schema, type Transaction } from "../../src/db";
 import {
   approveRegistration,
@@ -93,6 +96,17 @@ describe("removing a test registration", () => {
         sql`SELECT id FROM member WHERE source_registration_id = ${reg.registrationId}`,
       );
       const memberId = before[0]!.id;
+      // A tester who registered online also left a code challenge for their phone.
+      await tx.execute(sql`
+        INSERT INTO phone_challenge (phone_e164, purpose, code_hash, expires_at)
+        VALUES (${PHONE}, 'REGISTRATION', 'test-hash', now() + interval '5 minutes')`);
+      const { rows: challenges } = await tx.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM phone_challenge WHERE phone_e164 = ${PHONE}`,
+      );
+      expect(challenges[0]!.n).toBe(1);
+      expect(await asOwner(tx, () => describeRegistration(client, reg.reference))).toMatch(
+        /^status APPROVED, registered at the desk, received \d{2} \w{3} \d{4}, a member was approved/,
+      );
       expect(await traces(tx, reg.registrationId)).toBeGreaterThan(5);
 
       const removed = await asOwner(tx, () => removeTestRegistration(client, reg.reference));
@@ -130,10 +144,10 @@ describe("removing a test registration", () => {
   });
 
   it("changes nothing for a reference that isn't one or that no registration has", async () => {
-    await rolledBack(db, async (tx) => {
+    await rolledBack(db, async () => {
       await expect(removeTestRegistration(client, "REG-22222")).rejects.toThrow(/No registration/);
       await expect(removeTestRegistration(client, "0700 000 000")).rejects.toThrow(/reference/);
-      expect(tx).toBeDefined();
+      expect(await describeRegistration(client, "REG-22222")).toBeNull();
     });
   });
 
@@ -144,7 +158,7 @@ describe("removing a test registration", () => {
       // As app_runtime (no asOwner): the first delete it may not make stops it.
       await expect(
         tx.transaction(() => removeTestRegistration(client, reg.reference)),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/permission denied/);
     });
   });
 });

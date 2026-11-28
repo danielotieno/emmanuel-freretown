@@ -13,7 +13,7 @@ export interface MembershipOverview {
   joinedThisWeek: number;
   /** Active members with no personal phone (BR-06): they can't receive an SMS. */
   withoutPhone: number;
-  /** Active members who declared no department at all. */
+  /** Active members in no active department, so in no row of `byDepartment`. */
   withoutDepartment: number;
   /**
    * Active members in each active HBC, the largest first; an HBC with none is included. A member
@@ -50,6 +50,7 @@ export async function membershipOverview(db: DbOrTx): Promise<MembershipOverview
                count(*) FILTER (WHERE status = 'ACTIVE' AND phone_e164 IS NULL)::int AS without_phone,
                count(*) FILTER (WHERE status = 'ACTIVE' AND NOT EXISTS (
                  SELECT 1 FROM department_membership dm
+                   JOIN department d ON d.id = dm.department_id AND d.is_active
                   WHERE dm.member_id = member.id AND dm.valid_to IS NULL))::int AS without_department
           FROM member`),
     ),

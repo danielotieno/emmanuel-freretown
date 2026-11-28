@@ -63,9 +63,13 @@ export function jobQueue(env: Record<string, unknown>): JobQueue {
 
 /**
  * The public site's hostname for this request, for the last line of an OTP SMS (the member's
- * phone then fills the code into this page); undefined on a host that isn't the public site.
+ * phone then fills the code into this page, D65); undefined on a host that isn't the public
+ * site, and wherever `OTP_SMS_FILL_LINE` isn't "1". The line adds `@`, `#` and a line break to
+ * the one SMS nobody can register without, so each environment turns it on only once a real
+ * code has arrived intact there, and can turn it off again without a deploy of new code.
  */
 export async function webOtpHost(): Promise<string | undefined> {
+  if (text(await getEnv(), "OTP_SMS_FILL_LINE") !== "1") return undefined;
   return publicHostname((await headers()).get("host"));
 }
 

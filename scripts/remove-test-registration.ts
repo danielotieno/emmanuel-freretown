@@ -7,7 +7,8 @@
  * The application can't do this, by design: its database login may not delete a registration, a
  * decision or an audit entry. So it runs on a trusted machine with the owner's connection string,
  * names the registration by its reference (never by a name or a phone number, which would stay
- * in the shell's history), and asks for the reference a second time before it does anything:
+ * in the shell's history), shows what it found (status, channel, date, whether a member was
+ * approved from it) and asks for the reference a second time before it does anything:
  *
  *   DATABASE_URL=<owner connection string> pnpm testing:remove-registration --reference REG-7K3M9
  *
@@ -109,6 +110,38 @@ export async function removeTestRegistration(
   return { registrationId, member: memberIds.length > 0 };
 }
 
+/**
+ * The registration in a line for the person about to remove it: its status, how it was made, the
+ * day it was received (in Nairobi) and whether a member was approved from it. Never a name, a
+ * phone number or an FWO number. Null when no registration has the reference.
+ */
+export async function describeRegistration(
+  client: ClientBase,
+  reference: string,
+): Promise<string | null> {
+  if (!REFERENCE.test(reference)) return null;
+  const { rows } = await client.query<{
+    status: string;
+    channel: string;
+    received: string;
+    member: boolean;
+  }>(
+    `SELECT r.status, r.channel,
+            to_char(r.created_at AT TIME ZONE 'Africa/Nairobi', 'DD Mon YYYY') AS received,
+            EXISTS (SELECT 1 FROM member m WHERE m.source_registration_id = r.id) AS member
+       FROM registration r WHERE r.reference = $1`,
+    [reference],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return [
+    `status ${r.status}`,
+    r.channel === "SELF" ? "registered online" : "registered at the desk",
+    `received ${r.received}`,
+    r.member ? "a member was approved from it and goes too" : "no member was approved from it",
+  ].join(", ");
+}
+
 function argument(flag: string): string {
   const i = process.argv.indexOf(flag);
   const value = i >= 0 ? process.argv[i + 1] : undefined;
@@ -142,20 +175,25 @@ async function main(): Promise<void> {
       `${target.hostname}.\nThis deletes it and any member approved from it, and can't be undone.\n` +
       "Use it for test registrations only, never for a real member's record.\n",
   );
-  if ((await ask("Type the reference again to confirm: ")).toUpperCase() !== reference) {
-    throw new Error("The references don't match. Nothing was removed.");
-  }
-
   const client = new Client({ connectionString: ownerUrl });
   await client.connect();
   let removed: Removed;
   try {
+    // What is about to go, with nothing personal, so a wrong reference is caught before it is.
+    const facts = await describeRegistration(client, reference);
+    if (!facts) throw new Error("No registration has that reference. Nothing was removed.");
+    process.stderr.write(`It is: ${facts}.\n`);
+    if ((await ask("Type the reference again to confirm: ")).toUpperCase() !== reference) {
+      throw new Error("The references don't match. Nothing was removed.");
+    }
     await client.query("BEGIN");
-    removed = await removeTestRegistration(client, reference);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
+    try {
+      removed = await removeTestRegistration(client, reference);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   } finally {
     await client.end();
   }

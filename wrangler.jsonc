@@ -63,6 +63,10 @@
       // (environments.md §5); without it every staff request is refused.
       "vars": {
         "SENTRY_ENVIRONMENT": "staging",
+        // The OTP SMS's last line, which lets a phone fill the code in (D65). On here to test it
+        // with real SMS; production gets it once codes have arrived intact on Safaricom and
+        // Airtel (environments.md §6).
+        "OTP_SMS_FILL_LINE": "1",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGSxdHaXpQTNGov4",
         "CF_ACCESS_TEAM_DOMAIN": "ack-emmanuel.cloudflareaccess.com",
       },
