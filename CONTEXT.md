@@ -45,7 +45,9 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Registration Officer** | Captures assisted registrations; cannot approve |
 | **Membership Administrator** | Reviews and approves registrations; edits member records. Cannot approve a registration they captured |
 | **Super Administrator** | Manages staff accounts and roles. Not the Secretary or a Warden |
-| **Election Committee Member** | Release 2. Prints department and HBC lists for the leader or chairperson to sign, and enters roster confirmations and list checks (D62). HBC chairpersons, department leaders, Patrons and Matrons have no account |
+| **Election Committee Member** | Release 2. Prints department and HBC lists for the leader or chairperson to sign, and enters roster confirmations and list checks (D62). Never a candidate in any election. HBC chairpersons, department leaders, Patrons and Matrons have no account |
+| **Chairperson for all HBCs** | One person over every HBC. Checks and signs an HBC's list when that HBC's own chairperson is standing (D62). No account |
+| **Patron / Matron** | A department's Patron or Matron. Signs the department's list when its leader is standing (D62). No account |
 
 ## Elections (Release 2)
 
