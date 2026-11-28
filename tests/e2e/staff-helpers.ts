@@ -4,6 +4,7 @@ import { expect as baseExpect, type BrowserContext, type Page } from "@playwrigh
 import { hashPassword } from "better-auth/crypto";
 import { Client } from "pg";
 import en from "../../messages/en.json" with { type: "json" };
+import { sendClientIp } from "./client-ip";
 import { waitForStillness } from "./motion";
 
 // Shared by the staff-portal journeys (desk.spec.ts, review.spec.ts): synthetic staff users
@@ -31,14 +32,10 @@ export function randomDigits(count: number): string {
 
 /**
  * For each test: Chromium only (admin.localhost resolves in Chromium alone), its own client IP
- * and English. Locally there is no Cloudflare in front, so the app trusts CF-Connecting-IP as
- * the client IP: each page gets its own, so sign-in rate limits never make reruns flaky.
+ * (client-ip.ts) and English, so sign-in rate limits count per test and never make runs flaky.
  */
 export async function preparePage(page: Page, context: BrowserContext): Promise<void> {
-  const ip = `198.51.${randomDigits(2)}.${randomDigits(2)}`;
-  await page.route(/^http:\/\/admin\.localhost(:\d+)?\//, (route) =>
-    route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
-  );
+  await sendClientIp(page, /^http:\/\/admin\.localhost(:\d+)?\//);
   await context.addCookies([
     { name: "PARAGLIDE_LOCALE", value: "en", url: "http://admin.localhost" },
   ]);
