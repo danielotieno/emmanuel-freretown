@@ -29,6 +29,7 @@ const DONE_MESSAGES: Record<string, string> = {
   approved: "Approved. The member record was created.",
   rejected: "Rejected.",
   correction: "Correction requested.",
+  withdrawn: "Withdrawn.",
 };
 
 type Search = Record<string, string | string[] | undefined>;

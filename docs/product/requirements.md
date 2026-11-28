@@ -90,7 +90,7 @@ Establish an accurate, verified register of adult members of ACK Emmanuel Freret
 |---|---|---|
 | Public visitor | Submit a self-registration; check own status after OTP | See any other person's data |
 | Registration Officer | Submit assisted registrations; submit corrections when asked | Approve or reject; edit approved members; export |
-| Membership Administrator | Review, approve, reject, request correction; edit member records; manage HBCs and departments; one logged CSV export | Approve a registration they personally captured (BR-10); manage staff accounts |
+| Membership Administrator | Review, approve, reject, request correction, withdraw (#123); edit member records; manage HBCs and departments; one logged CSV export | Approve a registration they personally captured (BR-10); manage staff accounts |
 | Super Administrator | Manage staff accounts and role assignments; everything an administrator can do | Bypass the audit log |
 
 HBC Coordinator and Department Coordinator roles, once deferred to Release 2, are not planned: HBC chairpersons and department leaders get no account, and an Election Committee Member acts on their signed lists (D62).
@@ -183,6 +183,7 @@ A signed-in Registration Officer captures the same fields as FR-1, plus the veri
 The Membership Administrator sees submitted registrations, oldest first, each with its HBC and declared departments, filterable by HBC, department, channel, flag (FWO conflict BR-03, phone conflict BR-06, new member BR-16) and event.
 
 - The administrator can approve, reject (reason required), or request correction (reason required, visible to staff).
+- The administrator can withdraw a registration waiting for review or for a correction (reason required, visible to staff; no SMS), for example when the member asks to, or never comes back for a correction. A withdrawn registration no longer counts as open (BR-03, BR-06), and its details are redacted 12 months later, as a rejected one's are (BR-14) (#123).
 - Approving creates the member record, with HBC and declared departments, in a single transaction.
 - Given an FWO collision, approval is blocked until the administrator resolves it by rejecting the registration with a reason. If the existing member's details have changed, the administrator edits the member record (FR-6). There is no linking in Release 1 (D33).
 - Given a phone conflict (BR-06), approval is blocked until the administrator resolves it (D28). Script: call the existing member and the registrant; confirm who uses the phone day to day; explain that each member needs a number of their own to vote online; agree who keeps the number; the other gives a number of their own or is recorded with no personal phone and votes in person. The administrator then records the correction and approves.
@@ -204,7 +205,7 @@ The Membership Administrator sees submitted registrations, oldest first, each wi
 
 A public page where a person enters a phone number and their FWO number or registration reference (D24) and verifies an OTP.
 
-- Given a match on both, the page shows one of: "Received — waiting for approval", "Please contact the church office about your registration" (correction requested or rejected), "Registered member" (approved, or imported (D47), and active).
+- Given a match on both, the page shows one of: "Received — waiting for approval", "Please contact the church office about your registration" (correction requested, rejected or withdrawn), "Registered member" (approved, or imported (D47), and active).
 - For "Received" and "Registered member", the page also shows the full name and the HBC on record (D48), with the message: "If your name or HBC is wrong, please tell the church office or the desk at your AGM." A new member whose HBC is not set yet (D49) sees that the Church Secretary will set it.
 - Given any non-match, or a member record that is inactive, deceased or transferred, the page shows the same response: "We couldn't find a record matching these details. If you have not registered yet, please register. Otherwise, please contact the church office." with a link to `/registration`.
 - When both a member and a registration match, the member record is shown (for example, an imported member whose duplicate registration was rejected).

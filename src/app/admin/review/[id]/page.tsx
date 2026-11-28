@@ -304,7 +304,7 @@ export default async function ReviewRegistrationPage({
         version={reg.version}
         approvalBlocks={blocks}
         hasPhone={!details.noPersonalPhone}
-        open={reg.status === "SUBMITTED"}
+        status={reg.status}
         statusName={STATUS_NAMES[reg.status]}
       />
 

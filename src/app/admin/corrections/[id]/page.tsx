@@ -11,6 +11,7 @@ import { openRegistrationForCorrection, PRIVACY_NOTICE_VERSION } from "@/modules
 import { formatDateTime } from "../../review/format";
 import { RevisionList } from "../../review/revisions";
 import { CorrectionForm } from "./correction-form";
+import { rolesOf } from "../../_components/roles";
 import { StaffShell } from "../../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Correction · Staff" };
@@ -104,6 +105,19 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
         hbcs={hbcs}
         departments={departments}
       />
+
+      {rolesOf(staff).reviewer && (
+        <p className="mt-8 text-ink-muted">
+          The member asked to withdraw, or isn&apos;t coming back?{" "}
+          <Link
+            href={`/review/${reg.id}`}
+            className="text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-brand hover:decoration-brand"
+          >
+            Withdraw the registration
+          </Link>{" "}
+          from its review page.
+        </p>
+      )}
     </StaffShell>
   );
 }

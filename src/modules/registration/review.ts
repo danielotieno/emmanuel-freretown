@@ -29,8 +29,9 @@ import { openRegistrationsWithFwo, openRegistrationsWithPhone } from "./intake";
 
 /**
  * The review queue and the administrator's decisions (FR-4): approve, reject, request a
- * correction. Callers check the Membership Administrator role first (CLAUDE.md rule 1); these
- * functions enforce everything about the registration itself.
+ * correction, and withdraw (requirements §6, #123). Callers check the Membership Administrator
+ * role first (CLAUDE.md rule 1); these functions enforce everything about the registration
+ * itself.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -498,11 +499,18 @@ class Refused extends Error {
   }
 }
 
+type OpenStatus = "SUBMITTED" | "CORRECTION_REQUESTED";
+
 /**
- * Locks the registration and checks it is still the one the reviewer saw: SUBMITTED, at the
- * same version. The row lock makes a concurrent decision wait, then fail as `stale`.
+ * Locks the registration and checks it is still the one the reviewer saw: in one of `from`
+ * (SUBMITTED unless said otherwise), at the same version. The row lock makes a concurrent
+ * decision or correction wait, then fail as `stale`.
  */
-async function lockForDecision(tx: Transaction, decision: Decision) {
+async function lockForDecision(
+  tx: Transaction,
+  decision: Decision,
+  from: readonly OpenStatus[] = ["SUBMITTED"],
+) {
   if (!UUID.test(decision.registrationId)) throw new Refused("not_found");
   const [row] = await tx
     .select({
@@ -517,8 +525,10 @@ async function lockForDecision(tx: Transaction, decision: Decision) {
     .where(eq(registration.id, decision.registrationId))
     .for("update");
   if (!row) throw new Refused("not_found");
-  if (row.status !== "SUBMITTED" || row.version !== decision.version) throw new Refused("stale");
-  return row;
+  if (!(from as readonly string[]).includes(row.status) || row.version !== decision.version) {
+    throw new Refused("stale");
+  }
+  return { ...row, status: row.status as OpenStatus };
 }
 
 /** Moves the registration on, by version, and records the decision. */
@@ -526,8 +536,8 @@ async function decide(
   tx: Transaction,
   decision: Decision,
   change: {
-    status: "APPROVED" | "REJECTED" | "CORRECTION_REQUESTED";
-    action: "APPROVE" | "REJECT" | "REQUEST_CORRECTION";
+    status: "APPROVED" | "REJECTED" | "CORRECTION_REQUESTED" | "WITHDRAWN";
+    action: "APPROVE" | "REJECT" | "REQUEST_CORRECTION" | "WITHDRAW";
     reason: string | null;
     memberId?: string;
   },
@@ -742,5 +752,36 @@ export async function requestCorrection(
         })
       : null;
     return { ok: true, smsId };
+  });
+}
+
+/**
+ * Withdraws a registration (requirements §6, #123) with the administrator's reason: one waiting
+ * for review (SUBMITTED) or for a correction (CORRECTION_REQUESTED), at the version the
+ * administrator saw. The registration WITHDRAWN, the decision and an audit entry, in one
+ * transaction. No SMS (FR-8 lists none).
+ *
+ * It is the way out for a registration whose member never comes back for a correction: it stops
+ * counting as open (BR-03, BR-06), so a duplicate's other registration can be approved, and
+ * retention removes its details 12 months later (BR-14), as for a rejected one.
+ */
+export async function withdrawRegistration(
+  db: DbOrTx,
+  decision: Decision & { reason: string },
+): Promise<DecisionResult> {
+  const reason = validReason(decision.reason);
+  return run(db, async (tx) => {
+    const reg = await lockForDecision(tx, decision, ["SUBMITTED", "CORRECTION_REQUESTED"]);
+    await decide(tx, decision, { status: "WITHDRAWN", action: "WITHDRAW", reason });
+    await audit.write(tx, {
+      actor: decision.actor,
+      action: "registration.withdraw",
+      entityType: "registration",
+      entityId: decision.registrationId,
+      before: { status: reg.status },
+      after: { status: "WITHDRAWN", reason },
+      requestId: decision.requestId,
+    });
+    return { ok: true, smsId: null };
   });
 }

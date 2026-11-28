@@ -14,14 +14,15 @@ import {
   checkReason,
   rejectRegistration,
   requestCorrection,
+  withdrawRegistration,
   type DecisionRefusal,
   type DecisionResult,
 } from "@/modules/registration";
 
 /**
- * The administrator's decisions on a registration (FR-4, #19). Each action checks the staff
- * session and the Membership Administrator role first (CLAUDE.md rule 1; a Super Administrator
- * also qualifies). The registration module enforces the rest: the version the reviewer saw,
+ * The administrator's decisions on a registration (FR-4, #19), and withdrawing one (#123). Each
+ * action checks the staff session and the Membership Administrator role first (CLAUDE.md rule 1;
+ * a Super Administrator also qualifies). The registration module enforces the rest: the version the reviewer saw,
  * BR-10, BR-16 and the conflicts. Staff screens are English-only in Release 1 (NFR-5).
  */
 
@@ -54,7 +55,12 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   units: "The HBC or a department on this registration has been deactivated. Ask for a correction.",
 };
 
-const DONE = { approve: "approved", reject: "rejected", correction: "correction" } as const;
+const DONE = {
+  approve: "approved",
+  reject: "rejected",
+  correction: "correction",
+  withdraw: "withdrawn",
+} as const;
 
 function readDecision(form: FormData) {
   const id = form.get("registrationId");
@@ -142,4 +148,17 @@ export async function correctionAction(_: DecisionState, form: FormData): Promis
     requestId: await requestIdOf(),
   });
   return finish(result, "correction");
+}
+
+export async function withdrawAction(_: DecisionState, form: FormData): Promise<DecisionState> {
+  const staff = await requireStaff("MEMBERSHIP_ADMIN");
+  const reason = reasonOf(form);
+  if (!reason.ok) return { reasonError: reason.message };
+  const result = await withdrawRegistration(await getDb(), {
+    ...readDecision(form),
+    reason: reason.value,
+    actor: { type: "STAFF", userId: staff.userId },
+    requestId: await requestIdOf(),
+  });
+  return finish(result, "withdraw");
 }
