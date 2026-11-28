@@ -25,7 +25,7 @@ How to set up and maintain staging and production (issue #6, ADR 0002 and its am
   - **Owner** (`neondb_owner`, or `postgres` locally): runs migrations only. Its connection string is the `DATABASE_URL` used by `pnpm db:migrate` and, later, the deploy pipeline (#7).
   - **App login** (`ack_app`): a member of `app_runtime` that owns nothing (database-design.md §4). Hyperdrive and local development use this one, so a missing grant fails in development, not in production.
 - Hyperdrive caching is **disabled** for every config. The registry must never serve a stale status or a stale "already voted".
-- **One deliberate cache (#88):** the homepage's list of active HBCs (ids and names, no personal data) is held in Cloudflare's Cache API for 6 hours in each Cloudflare data centre, under `https://<host>/_cache/hbcs-active/v1`, so bot traffic doesn't keep Neon awake. Registration and the status check are never cached. After an administrator adds, renames or retires an HBC, the homepage can show the old list for up to 6 hours. To refresh it everywhere, purge that URL in the Cloudflare dashboard (Caching → Configuration → Custom Purge), or deploy with the key's version bumped (`v1` → `v2` in `src/app/(public)/page.tsx`), or wait.
+- **One deliberate cache (#88):** the homepage's list of active HBCs (ids and names, no personal data) is held in Cloudflare's Cache API for 6 hours in each Cloudflare data centre, under `https://<host>/_cache/hbcs-active/v1`, so bot traffic doesn't keep Neon awake. Registration and the status check are never cached. After an administrator renames or retires an HBC, the homepage can show the old list for up to 6 hours. To refresh it everywhere, purge that URL in the Cloudflare dashboard (Caching → Configuration → Custom Purge), or deploy with the key's version bumped (`v1` → `v2` in `src/app/(public)/page.tsx`), or wait.
 - Connection strings and secrets live in Cloudflare, GitHub Actions secrets or a local `.env` / `.dev.vars`. Never in the repository, an issue or a chat.
 
 ## 1. Neon projects
@@ -135,6 +135,8 @@ Plain variables (not secret): `TURNSTILE_SITE_KEY` (#16), the widget's public si
 
 Use different values in each environment. The deploy pipeline's own secrets (Cloudflare API token, owner `DATABASE_URL` per environment for migrations) are GitHub Actions secrets, set up in #7.
 
+**The OTP SMS's fill line (D65).** `OTP_SMS_FILL_LINE` is a plain variable in `wrangler.jsonc`, not a secret. When it is `"1"`, the code SMS sent from self-registration and the status check ends with `@<site hostname> #<code>`, which lets the member's phone fill the code in. It is on for staging and absent, so off, for production. Before adding it to production's `vars`: on staging, ask for a code on a Safaricom number and on an Airtel number, in English, and check that the SMS arrives, that its last two lines are intact, and that Android Chrome offers to fill the code in. Staging's hostname is longer, so a Kiswahili code there is a two-part SMS (163 characters); on the production host both languages fit in one (145 and 155). If codes stop arriving after it is turned on, remove the variable and deploy: nothing else depends on it.
+
 ## 7. Job queues
 
 The Worker consumes and produces a Cloudflare Queue for background job retries (`database-design.md` §6, #10). Bindings aren't inherited, so each environment names its own queue in `wrangler.jsonc`, and the queue must exist before a Worker bound to it can deploy. Create both once:
@@ -170,3 +172,21 @@ Give `--email` exactly the address the person signs in to Cloudflare Access with
 Every other staff member is added by a Super Administrator at `/staff` (#91, D59), never with this script. Add their email to the environment's Cloudflare Access allow-list too; the portal shows a temporary password once, to hand over in person or by phone call. Ask the second Super Administrator (D40) to reset your own authenticator app or password.
 
 Locally, `pnpm dev` serves the staff portal on `http://admin.localhost:3000`; put a `BETTER_AUTH_SECRET` in `.dev.vars` first.
+
+## 9. Removing a test registration
+
+For testing only (D66): a reviewer or staff member has registered to try the system and wants to register again with the same phone or FWO number. The application can't delete a registration or a member, by design, so this runs on a trusted machine with the owner's connection string. It names the registration by its reference, the `REG-…` the tester saw on screen and by SMS, never by a name or a phone number:
+
+```bash
+DATABASE_URL='<owner connection string, direct endpoint>' pnpm testing:remove-registration --reference REG-XXXXX
+```
+
+The script ignores `.env` and prints the database host. Before it asks you to type the reference again, it shows what it found, with nothing personal: the registration's status, how it was made (online or at the desk), the day it was received, and whether a member was approved from it. Check those against what the tester told you. The audit entry names no person: the removal is made by whoever holds the owner's connection string, which is the technical lead alone. In one transaction it deletes the registration with its revisions, departments, decisions and verification evidence, the SMS queued about it, the phone challenges of its phone numbers, and, if it was approved, the member created from it with their HBC and department history. The audit entries about them stay, with their values blanked, and one entry (`registration.remove_test`) records the removal. It can't be undone.
+
+What it leaves:
+
+- The rate-limit counters. They hold no readable phone number and empty within the hour, so a tester who has just asked for three codes waits up to an hour before the next.
+- An FWO number issued to a test new member. The highest-issued setting is not rolled back, so that number is not suggested again; the Church Secretary may still enter it by hand for someone else.
+- A "shares an FWO number" or "shares a phone" flag on another registration that was flagged because of the removed one. Reject or correct that one as usual, or remove it too if it is also a test.
+
+Never use it for a real member's record. A member who has died or moved away is marked so on their record (FR-6), and their details are removed a year later (D45). Once registration is open to members, think twice before running it against production at all: check the reference with the tester first.

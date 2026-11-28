@@ -165,7 +165,7 @@ export function EnrolForm() {
           />
         </div>
         {errorBox}
-        <button type="submit" className="btn-primary" disabled={pending}>
+        <button type="submit" className="btn-save" disabled={pending}>
           Finish setting up
         </button>
       </section>

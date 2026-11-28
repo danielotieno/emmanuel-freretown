@@ -1,10 +1,12 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { getDb } from "@/app/_lib/db";
 import { requireStaff } from "@/app/_lib/staff";
 import { CheckIcon, ChevronIcon } from "@/components/icons";
-import { listActiveHbcs, unitNames } from "@/modules/organisation";
+import { Badge } from "@/components/ui/badge";
+import { listActiveDepartments, listActiveHbcs, unitNames } from "@/modules/organisation";
 import {
   listQueueEvents,
   listReviewQueue,
@@ -42,6 +44,7 @@ function filtersOf(search: Search): QueueFilters {
   const flag = one(search, "flag");
   return {
     hbcId: one(search, "hbc"),
+    departmentId: one(search, "department"),
     channel: channel === "SELF" || channel === "ASSISTED" ? channel : undefined,
     flag: (QUEUE_FLAGS as readonly string[]).includes(flag ?? "") ? (flag as QueueFlag) : undefined,
     eventLabel: one(search, "event"),
@@ -58,9 +61,10 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
   const search = await searchParams;
   const filters = filtersOf(search);
   const db = await getDb();
-  const [{ items, total }, hbcs, events, units] = await Promise.all([
+  const [{ items, total }, hbcs, departments, events, units] = await Promise.all([
     listReviewQueue(db, filters),
     listActiveHbcs(db),
+    listActiveDepartments(db),
     listQueueEvents(db),
     unitNames(db),
   ]);
@@ -70,7 +74,9 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
   return (
     <StaffShell staff={staff} current="review">
       <h1 className="text-title">Review queue</h1>
-      <p className="mt-2 text-ink-muted">Registrations waiting for a decision, oldest first.</p>
+      <p className="mt-2 text-ink-muted">
+        Registrations waiting for a decision, oldest first. Open one to see its details and decide.
+      </p>
 
       {done && (
         <p role="status" className="mt-6 flex gap-3 rounded-xl bg-mist p-4">
@@ -79,12 +85,20 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
         </p>
       )}
 
-      <form method="get" className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+      <form method="get" className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:items-end">
         <Select label="HBC" name="hbc" value={filters.hbcId}>
           <option value="">All HBCs</option>
           {hbcs.map((h) => (
             <option key={h.id} value={h.id}>
               {h.name}
+            </option>
+          ))}
+        </Select>
+        <Select label="Department" name="department" value={filters.departmentId}>
+          <option value="">All departments</option>
+          {departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
             </option>
           ))}
         </Select>
@@ -132,31 +146,70 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
       </p>
 
       {items.length > 0 && (
-        <ul className="in-card mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-paper text-card">
-          {items.map((item) => (
-            <li key={item.id}>
-              <Link
-                href={`/review/${item.id}`}
-                className="grid gap-1 px-5 py-4 hover:bg-mist sm:grid-cols-12 sm:items-center sm:gap-4"
-              >
-                <span className="text-brand tabular-nums sm:col-span-2">{item.reference}</span>
-                <span className="sm:col-span-3">{item.fullName}</span>
-                <span className="text-ink-muted sm:col-span-2">
-                  {item.hbcId ? units.hbcs.get(item.hbcId) : "HBC to be set"}
-                </span>
-                <span className="text-small text-ink-muted sm:col-span-3">
-                  {item.channel === "SELF" ? "Self" : `Assisted · ${item.eventLabel ?? ""}`}
-                  <span className="block">{formatDateTime(item.submittedAt)}</span>
-                </span>
-                <span className="flex flex-wrap gap-1.5 sm:col-span-2">
-                  {item.fwoConflict && <Tag>{FLAG_NAMES.FWO_CONFLICT}</Tag>}
-                  {item.phoneConflict && <Tag>{FLAG_NAMES.PHONE_CONFLICT}</Tag>}
-                  {item.isNewMember && <Tag>{FLAG_NAMES.NEW_MEMBER}</Tag>}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div className="in-card mt-3 overflow-hidden rounded-2xl border border-line bg-paper text-card">
+          {/* Column names for the rows below, on screens wide enough to hold them in a line. */}
+          <div
+            aria-hidden="true"
+            className="hidden grid-cols-12 gap-4 border-b border-line bg-cloud px-5 py-2.5 text-xs font-medium text-ink-muted lg:grid"
+          >
+            <span className="col-span-2">Reference</span>
+            <span className="col-span-3">Name</span>
+            <span className="col-span-3">HBC and departments</span>
+            <span className="col-span-2">Received</span>
+          </div>
+          <ul className="divide-y divide-line">
+            {items.map((item) => {
+              const names = item.departmentIds
+                .map((id) => units.departments.get(id))
+                .filter((name): name is string => !!name)
+                .sort((a, b) => a.localeCompare(b));
+              return (
+                <li key={item.id}>
+                  <Link
+                    href={`/review/${item.id}`}
+                    className="grid gap-x-4 gap-y-1.5 px-5 py-4 text-ink no-underline transition-colors hover:bg-mist lg:grid-cols-12 lg:items-center"
+                  >
+                    <span className="font-medium text-brand tabular-nums lg:col-span-2">
+                      {item.reference}
+                    </span>
+                    <span className="lg:col-span-3">
+                      <span className="block">{item.fullName}</span>
+                      {(item.fwoConflict || item.phoneConflict || item.isNewMember) && (
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          {item.fwoConflict && (
+                            <Badge variant="flag">{FLAG_NAMES.FWO_CONFLICT}</Badge>
+                          )}
+                          {item.phoneConflict && (
+                            <Badge variant="flag">{FLAG_NAMES.PHONE_CONFLICT}</Badge>
+                          )}
+                          {item.isNewMember && (
+                            <Badge variant="flag">{FLAG_NAMES.NEW_MEMBER}</Badge>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                    <span className="lg:col-span-3">
+                      <span className="block">
+                        {item.hbcId ? units.hbcs.get(item.hbcId) : "HBC to be set"}
+                      </span>
+                      <span className="block text-small text-ink-muted">
+                        {names.length ? names.join(", ") : "No department"}
+                      </span>
+                    </span>
+                    <span className="text-small text-ink-muted lg:col-span-2">
+                      <span className="block">{formatDateTime(item.submittedAt)}</span>
+                      {item.channel === "SELF" ? "Self" : `Assisted · ${item.eventLabel ?? ""}`}
+                    </span>
+                    <span className="row-open mt-1 justify-self-start lg:col-span-2 lg:mt-0 lg:justify-self-end">
+                      Review
+                      <ArrowRight aria-hidden="true" className="size-4" />
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </StaffShell>
   );
@@ -181,14 +234,5 @@ function Select(props: { label: string; name: string; value?: string; children: 
         <ChevronIcon className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-muted" />
       </div>
     </div>
-  );
-}
-
-/** A flag in words, never colour alone (DESIGN.md §2). */
-function Tag({ children }: { children: ReactNode }) {
-  return (
-    <span className="rounded-full border border-line-strong bg-mist px-2.5 py-0.5 text-small text-ink">
-      {children}
-    </span>
   );
 }

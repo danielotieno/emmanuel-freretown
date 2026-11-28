@@ -1,8 +1,9 @@
-import type { MembershipOverview } from "@/modules/membership";
+import Link from "next/link";
+import type { UnitCount } from "@/modules/membership";
 import type { RegistrationOverview } from "@/modules/registration";
 
 /*
- * The overview's two charts, drawn on the server in plain boxes: no chart library and no script.
+ * The overview's charts, drawn on the server in plain boxes: no chart library and no script.
  * Every figure is written beside its mark, and each chart has a table for screen readers.
  */
 
@@ -107,21 +108,39 @@ export function DailyLegend({ self, assisted }: { self: number; assisted: number
   );
 }
 
-/** Active members in each HBC, the largest first: a name, a bar and the count. */
-export function HbcBars({ byHbc }: { byHbc: MembershipOverview["byHbc"] }) {
-  const max = Math.max(1, ...byHbc.map((h) => h.active));
+/**
+ * Active members in each HBC or department, the largest first: a name, a bar and the count. Each
+ * row is a link to those members in the member records.
+ */
+export function UnitBars(props: {
+  units: UnitCount[];
+  /** The member list's filter for this kind of unit. */
+  filter: "hbc" | "department";
+  /** The bar's colour: Black for HBCs, Signal Blue for departments. */
+  bar: "bg-night" | "bg-brand";
+}) {
+  const max = Math.max(1, ...props.units.map((u) => u.active));
   return (
-    <ul className="grid grid-cols-[minmax(0,auto)_minmax(3rem,1fr)_auto] items-center gap-x-4 gap-y-3 text-sm">
-      {byHbc.map((h) => (
-        <li key={h.hbcId} className="col-span-3 grid grid-cols-subgrid items-center">
-          <span className="truncate">{h.name}</span>
-          <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-line">
-            <span
-              className="block h-full rounded-full bg-night"
-              style={{ width: `${(h.active / max) * 100}%` }}
-            />
-          </span>
-          <span className="text-right tabular-nums">{NUMBER.format(h.active)}</span>
+    <ul className="grid grid-cols-[minmax(0,auto)_minmax(3rem,1fr)_auto] items-center gap-x-4 text-sm">
+      {props.units.map((u) => (
+        <li key={u.id} className="col-span-3 grid grid-cols-subgrid">
+          <Link
+            href={`/members?${props.filter}=${u.id}`}
+            prefetch={false}
+            className="group/bar col-span-3 -mx-2 grid min-h-9 grid-cols-subgrid items-center rounded-lg px-2 text-ink no-underline transition-colors hover:bg-paper"
+          >
+            <span className="truncate group-hover/bar:underline">{u.name}</span>
+            <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-line">
+              <span
+                className={`block h-full rounded-full ${props.bar}`}
+                style={{ width: `${(u.active / max) * 100}%` }}
+              />
+            </span>
+            <span className="text-right tabular-nums">
+              {NUMBER.format(u.active)}
+              <span className="sr-only"> active {u.active === 1 ? "member" : "members"}</span>
+            </span>
+          </Link>
         </li>
       ))}
     </ul>

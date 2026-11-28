@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getDb } from "@/app/_lib/db";
@@ -50,13 +51,19 @@ export default async function CorrectionsPage({
             <li key={item.id}>
               <Link
                 href={`/corrections/${item.id}`}
-                className="grid gap-1 px-5 py-4 hover:bg-mist sm:grid-cols-12 sm:items-center sm:gap-4"
+                className="grid gap-x-4 gap-y-1 px-5 py-4 text-ink no-underline transition-colors hover:bg-mist sm:grid-cols-12 sm:items-center"
               >
-                <span className="text-brand tabular-nums sm:col-span-3">{item.reference}</span>
-                <span className="sm:col-span-5">{item.fullName}</span>
+                <span className="font-medium text-brand tabular-nums sm:col-span-2">
+                  {item.reference}
+                </span>
+                <span className="sm:col-span-4">{item.fullName}</span>
                 <span className="text-small text-ink-muted sm:col-span-4">
                   {item.channel === "SELF" ? "Self" : "Assisted"}
                   <span className="block">Asked {formatDateTime(item.requestedAt)}</span>
+                </span>
+                <span className="row-open mt-1 justify-self-start sm:col-span-2 sm:mt-0 sm:justify-self-end">
+                  Correct
+                  <ArrowRight aria-hidden="true" className="size-4" />
                 </span>
               </Link>
             </li>

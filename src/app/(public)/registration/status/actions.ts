@@ -1,7 +1,15 @@
 "use server";
 
 import { getDb } from "@/app/_lib/db";
-import { clientIp, getEnv, isTestMode, secret, smsProvider, TEST_OTP_CODE } from "@/app/_lib/env";
+import {
+  clientIp,
+  getEnv,
+  isTestMode,
+  secret,
+  smsProvider,
+  TEST_OTP_CODE,
+  webOtpHost,
+} from "@/app/_lib/env";
 import { getLocale } from "@/app/_lib/i18n";
 import { getLogger } from "@/app/_lib/log";
 import type { Locale } from "@/i18n/locale";
@@ -96,6 +104,7 @@ async function sendCode(phoneE164: string, form: FormData, locale: Locale, at: A
       language: locale,
       ip: await clientIp(),
       turnstileToken: typeof token === "string" ? token : "",
+      webOtpHost: await webOtpHost(),
     },
     {
       otpSecret: secret(env, "OTP_SECRET"),

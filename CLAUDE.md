@@ -53,8 +53,8 @@ Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staf
 | `/api/webhooks/sms-delivery` | Mobile Sasa delivery reports, signed with the webhook secret (#14) |
 | `admin.ackemmanuelfreretown.org` | Staff: the overview (what waits for review, registrations received, members by HBC; an officer sees their own desk), then review queue, officer desk, members, settings. Separate host, separate host-only cookie, behind Cloudflare Access |
 | `admin.ackemmanuelfreretown.org/desk` | Officer desk: assisted registration (FR-3, #18). Registration Officers only |
-| `admin.ackemmanuelfreretown.org/members` | Member records (FR-6, #22): list, search, view, edit, HBC transfer and status, and the CSV export (FR-12, #25, a POST to `/members/export`). Membership Administrators |
-| `admin.ackemmanuelfreretown.org/units` | HBCs and departments (FR-9, #23): add, rename, reorder, deactivate. Membership Administrators |
+| `admin.ackemmanuelfreretown.org/members` | Member records (FR-6, #22): list (filtered by HBC, department and status), search, view, edit, HBC transfer and status, and the CSV export (FR-12, #25, a POST to `/members/export`). Membership Administrators |
+| `admin.ackemmanuelfreretown.org/units` | HBCs and departments (FR-9, #23): rename, reorder, deactivate, and how many members each has. None is added: the list is fixed (D63). Membership Administrators |
 | `admin.ackemmanuelfreretown.org/corrections` | Corrections by staff (FR-5, #21). Registration Officers and Membership Administrators |
 | `admin.ackemmanuelfreretown.org/audit` | The full audit log (FR-11, #24). Super Administrators only. Each registration's and member's own trail is on its page |
 | `admin.ackemmanuelfreretown.org/staff` | Staff accounts (FR-10, #91): add staff, grant and revoke roles, reset an authenticator app or password, sign out everywhere. Super Administrators only |
@@ -117,6 +117,7 @@ A change is done when:
 | `pnpm db:migrate` | Apply migrations to `DATABASE_URL` |
 | `pnpm db:app-login` | Create or rotate the app's login (`ack_app`, member of `app_runtime`); the app never connects as the owner |
 | `pnpm staff:bootstrap --email x --name y` | Create the first Super Administrator with owner credentials; asks for the password, refuses if one exists (`environments.md` §8) |
+| `pnpm testing:remove-registration --reference REG-XXXXX` | Remove one test registration, and any member approved from it, with owner credentials (D66, `environments.md` §9). Never for a real member's record |
 | `pnpm db:backup-login` / `pnpm db:drift` | Read-only backup login (`ack_backup`) / compare a live schema with the migrations (`DRIFT_EXPECTED_URL`, `DRIFT_ACTUAL_URL`) |
 | `pnpm preview` / `pnpm smoke:worker` | Run the built Worker locally in workerd / smoke-test it (after an OpenNext build). The smoke test also fires the daily cron, so `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` must point at a migrated database as the app's login |
 | `pnpm deploy:staging` / `pnpm deploy:production` | Build and deploy to a named Cloudflare environment by hand. Normally the Deploy workflow does it, building first and migrating before the upload (see ADR 0002 amendment) |

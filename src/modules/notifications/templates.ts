@@ -65,11 +65,27 @@ export function renderSms(template: SmsTemplate, params: unknown, locale: Locale
 
 /**
  * The text of an OTP SMS. OTP codes never go through the outbox: the outbox keeps its
- * parameters in the database, and codes are stored only as a hash (rule 8).
+ * parameters in the database, and codes are stored only as a hash (rule 8). With `webOtpHost`,
+ * the hostname of the public page the member will type the code into, the text ends with the
+ * line that lets their phone fill it in.
  */
-export function renderOtpSms(code: string, locale: Locale): string {
+export function renderOtpSms(code: string, locale: Locale, webOtpHost?: string): string {
   if (!/^[0-9]{6}$/.test(code)) {
     throw new SafeError("invalid_otp_code", "An OTP code is six digits");
   }
-  return m.sms_otp_code({ code }, { locale });
+  const text = m.sms_otp_code({ code }, { locale });
+  if (webOtpHost === undefined) return text;
+  if (!WEB_OTP_HOST.test(webOtpHost)) {
+    throw new SafeError("invalid_otp_host", "The page's hostname is not a hostname");
+  }
+  return `${text}\n\n@${webOtpHost} #${code}`;
 }
+
+/**
+ * A hostname as the last line of an OTP SMS names it: lowercase letters, digits, dots and
+ * hyphens. The line `@<host> #<code>` is the origin-bound format phones read to offer the code
+ * to the page at that host and to no other (Chrome's WebOTP on Android, Safari's keyboard on
+ * iPhone), so the member doesn't type it. The English and Kiswahili texts with it stay inside
+ * one 160-character SMS on the production host.
+ */
+const WEB_OTP_HOST = /^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$/;

@@ -33,7 +33,7 @@ function Submit() {
       type="submit"
       disabled={pending}
       aria-busy={pending || undefined}
-      className="btn-secondary"
+      className="btn-danger"
     >
       {pending && <span aria-hidden="true" className="spinner" />}
       Reset the password

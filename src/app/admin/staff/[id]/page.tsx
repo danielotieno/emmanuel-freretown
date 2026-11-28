@@ -100,7 +100,10 @@ export default async function StaffAccountPage({
                   <form action={held ? revokeRoleAction : grantRoleAction}>
                     <input type="hidden" name="userId" value={account.id} />
                     <input type="hidden" name="role" value={role} />
-                    <button type="submit" className="btn-text">
+                    <button
+                      type="submit"
+                      className={held ? "btn-text btn-text-danger" : "btn-text"}
+                    >
                       {held ? "Revoke" : "Grant"}
                       <span className="sr-only"> {ROLE_NAMES[role]}</span>
                     </button>
@@ -188,7 +191,7 @@ function ButtonForm(props: {
   return (
     <form action={props.action}>
       <input type="hidden" name="userId" value={props.userId} />
-      <button type="submit" className="btn-secondary">
+      <button type="submit" className="btn-danger">
         {props.children}
       </button>
     </form>

@@ -12,6 +12,10 @@ const TONES = {
   night: "on-dark bg-night text-paper",
   /** A white tile with a hairline, for tables and lists. */
   paper: "border border-line bg-paper text-ink",
+  /** A blue-tinted tile, for a group of links. */
+  mist: "bg-mist text-ink",
+  /** The one Signal Blue tile a screen may carry: the figure the registry exists for. */
+  brand: "on-dark bg-brand text-paper",
 } as const;
 
 function Card({

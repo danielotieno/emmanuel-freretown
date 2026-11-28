@@ -32,6 +32,7 @@ const ACTION_NAMES: Record<string, string> = {
   "registration.flag_conflict": "Conflict flagged",
   "registration.view": "Opened",
   "registration.redact": "Personal details removed",
+  "registration.remove_test": "Test registration removed",
   "member.create": "Added to the registry",
   "member.view": "Opened",
   "member.search": "Searched",
@@ -221,13 +222,13 @@ function recordOf(e: AuditRecord, names: AuditNames): ReactNode {
 }
 
 /**
- * An entry's values. Retention may have removed some (D45 keeps the reasons and statuses) or all
+ * An entry's values. Retention, or the removal of a test registration (D66), may have removed some (D45 keeps the reasons and statuses) or all
  * of them (BR-14); what is left still shows, after a note of when.
  */
 function Values({ entry, names }: { entry: AuditRecord; names: AuditNames }) {
   const removed = entry.redactedAt && (
     <p className="mt-1 text-small text-ink-muted">
-      Personal details removed {formatDateTime(entry.redactedAt)} under the retention rules.
+      Details removed {formatDateTime(entry.redactedAt)}.
     </p>
   );
   if (entry.withheld) {

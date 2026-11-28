@@ -63,6 +63,12 @@ export interface OtpRequest {
    * replaces the per-IP one (rate-limit.ts, OTP_LIMITS). Never set on public pages.
    */
   staffUserId?: string;
+  /**
+   * The hostname of the public page the member types the code into (self-registration, the
+   * status check): the SMS then ends with the line their phone uses to fill the code in. Never
+   * set at the desk, where the member reads the code to the officer.
+   */
+  webOtpHost?: string;
 }
 
 export interface OtpDeps {
@@ -145,6 +151,7 @@ export async function requestPhoneChallenge(
     code,
     language: request.language,
     trackingId: challengeId,
+    webOtpHost: request.webOtpHost,
   });
   if (sent === "failed") {
     await expire(db, eq(phoneChallenge.id, challengeId));

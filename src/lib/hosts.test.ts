@@ -4,6 +4,7 @@ import {
   isAdminHost,
   isSameOriginPost,
   isSecureCookieHost,
+  publicHostname,
   publicOrigin,
 } from "./hosts";
 
@@ -110,6 +111,22 @@ describe("publicOrigin", () => {
   it("is null on any other host", () => {
     for (const host of ["ackemmanuelfreretown.org", "localhost:3000", "evil.example", "", null]) {
       expect(publicOrigin(host)).toBeNull();
+    }
+  });
+});
+
+describe("publicHostname", () => {
+  it("is the public site's own name, without the port", () => {
+    expect(publicHostname("ackemmanuelfreretown.org")).toBe("ackemmanuelfreretown.org");
+    expect(publicHostname("Staging.ackemmanuelfreretown.org")).toBe(
+      "staging.ackemmanuelfreretown.org",
+    );
+    expect(publicHostname("localhost:3100")).toBe("localhost");
+  });
+
+  it("is undefined on the staff hosts and on anything else", () => {
+    for (const host of ["admin.ackemmanuelfreretown.org", "evil.example", "", null, undefined]) {
+      expect(publicHostname(host)).toBeUndefined();
     }
   });
 });

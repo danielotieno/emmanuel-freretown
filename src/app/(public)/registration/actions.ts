@@ -11,6 +11,7 @@ import {
   secret,
   smsProvider,
   TEST_OTP_CODE,
+  webOtpHost,
 } from "@/app/_lib/env";
 import { getLocale } from "@/app/_lib/i18n";
 import { getLogger } from "@/app/_lib/log";
@@ -147,6 +148,7 @@ async function sendCode(values: FormValues, form: FormData, locale: Locale, at: 
       language: locale,
       ip: await clientIp(),
       turnstileToken: typeof token === "string" ? token : "",
+      webOtpHost: await webOtpHost(),
     },
     {
       otpSecret: secret(env, "OTP_SECRET"),

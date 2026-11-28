@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertIcon } from "@/components/icons";
 import { CHURCH_OFFICE } from "@/lib/church-office";
@@ -98,6 +98,30 @@ export function invalid(field: string, errors: Partial<Record<string, string>>) 
     "aria-invalid": errors[field] ? true : undefined,
     "aria-describedby": `${field}-hint ${field}-error`,
   } as const;
+}
+
+/**
+ * The six-digit code from the SMS (FR-2). The member can type it, but shouldn't have to: once
+ * the field is on screen, `otp-fill.ts` is fetched and fills the code in from the SMS or from a
+ * paste (D65). It is fetched then, not with the form, to keep the first load light (NFR-2).
+ */
+export function CodeInput(props: { errors: Partial<Record<string, string>>; className: string }) {
+  useEffect(() => {
+    const leaving = new AbortController();
+    void import("./otp-fill").then((fill) => fill.default(leaving.signal));
+    return () => leaving.abort();
+  }, []);
+  return (
+    <input
+      id="code"
+      name="code"
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      maxLength={6}
+      {...invalid("code", props.errors)}
+      className={props.className}
+    />
+  );
 }
 
 export function Question(props: {

@@ -72,6 +72,23 @@ describe("renderOtpSms", () => {
     expect(text).toMatch(PLAIN);
   });
 
+  it.each(["en", "sw"] as const)(
+    "ends with the line a phone fills the code in from, still in one SMS, in %s",
+    (locale) => {
+      const text = renderOtpSms("482913", locale, "ackemmanuelfreretown.org");
+      expect(text.startsWith(renderOtpSms("482913", locale))).toBe(true);
+      // The origin-bound format: the last line is `@<host> #<code>`, after an empty line.
+      expect(text.endsWith("\n\n@ackemmanuelfreretown.org #482913")).toBe(true);
+      expect(text.length).toBeLessThanOrEqual(ONE_PART);
+    },
+  );
+
+  it("refuses a host that isn't a hostname", () => {
+    for (const host of ["", "evil.example/x", "a b", "Host.Example", "-a.example", "x\n@y"]) {
+      expect(() => renderOtpSms("482913", "en", host)).toThrow(SafeError);
+    }
+  });
+
   it("accepts only six digits", () => {
     for (const code of ["48291", "4829130", "48291a", ""]) {
       expect(() => renderOtpSms(code, "en")).toThrow(SafeError);

@@ -6,6 +6,7 @@ import { Turnstile } from "@/components/turnstile";
 import { registrationStep } from "./actions";
 import {
   BACK,
+  CodeInput,
   FieldError,
   FormShell,
   INPUT,
@@ -377,13 +378,8 @@ function StepForm(props: {
             hint={`${text.codeSent.replace("{phone}", values.phone)} ${text.codeHint}`}
             error={errors.code}
           >
-            <input
-              id="code"
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              {...invalid("code", errors)}
+            <CodeInput
+              errors={errors}
               className={`${INPUT} max-w-[12ch] text-center text-subtitle tracking-[0.3em] tabular-nums`}
             />
           </Question>

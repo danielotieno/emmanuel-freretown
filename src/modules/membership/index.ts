@@ -4,7 +4,12 @@
  */
 export { fwoBelongsToMember, phoneBelongsToMember } from "./conflicts";
 export { readFwoNumber } from "./fwo-number";
-export { membershipOverview, type MembershipOverview } from "./overview";
+export {
+  membershipOverview,
+  unitMemberCounts,
+  type MembershipOverview,
+  type UnitCount,
+} from "./overview";
 export { createMember, type CreateMemberResult, type NewMember } from "./members";
 export { findActiveMemberForStatusCheck, type MemberForStatusCheck } from "./status";
 export {

@@ -4,8 +4,9 @@ import { department, hbc } from "../../db/schema";
 import * as audit from "../audit";
 
 /**
- * Reference data administration (FR-9, #23): Membership Administrators add, rename, reorder,
- * deactivate and reactivate HBCs and departments. A unit is never deleted: registrations,
+ * Reference data administration (FR-9, #23): Membership Administrators rename, reorder,
+ * deactivate and reactivate HBCs and departments. None is added here: the parish's list is fixed
+ * (D63), and a new one would come by a reviewed migration. A unit is never deleted: registrations,
  * members and the audit log refer to it, and a rename keeps its id, so history keeps pointing at
  * it (requirements §4). Every change writes its audit entry in the same transaction (rule 4).
  * Callers check for a Membership Administrator first (CLAUDE.md rule 1).
@@ -144,24 +145,6 @@ function entry(
 function nameTaken(units: UnitRow[], name: string, except?: string): boolean {
   const key = unitKey(name);
   return units.some((u) => u.id !== except && unitKey(u.name) === key);
-}
-
-/** Adds a unit at the end of the list, active (`<kind>.create`). */
-export async function addUnit(db: DbOrTx, c: Change & { name: string }): Promise<UnitChangeResult> {
-  const name = checkUnitName(c.name);
-  if (!name.ok) return { ok: false, reason: "invalid", error: name.error };
-  const t = tableOf(c.kind);
-  return change(db, c.kind, async (tx, units) => {
-    if (nameTaken(units, name.value)) throw new Refused("name_taken");
-    const sortOrder = Math.max(0, ...units.map((u) => u.sortOrder)) + 1;
-    const [added] = await safeQuery(() =>
-      tx.insert(t).values({ name: name.value, sortOrder }).returning({ id: t.id }),
-    );
-    await audit.write(
-      tx,
-      entry(c, added!.id, "create", { after: { name: name.value, sortOrder } }),
-    );
-  });
 }
 
 /**

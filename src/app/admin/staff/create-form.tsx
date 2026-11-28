@@ -113,12 +113,7 @@ function ErrorText({ id, message }: { id: string; message?: string }) {
 function Submit() {
   const { pending } = useFormStatus();
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      aria-busy={pending || undefined}
-      className="btn-secondary"
-    >
+    <button type="submit" disabled={pending} aria-busy={pending || undefined} className="btn-save">
       {pending && <span aria-hidden="true" className="spinner" />}
       Add staff member
     </button>
