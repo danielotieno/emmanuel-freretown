@@ -20,13 +20,12 @@ export function randomClientIp(): string {
 }
 
 /**
- * Sends a fresh client IP as CF-Connecting-IP on this page's requests to `host`, and returns it.
- * Only on requests to the app: Cloudflare's own servers (Turnstile) refuse a client-sent CF-*.
+ * Sends a fresh client IP as CF-Connecting-IP on this page's requests to `host`. Only on
+ * requests to the app: Cloudflare's own servers (Turnstile) refuse a client-sent CF-*.
  */
-export async function sendClientIp(page: Page, host: RegExp): Promise<string> {
+export async function sendClientIp(page: Page, host: RegExp): Promise<void> {
   const ip = randomClientIp();
   await page.route(host, (route) =>
     route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
   );
-  return ip;
 }
