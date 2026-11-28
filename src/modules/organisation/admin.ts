@@ -146,24 +146,6 @@ function nameTaken(units: UnitRow[], name: string, except?: string): boolean {
   return units.some((u) => u.id !== except && unitKey(u.name) === key);
 }
 
-/** Adds a unit at the end of the list, active (`<kind>.create`). */
-export async function addUnit(db: DbOrTx, c: Change & { name: string }): Promise<UnitChangeResult> {
-  const name = checkUnitName(c.name);
-  if (!name.ok) return { ok: false, reason: "invalid", error: name.error };
-  const t = tableOf(c.kind);
-  return change(db, c.kind, async (tx, units) => {
-    if (nameTaken(units, name.value)) throw new Refused("name_taken");
-    const sortOrder = Math.max(0, ...units.map((u) => u.sortOrder)) + 1;
-    const [added] = await safeQuery(() =>
-      tx.insert(t).values({ name: name.value, sortOrder }).returning({ id: t.id }),
-    );
-    await audit.write(
-      tx,
-      entry(c, added!.id, "create", { after: { name: name.value, sortOrder } }),
-    );
-  });
-}
-
 /**
  * Renames a unit (`<kind>.rename`, the old and new names). The id stays, so every registration,
  * member and audit entry that refers to it shows the new name; the audit log keeps the old one.

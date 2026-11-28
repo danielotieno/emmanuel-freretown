@@ -34,6 +34,7 @@
     "db:backup-login": "node scripts/db-login.ts backup",
     "db:drift": "node scripts/db-drift.ts",
     "staff:bootstrap": "node scripts/staff-bootstrap.ts",
+    "testing:remove-registration": "node scripts/remove-test-registration.ts",
     "auth:schema": "./scripts/generate-auth-schema.sh",
     "deploy:staging": "pnpm gen:i18n && opennextjs-cloudflare build && opennextjs-cloudflare deploy --env staging",
     "deploy:production": "pnpm gen:i18n && opennextjs-cloudflare build && opennextjs-cloudflare deploy --env production",

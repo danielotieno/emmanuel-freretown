@@ -72,3 +72,15 @@ export function publicOrigin(host: string | null | undefined): string | null {
   const value = port ? `${name}:${port}` : name;
   return `${isSecureCookieHost(value) ? "https" : "http"}://${value}`;
 }
+
+const PUBLIC_HOSTNAMES: ReadonlySet<string> = new Set(Object.values(PUBLIC_HOSTNAME_OF));
+
+/**
+ * The public site's hostname for a request to `host`, or undefined on any other host. An OTP SMS
+ * names it so the member's phone offers the code to that page alone, so it is taken from this
+ * list and never from whatever a request claims.
+ */
+export function publicHostname(host: string | null | undefined): string | undefined {
+  const name = hostnameOf(host);
+  return PUBLIC_HOSTNAMES.has(name) ? name : undefined;
+}

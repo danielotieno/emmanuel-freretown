@@ -79,6 +79,10 @@ Establish an accurate, verified register of adult members of ACK Emmanuel Freret
 | D60 | Both environments run on Cloudflare Workers Paid (US$5 a month for the account), as ADR 0002 decided. Workers Free's 10 ms CPU limit is below what staging measured: 8–39 ms a page, and about 60 ms to check a staff password. The technical lead subscribed on 28 Nov 2026, with the Vicar's go-ahead for the spend (ADR 0002, amended 28 Nov 2026; go-live item 20; #90) | Danny (technical lead), 28 Nov 2026 |
 | D61 | Leading zeros in FWO numbers don't count: "002" and "2", "011" and "11", "054" and "54" are the same number. Every FWO number is stored without its leading zeros (a number of zeros only is stored as "0"), and whatever anyone types, on the registration form, at the desk, in the status check, in a search, in the parish list or when voting, is read the same way, so a number matches however it is written, and BR-02 and BR-03 treat "054" and "54" as one number. The member's envelope may still say "054". Numbers already stored are rewritten without their zeros, on members, on every revision and in the highest-issued setting (D30), with one system audit entry that gives counts only; earlier audit entries keep the numbers as they were recorded. If two members' numbers differ only by leading zeros, the rewrite stops until a Membership Administrator decides which of them keeps the number (BR-02); open registrations that now share a number are refused at approval like any other duplicate (BR-03). Replaces D29, agreed before registration opened to members (#156) | Church leaders' meeting, recorded by Danny (technical lead), 28 Nov 2026 |
 | D62 | How a department roster is confirmed and a list is checked (amends E4, D54 and D58). Only election committee members have system access for this, through a staff role of their own, Election Committee Member; HBC chairpersons, department leaders, Patrons and Matrons get no account. A committee member prints the department's list from the staff portal: every member who declared that department before nominations opened (D54), names only, with no phone or FWO numbers; each print or export is audited. The department's leader marks who belongs and signs, and the committee member enters the confirmations; each records the committee member who entered it, who signed and the date signed. One committee member is enough, with no second approver, because committee members are under oath; confirmations per committee member appear in the integrity report (D58). When the leader is standing, the department's Patron or Matron signs instead; when the Patron or Matron is standing too, or the department has neither, an election committee member signs. No election committee member is a candidate in any election, so a committee member never signs or enters a list for an election they stand in. The committee does not add a member who never declared the department: the member declares first, before nominations open, through an edit of their member record by a Membership Administrator (FR-6), or a correction (FR-5) while their registration is still open. The signed sheet stays on paper; the election committee keeps it and destroys it seven days after the election's final result is declared, the day D51 removes the electorate, or once an open complaint about that election is settled (D53). The system stores who signed and on what date, never a scan, and removes that with the electorate (D51). The HBC list check (D58) goes the same way: a committee member prints the list, the HBC's chairperson checks and signs it, the committee member records the check and any removal, and when that chairperson is standing the chairperson for all HBCs, one person over every HBC, signs instead; when they are standing too, an election committee member signs. Reason: a member of one department could tick another at registration to get a second ballot; a declared membership never votes (BR-05), and no leader has an account to confirm with. The Vicar approved, 28 Nov 2026, the privacy notice saying that HBC chairpersons, department leaders, Patrons, Matrons and the chairperson for all HBCs see a printed list of names for the list check (D39); the notice's text changes with #139, before any list is printed. The screen is #171 | Danny (technical lead), 28 Nov 2026 (#169) |
+| D63 | The parish's HBCs and departments are fixed: none is added in the staff portal (amends FR-9). Administrators still rename, reorder, deactivate and reactivate them. Should the parish ever create one, it is added by a reviewed migration, like the first ones. The staff portal shows how many active members each HBC and department has and lists them (FR-6) | Danny (technical lead), 28 Nov 2026 |
+| D64 | On staff pages a button's colour says what it does, as well as its words: green saves or confirms (Save, Approve, Rename, Import, submit at the desk), red removes, refuses or takes access away (Reject, Deactivate, Revoke, the resets), and Signal Blue is every other action. Public pages keep the one blue pill (DESIGN.md §2 and §8) | Danny (technical lead), 28 Nov 2026 |
+| D65 | The OTP SMS sent from self-registration and the status check ends with the line `@<the site's hostname> #<code>`, so the member's phone can fill the code in (Android Chrome asks once; the iPhone keyboard offers it), and a paste of the whole SMS keeps only the six digits. The member still presses the button. Both texts stay inside one 160-character SMS on the production host, so the cost per code is unchanged (D43). The desk's SMS has no such line: the member reads the code to the officer. Asked for by a reviewer of the registration form | Danny (technical lead), 28 Nov 2026 |
+| D66 | A test registration can be removed completely, with any member approved from it, so the tester can register again: `pnpm testing:remove-registration`, run by the technical lead with the owner's connection string (`environments.md` §9). The application itself still cannot delete a registration or a member. The audit entries about the removed records stay, with their values blanked, and one entry records the removal. It is for test registrations only, never for a real member's record | Danny (technical lead), 28 Nov 2026 |
 
 ## 3. Roles in Release 1
 
@@ -161,6 +165,7 @@ The public registration page collects full name, FWO number, phone number, HBC (
 - A daily SMS cap (D25, default 1,000) stops OTP sending when reached and alerts staff; staff are warned at 80%.
 - Codes are stored hashed and never logged.
 - Only Kenyan mobile numbers can receive codes.
+- On self-registration and the status check the member's phone can fill the code in from the SMS, and a pasted SMS keeps only the code (D65).
 
 ### FR-3 Assisted registration desk
 
@@ -175,7 +180,7 @@ A signed-in Registration Officer captures the same fields as FR-1, plus the veri
 
 ### FR-4 Review queue
 
-The Membership Administrator sees submitted registrations, oldest first, filterable by HBC, channel, flag (FWO conflict BR-03, phone conflict BR-06, new member BR-16) and event.
+The Membership Administrator sees submitted registrations, oldest first, each with its HBC and declared departments, filterable by HBC, department, channel, flag (FWO conflict BR-03, phone conflict BR-06, new member BR-16) and event.
 
 - The administrator can approve, reject (reason required), or request correction (reason required, visible to staff).
 - Approving creates the member record, with HBC and declared departments, in a single transaction.
@@ -191,6 +196,7 @@ The Membership Administrator sees submitted registrations, oldest first, filtera
 ### FR-6 Member records
 
 - Administrators can view and edit member records. Every edit requires a reason and is audited.
+- The list of members can be filtered by HBC, department and status, so the members of any one HBC or department can be seen.
 - HBC changes close the previous HBC period and open a new one.
 - Administrators can set member status (BR rules in §6).
 
@@ -213,7 +219,8 @@ A public page where a person enters a phone number and their FWO number or regis
 
 ### FR-9 Reference data administration
 
-- Administrators can add, rename, reorder and deactivate HBCs and departments. Renames keep history.
+- Administrators can rename, reorder and deactivate HBCs and departments. Renames keep history. None is added in the staff portal: the list is fixed (D63).
+- Each HBC and department shows how many active members it has, with a link to them (FR-6).
 
 ### FR-10 Staff accounts and authentication
 

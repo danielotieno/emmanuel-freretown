@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
 import { randomUUID } from "node:crypto";
 import {
-  addUnit,
   checkUnitsForRegistration,
   listActiveDepartments,
   listActiveHbcs,
@@ -156,40 +155,6 @@ describe("unit administration (FR-9, #23)", () => {
        WHERE entity_id = ${entityId} AND actor_id = 'test-admin-23' ORDER BY id`);
     return rows;
   }
-
-  it("adds a unit at the end of the list, active, and audits it", async () => {
-    await rolledBack(db, async (tx) => {
-      await asApp(tx);
-      const result = await addUnit(tx, { kind: "department", name: "  Youth   Choir ", actor });
-      expect(result).toEqual({ ok: true });
-      const units = await listUnits(tx, "department");
-      const added = units.at(-1)!;
-      expect(added).toMatchObject({ name: "Youth Choir", isActive: true, sortOrder: 9 });
-      expect((await listActiveDepartments(tx)).at(-1)!.name).toBe("Youth Choir");
-      expect(await entries(tx, added.id)).toEqual([
-        { action: "department.create", before: null, after: { name: "Youth Choir", sortOrder: 9 } },
-      ]);
-    });
-  });
-
-  it("refuses a name another unit of the kind has, ignoring case, spaces and curly quotes", async () => {
-    await rolledBack(db, async (tx) => {
-      await asApp(tx);
-      for (const name of ["mother’s  UNION", "kayo"]) {
-        expect(await addUnit(tx, { kind: "department", name, actor })).toEqual({
-          ok: false,
-          reason: "name_taken",
-        });
-      }
-      // The same name is fine for the other kind.
-      expect(await addUnit(tx, { kind: "hbc", name: "KAYO", actor })).toEqual({ ok: true });
-      expect(await addUnit(tx, { kind: "hbc", name: "J", actor })).toEqual({
-        ok: false,
-        reason: "invalid",
-        error: "too_short",
-      });
-    });
-  });
 
   it("renames a unit, keeping its id, and audits the old and new names", async () => {
     await rolledBack(db, async (tx) => {

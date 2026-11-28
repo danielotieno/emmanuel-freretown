@@ -1,9 +1,15 @@
 import {
   ArrowRight,
   CircleCheck,
+  FileUp,
+  Inbox,
   MessageSquareText,
   PenLine,
+  PhoneOff,
+  Search,
+  UserMinus,
   Users,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -31,7 +37,7 @@ import {
   registrationOverview,
   type QueueItem,
 } from "@/modules/registration";
-import { DailyBars, DailyLegend, HbcBars, NUMBER } from "./_components/overview-charts";
+import { DailyBars, DailyLegend, NUMBER, UnitBars } from "./_components/overview-charts";
 import { ROLE_NAMES } from "./_components/role-names";
 import { rolesOf } from "./_components/roles";
 import { StaffShell } from "./_components/staff-shell";
@@ -117,6 +123,8 @@ async function AdministratorOverview({ now }: { now: Date }) {
     [registrations.newMembers, "new members", "new member"],
   ] as const;
   const smsShare = sms.cap > 0 ? sms.sent / sms.cap : 1;
+  const today = registrations.daily.at(-1) ?? { self: 0, assisted: 0 };
+  const inDepartments = members.active - members.withoutDepartment;
 
   return (
     <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-12">
@@ -175,14 +183,27 @@ async function AdministratorOverview({ now }: { now: Date }) {
       </Card>
 
       <Stat
+        tone="brand"
         icon={Users}
         label="Active members"
         value={NUMBER.format(members.active)}
         className="lg:col-span-3"
+        href="/members"
+        link="Open the members"
       >
         {members.joinedThisWeek > 0
           ? `${NUMBER.format(members.joinedThisWeek)} added in the last 7 days`
           : "None added in the last 7 days"}
+      </Stat>
+      <Stat
+        icon={Inbox}
+        label="Received today"
+        value={NUMBER.format(today.self + today.assisted)}
+        className="lg:col-span-3"
+      >
+        {today.self + today.assisted === 0
+          ? "No registration yet today"
+          : `${NUMBER.format(today.self)} online, ${NUMBER.format(today.assisted)} at the desk`}
       </Stat>
       <Stat
         icon={CircleCheck}
@@ -199,31 +220,13 @@ async function AdministratorOverview({ now }: { now: Date }) {
         label="Sent back to correct"
         value={NUMBER.format(registrations.toCorrect)}
         className="lg:col-span-3"
+        href={registrations.toCorrect > 0 ? "/corrections" : undefined}
+        link="See who is waiting"
       >
         {registrations.toCorrect === 0 ? "Nothing waits on a member" : "Waiting on the member"}
       </Stat>
-      <Stat
-        icon={MessageSquareText}
-        label="SMS sent today"
-        value={NUMBER.format(sms.sent)}
-        className="lg:col-span-3"
-      >
-        <span className="block">
-          {smsShare >= 1
-            ? `The daily cap of ${NUMBER.format(sms.cap)} is reached: sending is paused`
-            : smsShare >= 0.8
-              ? `Close to the daily cap of ${NUMBER.format(sms.cap)}`
-              : `of ${NUMBER.format(sms.cap)} allowed a day`}
-        </span>
-        <span aria-hidden="true" className="mt-3 block h-1.5 overflow-hidden rounded-full bg-line">
-          <span
-            className={`block h-full rounded-full ${smsShare >= 0.8 ? "bg-error" : "bg-night"}`}
-            style={{ width: `${Math.min(1, smsShare) * 100}%` }}
-          />
-        </span>
-      </Stat>
 
-      <Card tone="paper" className="col-span-2 lg:col-span-7">
+      <Card tone="paper" className="col-span-2 lg:col-span-8">
         <CardHeader>
           <div>
             <CardTitle>Next in the queue</CardTitle>
@@ -249,19 +252,39 @@ async function AdministratorOverview({ now }: { now: Date }) {
               decision.
             </Empty>
           ) : (
-            <QueueTable items={queue.items} hbcs={units.hbcs} />
+            <QueueTable items={queue.items} units={units} />
           )}
         </CardContent>
       </Card>
 
-      <Card className="col-span-2 lg:col-span-5">
+      <Card tone="mist" className="col-span-2 lg:col-span-4">
+        <CardHeader>
+          <CardTitle>Shortcuts</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul className="-mx-2 grid gap-1">
+            <Shortcut href="/members" icon={Search}>
+              Find a member
+            </Shortcut>
+            <Shortcut href="/corrections" icon={PenLine}>
+              Enter a correction
+            </Shortcut>
+            <Shortcut href="/members/import" icon={FileUp}>
+              Import a file of members
+            </Shortcut>
+            <Shortcut href="/units" icon={UsersRound}>
+              Rename an HBC or department
+            </Shortcut>
+          </ul>
+        </CardContent>
+      </Card>
+
+      <Card className="col-span-2 lg:col-span-6">
         <CardHeader>
           <div>
             <CardTitle>Members by HBC</CardTitle>
             <CardDescription className="mt-1">
-              Active members.
-              {members.withoutPhone > 0 &&
-                ` ${NUMBER.format(members.withoutPhone)} have no personal phone.`}
+              Active members. Choose an HBC to see who is in it.
             </CardDescription>
           </div>
         </CardHeader>
@@ -271,10 +294,69 @@ async function AdministratorOverview({ now }: { now: Date }) {
               No members yet. Approve a registration or import the parish list to begin.
             </Empty>
           ) : (
-            <HbcBars byHbc={members.byHbc} />
+            <UnitBars units={members.byHbc} filter="hbc" bar="bg-night" />
           )}
         </CardContent>
       </Card>
+
+      <Card className="col-span-2 lg:col-span-6">
+        <CardHeader>
+          <div>
+            <CardTitle>Members by department</CardTitle>
+            <CardDescription className="mt-1">
+              {members.active === 0
+                ? "Active members."
+                : `${NUMBER.format(inDepartments)} of ${NUMBER.format(members.active)} active members are in a department; a member may be in several.`}
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {members.active === 0 ? (
+            <Empty>Departments fill as members are approved or imported.</Empty>
+          ) : (
+            <UnitBars units={members.byDepartment} filter="department" bar="bg-brand" />
+          )}
+        </CardContent>
+      </Card>
+
+      <Stat
+        icon={MessageSquareText}
+        label="SMS sent today"
+        value={NUMBER.format(sms.sent)}
+        className="col-span-2 lg:col-span-4"
+      >
+        <span className="block">
+          {smsShare >= 1
+            ? `The daily cap of ${NUMBER.format(sms.cap)} is reached: sending is paused`
+            : smsShare >= 0.8
+              ? `Close to the daily cap of ${NUMBER.format(sms.cap)}`
+              : `of ${NUMBER.format(sms.cap)} allowed a day`}
+        </span>
+        <span aria-hidden="true" className="mt-3 block h-1.5 overflow-hidden rounded-full bg-line">
+          <span
+            className={`block h-full rounded-full ${smsShare >= 0.8 ? "bg-error" : "bg-night"}`}
+            style={{ width: `${Math.min(1, smsShare) * 100}%` }}
+          />
+        </span>
+      </Stat>
+      <Stat
+        icon={PhoneOff}
+        label="No personal phone"
+        value={NUMBER.format(members.withoutPhone)}
+        className="lg:col-span-4"
+      >
+        Active members who can&rsquo;t get an SMS
+      </Stat>
+      <Stat
+        icon={UserMinus}
+        label="Inactive members"
+        value={NUMBER.format(members.inactive)}
+        className="lg:col-span-4"
+        href={members.inactive > 0 ? "/members?status=INACTIVE" : undefined}
+        link="See who they are"
+      >
+        Still in the registry, not counted above
+      </Stat>
     </div>
   );
 }
@@ -344,23 +426,33 @@ async function OfficerOverview({ userId, alone }: { userId: string; alone: boole
                     <TableHead>Reference</TableHead>
                     <TableHead>Name</TableHead>
                     <TableHead>Asked</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Open</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {corrections.items.map((item) => (
                     <TableRow key={item.id} className="hover:bg-cloud">
-                      <TableCell className="whitespace-nowrap">
-                        <Link
-                          href={`/corrections/${item.id}`}
-                          prefetch={false}
-                          className="tabular-nums"
-                        >
-                          {item.reference}
-                        </Link>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {item.reference}
                       </TableCell>
                       <TableCell>{item.fullName}</TableCell>
                       <TableCell className="whitespace-nowrap text-ink-muted">
                         {formatDateTime(item.requestedAt)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Link
+                          href={`/corrections/${item.id}`}
+                          prefetch={false}
+                          className="no-underline"
+                        >
+                          <span className="row-open">
+                            Correct
+                            <span className="sr-only"> {item.reference}</span>
+                            <ArrowRight aria-hidden="true" className="size-4" />
+                          </span>
+                        </Link>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -374,64 +466,120 @@ async function OfficerOverview({ userId, alone }: { userId: string; alone: boole
   );
 }
 
-function QueueTable({ items, hbcs }: { items: QueueItem[]; hbcs: Map<string, string> }) {
+type UnitNames = { hbcs: Map<string, string>; departments: Map<string, string> };
+
+function QueueTable({ items, units }: { items: QueueItem[]; units: UnitNames }) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead>Reference</TableHead>
           <TableHead>Name</TableHead>
-          <TableHead>HBC</TableHead>
+          <TableHead>HBC and departments</TableHead>
           <TableHead>Received</TableHead>
+          <TableHead>
+            <span className="sr-only">Open</span>
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {items.map((item) => (
-          <TableRow key={item.id} className="hover:bg-cloud">
-            <TableCell className="whitespace-nowrap">
-              <Link href={`/review/${item.id}`} prefetch={false} className="tabular-nums">
-                {item.reference}
-              </Link>
-            </TableCell>
-            <TableCell>
-              <span className="block">{item.fullName}</span>
-              {(item.fwoConflict || item.phoneConflict || item.isNewMember) && (
-                <span className="mt-1 flex flex-wrap gap-1">
-                  {item.fwoConflict && <Badge variant="flag">FWO shared</Badge>}
-                  {item.phoneConflict && <Badge variant="flag">Phone shared</Badge>}
-                  {item.isNewMember && <Badge variant="flag">New member</Badge>}
+        {items.map((item) => {
+          const departments = item.departmentIds
+            .map((id) => units.departments.get(id))
+            .filter((name): name is string => !!name)
+            .sort((a, b) => a.localeCompare(b));
+          return (
+            <TableRow key={item.id} className="hover:bg-cloud">
+              <TableCell className="whitespace-nowrap tabular-nums">{item.reference}</TableCell>
+              <TableCell>
+                <span className="block">{item.fullName}</span>
+                {(item.fwoConflict || item.phoneConflict || item.isNewMember) && (
+                  <span className="mt-1 flex flex-wrap gap-1">
+                    {item.fwoConflict && <Badge variant="flag">FWO shared</Badge>}
+                    {item.phoneConflict && <Badge variant="flag">Phone shared</Badge>}
+                    {item.isNewMember && <Badge variant="flag">New member</Badge>}
+                  </span>
+                )}
+              </TableCell>
+              <TableCell>
+                <span className="block">
+                  {item.hbcId ? units.hbcs.get(item.hbcId) : "To be set"}
                 </span>
-              )}
-            </TableCell>
-            <TableCell className="text-ink-muted">
-              {item.hbcId ? hbcs.get(item.hbcId) : "To be set"}
-            </TableCell>
-            <TableCell className="whitespace-nowrap text-ink-muted">
-              {formatDateTime(item.submittedAt)}
-            </TableCell>
-          </TableRow>
-        ))}
+                <span className="block text-ink-muted">
+                  {departments.length ? departments.join(", ") : "No department"}
+                </span>
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-ink-muted">
+                {formatDateTime(item.submittedAt)}
+              </TableCell>
+              <TableCell className="text-right">
+                <Link href={`/review/${item.id}`} prefetch={false} className="no-underline">
+                  <span className="row-open">
+                    Review
+                    <span className="sr-only"> {item.reference}</span>
+                    <ArrowRight aria-hidden="true" className="size-4" />
+                  </span>
+                </Link>
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );
 }
 
-/** One figure: what it counts, the count in the title face, and a line that puts it in context. */
+/** One of the overview's links to a page staff open often. */
+function Shortcut(props: { href: string; icon: LucideIcon; children: ReactNode }) {
+  const Icon = props.icon;
+  return (
+    <li>
+      <Link
+        href={props.href}
+        prefetch={false}
+        className="flex min-h-12 items-center gap-3 rounded-xl px-2 text-ink no-underline transition-colors hover:bg-paper"
+      >
+        <span
+          aria-hidden="true"
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-paper text-brand"
+        >
+          <Icon strokeWidth={1.75} className="size-[1.125rem]" />
+        </span>
+        <span className="flex-1">{props.children}</span>
+        <ArrowRight aria-hidden="true" className="size-4 text-ink-muted" />
+      </Link>
+    </li>
+  );
+}
+
+/**
+ * One figure: what it counts, the count in the title face, and a line that puts it in context.
+ * With `href`, a link under it opens the records behind the figure.
+ */
 function Stat(props: {
   icon: LucideIcon;
   label: string;
   value: string;
+  tone?: "cloud" | "brand";
+  href?: string;
+  /** The link's words, e.g. "See who is waiting". */
+  link?: string;
   className?: string;
   children: ReactNode;
 }) {
   const Icon = props.icon;
+  const brand = props.tone === "brand";
   return (
-    <Card className={`gap-4 p-5 sm:p-6 ${props.className ?? ""}`}>
+    <Card tone={props.tone} className={`gap-4 p-5 sm:p-6 ${props.className ?? ""}`}>
       <CardHeader className="flex-nowrap items-start">
-        <CardTitle className="text-sm font-normal text-ink-muted">{props.label}</CardTitle>
+        <CardTitle className={`text-sm font-normal ${brand ? "text-paper" : "text-ink-muted"}`}>
+          {props.label}
+        </CardTitle>
         <span
           aria-hidden="true"
-          className="-mt-1 flex size-9 shrink-0 items-center justify-center rounded-full bg-paper text-ink"
+          className={`-mt-1 flex size-9 shrink-0 items-center justify-center rounded-full bg-paper ${
+            brand ? "text-brand" : "text-ink"
+          }`}
         >
           <Icon strokeWidth={1.75} className="size-[1.125rem]" />
         </span>
@@ -440,7 +588,21 @@ function Stat(props: {
         <p className="font-display text-[2.75rem] leading-none tracking-[-0.02em] tabular-nums sm:text-5xl">
           {props.value}
         </p>
-        <div className="mt-3 text-sm text-ink-muted">{props.children}</div>
+        <div className={`mt-3 text-sm ${brand ? "text-paper" : "text-ink-muted"}`}>
+          {props.children}
+        </div>
+        {props.href && props.link && (
+          <Link
+            href={props.href}
+            prefetch={false}
+            className={`mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium ${
+              brand ? "text-paper" : ""
+            }`}
+          >
+            {props.link}
+            <ArrowRight aria-hidden="true" className="size-4" />
+          </Link>
+        )}
       </CardContent>
     </Card>
   );

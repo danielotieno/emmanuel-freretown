@@ -6,7 +6,6 @@ import { getDb } from "@/app/_lib/db";
 import { getLogger } from "@/app/_lib/log";
 import { requireStaff } from "@/app/_lib/staff";
 import {
-  addUnit,
   moveUnit,
   renameUnit,
   setUnitActive,
@@ -17,7 +16,8 @@ import {
 import { refusalMessage } from "./messages";
 
 /**
- * A Membership Administrator manages HBCs and departments (FR-9, #23). Every action checks the
+ * A Membership Administrator renames, reorders and deactivates HBCs and departments (FR-9, #23);
+ * none is ever added here, because the parish's HBCs and departments are fixed. Every action checks the
  * staff session and role first (CLAUDE.md rule 1; a Super Administrator qualifies); the
  * organisation module checks everything else and audits each change. Unit names are not
  * personal data, so a refusal may keep the typed name; the URL carries only a code.
@@ -66,23 +66,6 @@ async function answerButton(result: UnitChangeResult, kind: UnitKind, change: st
   if (!result.ok && result.reason !== "invalid") {
     redirect(`/units?refused=${result.reason}&kind=${kind}#${kind}`);
   }
-}
-
-export async function addUnitAction(
-  _previous: UnitFormState,
-  form: FormData,
-): Promise<UnitFormState> {
-  const staff = await requireStaff("MEMBERSHIP_ADMIN");
-  const { kind, requestId } = await common(form);
-  const name = field(form, "name");
-  if (!kind) return { error: "Reload the page and try again.", value: name };
-  const result = await addUnit(await getDb(), {
-    kind,
-    name,
-    actor: { type: "STAFF", userId: staff.userId },
-    requestId,
-  });
-  return { error: await answer(result, kind, "added"), value: name };
 }
 
 export async function renameUnitAction(

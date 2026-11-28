@@ -1,4 +1,16 @@
-import { and, asc, count, desc, eq, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  lt,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { safeQuery, type DbOrTx, type Transaction } from "../../db";
 import {
   registration,
@@ -28,6 +40,8 @@ export type QueueFlag = (typeof QUEUE_FLAGS)[number];
 
 export interface QueueFilters {
   hbcId?: string;
+  /** Registrations whose current revision declares this department. */
+  departmentId?: string;
   channel?: "SELF" | "ASSISTED";
   flag?: QueueFlag;
   eventLabel?: string;
@@ -40,6 +54,8 @@ export interface QueueItem {
   submittedAt: Date;
   fullName: string | null;
   hbcId: string | null;
+  /** The departments the current revision declares (BR-05), in no particular order. */
+  departmentIds: string[];
   eventLabel: string | null;
   isNewMember: boolean;
   noPersonalPhone: boolean;
@@ -58,10 +74,28 @@ export async function listReviewQueue(
   filters: QueueFilters = {},
   limit = 200,
 ): Promise<{ items: QueueItem[]; total: number }> {
-  // An HBC filter that isn't an id matches nothing (and never reaches a uuid column as text).
-  if (filters.hbcId !== undefined && !UUID.test(filters.hbcId)) return { items: [], total: 0 };
+  // A filter that isn't an id matches nothing (and never reaches a uuid column as text).
+  for (const id of [filters.hbcId, filters.departmentId]) {
+    if (id !== undefined && !UUID.test(id)) return { items: [], total: 0 };
+  }
   const where: (SQL | undefined)[] = [eq(registration.status, "SUBMITTED")];
   if (filters.hbcId) where.push(eq(registrationRevision.hbcId, filters.hbcId));
+  if (filters.departmentId) {
+    where.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(registrationRevisionDepartment)
+          .where(
+            and(
+              eq(registrationRevisionDepartment.registrationId, registration.id),
+              eq(registrationRevisionDepartment.revisionNo, registration.currentRevisionNo),
+              eq(registrationRevisionDepartment.departmentId, filters.departmentId),
+            ),
+          ),
+      ),
+    );
+  }
   if (filters.channel) where.push(eq(registration.channel, filters.channel));
   if (filters.eventLabel) where.push(eq(registration.eventLabel, filters.eventLabel));
   if (filters.flag === "FWO_CONFLICT") where.push(eq(registration.fwoConflict, true));
@@ -69,7 +103,7 @@ export async function listReviewQueue(
   if (filters.flag === "NEW_MEMBER") where.push(eq(registrationRevision.isNewMember, true));
   const condition = and(...where);
 
-  const [items, [totals]] = await Promise.all([
+  const [rows, [totals]] = await Promise.all([
     safeQuery(() =>
       db
         .select({
@@ -99,6 +133,41 @@ export async function listReviewQueue(
         .where(condition),
     ),
   ]);
+  // The departments of the rows shown, in one more query: a registration's current revision.
+  const departments = rows.length
+    ? await safeQuery(() =>
+        db
+          .select({
+            registrationId: registrationRevisionDepartment.registrationId,
+            departmentId: registrationRevisionDepartment.departmentId,
+          })
+          .from(registrationRevisionDepartment)
+          .innerJoin(
+            registration,
+            and(
+              eq(registration.id, registrationRevisionDepartment.registrationId),
+              eq(registration.currentRevisionNo, registrationRevisionDepartment.revisionNo),
+            ),
+          )
+          .where(
+            inArray(
+              registrationRevisionDepartment.registrationId,
+              rows.map((r) => r.id),
+            ),
+          ),
+      )
+    : [];
+  const byRegistration = new Map<string, string[]>();
+  for (const d of departments) {
+    byRegistration.set(d.registrationId, [
+      ...(byRegistration.get(d.registrationId) ?? []),
+      d.departmentId,
+    ]);
+  }
+  const items = rows.map((row) => ({
+    ...row,
+    departmentIds: byRegistration.get(row.id) ?? [],
+  }));
   return { items, total: totals?.n ?? 0 };
 }
 

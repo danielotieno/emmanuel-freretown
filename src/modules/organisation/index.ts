@@ -11,7 +11,6 @@ export {
   type UnitCheck,
 } from "./units";
 export {
-  addUnit,
   listUnits,
   moveUnit,
   renameUnit,

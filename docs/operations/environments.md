@@ -170,3 +170,20 @@ Give `--email` exactly the address the person signs in to Cloudflare Access with
 Every other staff member is added by a Super Administrator at `/staff` (#91, D59), never with this script. Add their email to the environment's Cloudflare Access allow-list too; the portal shows a temporary password once, to hand over in person or by phone call. Ask the second Super Administrator (D40) to reset your own authenticator app or password.
 
 Locally, `pnpm dev` serves the staff portal on `http://admin.localhost:3000`; put a `BETTER_AUTH_SECRET` in `.dev.vars` first.
+
+## 9. Removing a test registration
+
+For testing only (D66): a reviewer or staff member has registered to try the system and wants to register again with the same phone or FWO number. The application can't delete a registration or a member, by design, so this runs on a trusted machine with the owner's connection string. It names the registration by its reference, the `REG-…` the tester saw on screen and by SMS, never by a name or a phone number:
+
+```bash
+DATABASE_URL='<owner connection string, direct endpoint>' pnpm testing:remove-registration --reference REG-XXXXX
+```
+
+The script ignores `.env`, prints the database host, and asks you to type the reference again before it does anything, so check both. In one transaction it deletes the registration with its revisions, departments, decisions and verification evidence, the SMS queued about it, the phone challenges of its phone numbers, and, if it was approved, the member created from it with their HBC and department history. The audit entries about them stay, with their values blanked, and one entry (`registration.remove_test`) records the removal. It can't be undone.
+
+What it leaves:
+
+- The rate-limit counters. They hold no readable phone number and empty within the hour, so a tester who has just asked for three codes waits up to an hour before the next.
+- A "shares an FWO number" or "shares a phone" flag on another registration that was flagged because of the removed one. Reject or correct that one as usual, or remove it too if it is also a test.
+
+Never use it for a real member's record. A member who has died or moved away is marked so on their record (FR-6), and their details are removed a year later (D45). Once registration is open to members, think twice before running it against production at all: check the reference with the tester first.

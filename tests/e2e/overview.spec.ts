@@ -48,7 +48,9 @@ test("an administrator sees the queue, the registrations and the membership", as
     "Waiting for review",
     "Registrations received",
     "Next in the queue",
+    "Shortcuts",
     "Members by HBC",
+    "Members by department",
   ]) {
     await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
   }
@@ -61,6 +63,15 @@ test("an administrator sees the queue, the registrations and the membership", as
 
   await expectNoSidewaysScroll(page);
   await expectNoAxeViolations(page);
+
+  // A department's row opens its members: the member list, filtered to that department.
+  await page.getByRole("link", { name: /^English Choir/ }).click();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Members: English Choir" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Department")).toHaveValue(/.+/);
+  await expectNoAxeViolations(page);
+  await page.goto(ADMIN);
 
   // The account menu names the person and holds the two things they do to their own account.
   await page.getByRole("button", { name: "Your account: Overview Administrator" }).click();

@@ -1,7 +1,10 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getDb } from "@/app/_lib/db";
 import { requireStaff } from "@/app/_lib/staff";
 import { AlertIcon, CheckIcon } from "@/components/icons";
+import { unitMemberCounts } from "@/modules/membership";
 import {
   listUnits,
   UNIT_KINDS,
@@ -17,7 +20,6 @@ import { StaffShell } from "../_components/staff-shell";
 export const metadata: Metadata = { title: "HBCs and departments · Staff" };
 
 const DONE_MESSAGES: Record<string, string> = {
-  added: "Added. It can be chosen on registrations now.",
   renamed: "Renamed. Every registration and member in it shows the new name.",
   moved: "Moved. Forms list them in this order.",
   deactivated:
@@ -36,16 +38,19 @@ type Search = Record<string, string | string[] | undefined>;
 
 /**
  * HBCs and departments (FR-9, #23), for Membership Administrators and Super Administrators:
- * add, rename, reorder, deactivate and reactivate. Nothing is ever deleted. Viewing the list is
- * not recorded (D31); every change is audited by the organisation module.
+ * rename, reorder, deactivate and reactivate, and how many active members each has, with a link
+ * to them. The parish's HBCs and departments are fixed: none is added here and none is ever
+ * deleted. Viewing the list is not recorded (D31); every change is audited by the organisation
+ * module.
  */
 export default async function UnitsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
   const search = await searchParams;
   const db = await getDb();
-  const [hbcs, departments] = await Promise.all([
+  const [hbcs, departments, counts] = await Promise.all([
     listUnits(db, "hbc"),
     listUnits(db, "department"),
+    unitMemberCounts(db),
   ]);
   const done = typeof search.done === "string" ? DONE_MESSAGES[search.done] : undefined;
   const refusedKind = (UNIT_KINDS as readonly unknown[]).includes(search.kind)
@@ -59,11 +64,12 @@ export default async function UnitsPage({ searchParams }: { searchParams: Promis
     <StaffShell staff={staff} current="units" width="prose">
       <h1 className="text-title">HBCs and departments</h1>
       <p className="mt-2 text-ink-muted">
-        The units members choose on registration forms, in the order shown here. A unit is never
-        deleted: deactivate it, and it can no longer be chosen, while members and registrations
-        already in it keep it, but a registration waiting for review that chose it can&rsquo;t be
-        approved until it is corrected. Every change is recorded in the audit log. The
-        homepage&rsquo;s list of HBCs updates within six hours.
+        The units members choose on registration forms, in the order shown here, and how many active
+        members each has. The list is fixed: none is added and none is deleted. Deactivate one, and
+        it can no longer be chosen, while members and registrations already in it keep it, but a
+        registration waiting for review that chose it can&rsquo;t be approved until it is corrected.
+        Every change is recorded in the audit log. The homepage&rsquo;s list of HBCs updates within
+        six hours.
       </p>
 
       {done && (
@@ -82,14 +88,15 @@ export default async function UnitsPage({ searchParams }: { searchParams: Promis
         </p>
       )}
 
-      <UnitSection kind="hbc" units={hbcs} />
-      <UnitSection kind="department" units={departments} />
+      <UnitSection kind="hbc" units={hbcs} counts={counts.hbcs} />
+      <UnitSection kind="department" units={departments} counts={counts.departments} />
     </StaffShell>
   );
 }
 
-function UnitSection({ kind, units }: { kind: UnitKind; units: UnitRow[] }) {
-  const { one, many } = KIND_NAMES[kind];
+function UnitSection(props: { kind: UnitKind; units: UnitRow[]; counts: Map<string, number> }) {
+  const { kind, units, counts } = props;
+  const { many } = KIND_NAMES[kind];
   return (
     <section id={kind} aria-labelledby={`${kind}-heading`} className="mt-12 scroll-mt-8">
       <h2 id={`${kind}-heading`} className="text-subtitle">
@@ -98,10 +105,13 @@ function UnitSection({ kind, units }: { kind: UnitKind; units: UnitRow[] }) {
       <ol className="in-card mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-paper text-card">
         {units.map((unit, i) => (
           <li key={unit.id} className="space-y-2 px-5 py-4">
-            <p className={unit.isActive ? "" : "text-ink-muted"}>
-              {unit.name}
-              {!unit.isActive && <span> · Inactive</span>}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <p className={unit.isActive ? "" : "text-ink-muted"}>
+                {unit.name}
+                {!unit.isActive && <span> · Inactive</span>}
+              </p>
+              <MembersLink kind={kind} unit={unit} count={counts.get(unit.id) ?? 0} />
+            </div>
             <div className="-ml-2 flex flex-wrap items-center gap-x-2">
               <Button
                 kind={kind}
@@ -129,6 +139,7 @@ function UnitSection({ kind, units }: { kind: UnitKind; units: UnitRow[] }) {
                 action={setUnitActiveAction}
                 name="active"
                 value={String(!unit.isActive)}
+                danger={unit.isActive}
               >
                 {unit.isActive ? "Deactivate" : "Reactivate"}
               </Button>
@@ -145,10 +156,24 @@ function UnitSection({ kind, units }: { kind: UnitKind; units: UnitRow[] }) {
           </li>
         ))}
       </ol>
-      <div className="in-card mt-4 rounded-2xl border border-line bg-paper p-5 text-card">
-        <NameForm kind={kind} label={`Add a new ${one}`} submit="Add" />
-      </div>
     </section>
+  );
+}
+
+/** How many active members the unit has, as a link to them in the member records. */
+function MembersLink({ kind, unit, count }: { kind: UnitKind; unit: UnitRow; count: number }) {
+  const label = `${count} active ${count === 1 ? "member" : "members"}`;
+  if (count === 0) return <span className="text-small text-ink-muted">{label}</span>;
+  return (
+    <Link
+      href={`/members?${kind}=${unit.id}`}
+      prefetch={false}
+      className="inline-flex min-h-11 items-center gap-1.5 text-small"
+    >
+      {label}
+      <span className="sr-only"> of {unit.name}</span>
+      <ArrowRight aria-hidden="true" className="size-4" />
+    </Link>
   );
 }
 
@@ -160,6 +185,8 @@ function Button(props: {
   name: string;
   value: string;
   disabled?: boolean;
+  /** Takes something away: red. */
+  danger?: boolean;
   children: string;
 }) {
   return (
@@ -167,7 +194,11 @@ function Button(props: {
       <input type="hidden" name="kind" value={props.kind} />
       <input type="hidden" name="id" value={props.unit.id} />
       <input type="hidden" name={props.name} value={props.value} />
-      <button type="submit" className="btn-text" disabled={props.disabled}>
+      <button
+        type="submit"
+        className={props.danger ? "btn-text btn-text-danger" : "btn-text"}
+        disabled={props.disabled}
+      >
         {props.children}
         <span className="sr-only"> {props.unit.name}</span>
       </button>

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { isUniqueViolation, safeQuery, type DbOrTx, type Transaction } from "../../db";
 import {
   departmentMembership,
@@ -147,6 +147,8 @@ export interface MemberListItem {
 
 export interface MemberListFilters {
   hbcId?: string;
+  /** Members with an open membership of this department, declared or confirmed (BR-05). */
+  departmentId?: string;
   status?: MemberStatus;
 }
 
@@ -165,7 +167,7 @@ const openPeriod = and(
 );
 
 /**
- * Members by name, filtered by HBC and status, at most `limit` of them, with the total. A list
+ * Members by name, filtered by HBC, department and status, at most `limit` of them, with the total. A list
  * page: viewing it is not recorded (D31). Filters are ids and statuses, never personal data, so
  * the page may keep them in its URL.
  */
@@ -179,6 +181,23 @@ export async function listMembers(
     // Not a well-formed id: no HBC, so no members (never a database error).
     if (!UUID.test(filters.hbcId)) return { items: [], total: 0 };
     conditions.push(eq(memberHbcAssignment.hbcId, filters.hbcId));
+  }
+  if (filters.departmentId !== undefined) {
+    if (!UUID.test(filters.departmentId)) return { items: [], total: 0 };
+    conditions.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(departmentMembership)
+          .where(
+            and(
+              eq(departmentMembership.memberId, member.id),
+              eq(departmentMembership.departmentId, filters.departmentId),
+              isNull(departmentMembership.validTo),
+            ),
+          ),
+      ),
+    );
   }
   if (filters.status) conditions.push(eq(member.status, filters.status));
   const where = conditions.length ? and(...conditions) : undefined;

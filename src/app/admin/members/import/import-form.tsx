@@ -176,7 +176,7 @@ export function ImportForm() {
             </label>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row-reverse sm:justify-end">
-            <Submit intent="confirm" className="btn-primary">
+            <Submit intent="confirm" className="btn-save">
               Import {plural(toImport, "member")}
             </Submit>
             <Submit intent="restart" className="btn-secondary" formNoValidate>

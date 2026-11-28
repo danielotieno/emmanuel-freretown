@@ -8,14 +8,13 @@ describe("HBC and department server actions (CLAUDE.md rule 1, NFR-8)", () => {
   const source = readFileSync(new URL("./actions.ts", import.meta.url), "utf8");
   const exported = [...source.matchAll(/^export async function (\w+)\([^)]*\)[^{]*\{\n\s*(.*)/gm)];
 
-  it("exports the four actions, and no other function the check could miss", () => {
+  it("exports the three actions, and no other function the check could miss", () => {
     expect(exported.map((a) => a[1])).toEqual([
-      "addUnitAction",
       "renameUnitAction",
       "moveUnitAction",
       "setUnitActiveAction",
     ]);
-    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(4);
+    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(3);
   });
 
   it("checks for a Membership Administrator first in each (FR-9, requirements §3)", () => {

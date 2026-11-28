@@ -64,7 +64,19 @@ test("registers a member: details, code, reference (FR-1)", async ({ page }) => 
   });
   await page.getByRole("button", { name: en.reg_send_code }).click();
 
-  await page.getByLabel(en.reg_code_label).fill("123456");
+  // A paste of the whole SMS keeps only the six digits (D65).
+  const code = page.getByLabel(en.reg_code_label);
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(async () => {
+    await code.evaluate((input) => {
+      const data = new DataTransfer();
+      data.setData("text", "ACK Emmanuel: your code is 123456. It expires in 5 minutes.");
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(code).toHaveValue("123456", { timeout: 500 });
+  }).toPass();
   await page.getByRole("button", { name: en.reg_verify }).click();
   await expect(page.getByText(en.err_code_wrong.replace("{count}", "4"))).toBeVisible();
 

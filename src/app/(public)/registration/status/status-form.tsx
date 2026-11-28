@@ -5,6 +5,7 @@ import { AlertIcon, ArrowIcon, BellIcon, CheckIcon, InfoIcon } from "@/component
 import { Turnstile } from "@/components/turnstile";
 import {
   BACK,
+  CodeInput,
   FormShell,
   INPUT,
   invalid,
@@ -150,13 +151,8 @@ export function StatusForm({
                 hint={`${text.codeSent.replace("{phone}", values.phone)} ${text.codeHint}`}
                 error={errors.code}
               >
-                <input
-                  id="code"
-                  name="code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  {...invalid("code", errors)}
+                <CodeInput
+                  errors={errors}
                   className={`${INPUT} max-w-[12ch] text-center text-subtitle tracking-[0.3em] tabular-nums`}
                 />
               </Question>

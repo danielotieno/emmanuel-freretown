@@ -34,3 +34,62 @@
 .staff-nav {
   scrollbar-width: none;
 }
+
+/*
+ * Staff buttons say what they do by colour as well as by their words (DESIGN.md §8): green saves
+ * or confirms, red removes, refuses or takes access away, and Signal Blue is every other action,
+ * solid for the screen's main one and outlined for the rest.
+ */
+@layer components {
+  .btn-save,
+  .btn-danger {
+    @apply inline-flex min-h-12 items-center justify-center gap-2.5 rounded-full px-7 text-button text-paper no-underline transition-[background-color,transform] duration-150 ease-out select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-save {
+    @apply bg-success hover:bg-success-deep active:bg-success-deep;
+  }
+
+  .btn-danger {
+    @apply bg-error hover:bg-error-deep active:bg-error-deep;
+  }
+
+  /* A removal in a row of text buttons. */
+  .btn-text.btn-text-danger {
+    @apply text-error hover:text-error-deep;
+  }
+
+  html.staff .btn-secondary {
+    @apply border-brand text-brand hover:border-brand-deep hover:bg-mist hover:text-brand-deep;
+  }
+
+  :is(.btn-save, .btn-danger)[aria-busy="true"] {
+    opacity: 1;
+    cursor: progress;
+  }
+
+  :is(.btn-save, .btn-danger)[aria-busy="true"] > svg {
+    display: none;
+  }
+
+  .btn-save[aria-busy="true"] {
+    background-color: var(--color-success-deep);
+  }
+
+  .btn-danger[aria-busy="true"] {
+    background-color: var(--color-error-deep);
+  }
+
+  /*
+   * A row that opens a record: the whole row is the link, and its last cell is a small pill
+   * that says so and fills on hover, so nobody has to guess that the row can be pressed.
+   */
+  .row-open {
+    @apply inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-brand px-3.5 text-sm font-medium text-brand transition-colors;
+  }
+
+  a:hover > .row-open,
+  a:focus-visible > .row-open {
+    @apply bg-brand text-paper;
+  }
+}

@@ -348,7 +348,7 @@ function Submit({ children }: { children: ReactNode }) {
       type="submit"
       disabled={pending}
       aria-busy={pending || undefined}
-      className="btn-primary w-full sm:w-auto"
+      className="btn-save w-full sm:w-auto"
     >
       {pending && <span aria-hidden="true" className="spinner" />}
       {children}

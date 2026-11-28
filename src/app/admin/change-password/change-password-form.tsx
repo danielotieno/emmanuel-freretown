@@ -51,12 +51,7 @@ export function ChangePasswordForm({ forced }: { forced: boolean }) {
 function Submit() {
   const { pending } = useFormStatus();
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      aria-busy={pending || undefined}
-      className="btn-primary"
-    >
+    <button type="submit" disabled={pending} aria-busy={pending || undefined} className="btn-save">
       {pending && <span aria-hidden="true" className="spinner" />}
       Change password
     </button>

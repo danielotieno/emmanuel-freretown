@@ -606,7 +606,9 @@ function Desk({ text, officerId, hbcs, departments, turnstileSiteKey, privacyUrl
                   ? "submit"
                   : "next"
             }
-            className={PRIMARY}
+            className={
+              step === "code" || (step === "confirm" && values.phoneMode !== "otp") ? SAVE : PRIMARY
+            }
           >
             {step === "confirm"
               ? values.phoneMode === "otp"
@@ -689,6 +691,8 @@ function Card({ children }: { children: ReactNode }) {
 
 // Shared control styles live in globals.css (@layer components).
 const PRIMARY = "btn-primary w-full sm:w-auto sm:min-w-44";
+/** The button that submits the registration: green, as every save is on staff pages. */
+const SAVE = "btn-save w-full sm:w-auto sm:min-w-44";
 const SECONDARY = "btn-secondary w-full sm:w-auto";
 const BACK = "btn-text w-full justify-center sm:w-auto sm:justify-start sm:px-0";
 const QUESTION = "text-subtitle outline-none";

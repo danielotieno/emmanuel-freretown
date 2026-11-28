@@ -79,7 +79,7 @@ export function DecisionForms(props: {
               {props.hasPhone ? ", and sends the member an SMS" : ""}.
             </p>
           )}
-          <Submit className="btn-primary w-full sm:w-auto" disabled={blocked}>
+          <Submit className="btn-save w-full sm:w-auto" disabled={blocked}>
             Approve
           </Submit>
         </form>
@@ -100,6 +100,7 @@ export function DecisionForms(props: {
           state={rejected}
           hidden={hidden}
           button="Reject"
+          danger
           id="reject"
         />
       </div>
@@ -112,6 +113,8 @@ function ReasonForm(props: {
   title: string;
   hint: string;
   button: string;
+  /** A refusal: its button is red. */
+  danger?: boolean;
   action: (form: FormData) => void;
   state: DecisionState;
   hidden: ReactNode;
@@ -151,7 +154,9 @@ function ReasonForm(props: {
           aria-describedby={`${props.id}-hint${invalid ? ` ${props.id}-error` : ""}`}
           className="field min-h-24 py-3"
         />
-        <Submit className="btn-secondary w-full sm:w-auto">{props.button}</Submit>
+        <Submit className={`${props.danger ? "btn-danger" : "btn-secondary"} w-full sm:w-auto`}>
+          {props.button}
+        </Submit>
       </form>
     </details>
   );

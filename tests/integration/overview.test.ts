@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
-import { membershipOverview } from "../../src/modules/membership";
+import { listMembers, membershipOverview, unitMemberCounts } from "../../src/modules/membership";
 import { reserveSms, smsUsageToday, type SmsProvider } from "../../src/modules/notifications";
 import {
   approveRegistration,
   checkAssistedRegistration,
   checkSelfRegistration,
   deskOverview,
+  listReviewQueue,
   OVERVIEW_DAYS,
   registrationOverview,
   rejectRegistration,
@@ -215,7 +216,7 @@ describe("the staff dashboard's figures", () => {
       await asApp(tx);
       const judea = await idOf(tx, "hbc", "Judea");
       const before = await membershipOverview(tx);
-      const inJudea = (o: typeof before) => o.byHbc.find((h) => h.hbcId === judea)!.active;
+      const inJudea = (o: typeof before) => o.byHbc.find((h) => h.id === judea)!.active;
 
       const reg = await registered(tx, "test-officer-overview");
       expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
@@ -235,6 +236,91 @@ describe("the staff dashboard's figures", () => {
       // Every active HBC is listed, the largest first.
       const counts = after.byHbc.map((h) => h.active);
       expect(counts).toEqual([...counts].sort((a, b) => b - a));
+    });
+  });
+
+  it("counts active members in each department, and those in none", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const choir = await idOf(tx, "department", "English Choir");
+      const kayo = await idOf(tx, "department", "KAYO");
+      const judea = await idOf(tx, "hbc", "Judea");
+      const before = await membershipOverview(tx);
+      const countsBefore = await unitMemberCounts(tx);
+      const inDepartment = (o: typeof before, id: string) =>
+        o.byDepartment.find((d) => d.id === id)!.active;
+
+      // One member in two departments, one in a single department, one in none.
+      for (const departmentIds of [[choir, kayo], [choir], []]) {
+        const reg = await registered(tx, "test-officer-overview", { departmentIds });
+        expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+      }
+
+      const after = await membershipOverview(tx);
+      expect(inDepartment(after, choir)).toBe(inDepartment(before, choir) + 2);
+      expect(inDepartment(after, kayo)).toBe(inDepartment(before, kayo) + 1);
+      expect(after.withoutDepartment).toBe(before.withoutDepartment + 1);
+      expect(after.inactive).toBe(before.inactive);
+      const counts = after.byDepartment.map((d) => d.active);
+      expect(counts).toEqual([...counts].sort((a, b) => b - a));
+
+      // The same figures by unit id, for the page that lists the units.
+      const countsAfter = await unitMemberCounts(tx);
+      expect(countsAfter.departments.get(choir)).toBe(
+        (countsBefore.departments.get(choir) ?? 0) + 2,
+      );
+      expect(countsAfter.departments.get(kayo)).toBe((countsBefore.departments.get(kayo) ?? 0) + 1);
+      expect(countsAfter.hbcs.get(judea)).toBe((countsBefore.hbcs.get(judea) ?? 0) + 3);
+    });
+  });
+
+  it("lists the members of one department (FR-6)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const choir = await idOf(tx, "department", "English Choir");
+      const kayo = await idOf(tx, "department", "KAYO");
+      const before = await listMembers(tx, { departmentId: kayo }, 1);
+
+      const inKayo = await registered(tx, "test-officer-overview", {
+        fullName: "Zz Overview In Kayo",
+        departmentIds: [choir, kayo],
+      });
+      const notInKayo = await registered(tx, "test-officer-overview", { departmentIds: [choir] });
+      for (const reg of [inKayo, notInKayo]) {
+        expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+      }
+
+      const after = await listMembers(tx, { departmentId: kayo }, 1000);
+      expect(after.total).toBe(before.total + 1);
+      expect(after.items.map((m) => m.fullName)).toContain("Zz Overview In Kayo");
+      // With the HBC as well: both filters must hold.
+      const elsewhere = await idOf(tx, "hbc", "Zion Freretown");
+      const both = await listMembers(tx, { departmentId: kayo, hbcId: elsewhere }, 1000);
+      expect(both.items.map((m) => m.fullName)).not.toContain("Zz Overview In Kayo");
+      // An id that isn't one finds nobody, and never reaches the database as text.
+      expect(await listMembers(tx, { departmentId: "kayo" })).toEqual({ items: [], total: 0 });
+    });
+  });
+
+  it("shows each waiting registration's departments, and filters the queue by one (FR-4)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const choir = await idOf(tx, "department", "English Choir");
+      const kayo = await idOf(tx, "department", "KAYO");
+      const two = await registered(tx, "test-officer-overview", { departmentIds: [choir, kayo] });
+      const none = await registered(tx, "test-officer-overview", { departmentIds: [] });
+
+      const all = await listReviewQueue(tx, {}, 1000);
+      const item = (id: string) => all.items.find((i) => i.id === id)!;
+      expect([...item(two.registrationId).departmentIds].sort()).toEqual([choir, kayo].sort());
+      expect(item(none.registrationId).departmentIds).toEqual([]);
+
+      const inKayo = await listReviewQueue(tx, { departmentId: kayo }, 1000);
+      const ids = inKayo.items.map((i) => i.id);
+      expect(ids).toContain(two.registrationId);
+      expect(ids).not.toContain(none.registrationId);
+      expect(inKayo.total).toBe(inKayo.items.length);
+      expect(await listReviewQueue(tx, { departmentId: "kayo" })).toEqual({ items: [], total: 0 });
     });
   });
 

@@ -237,12 +237,19 @@ export type OtpSendOutcome = "sent" | "paused" | "failed";
 export async function sendOtpSms(
   db: DbOrTx,
   provider: SmsProvider,
-  otp: { phoneE164: string; code: string; language: "en" | "sw"; trackingId: string },
+  otp: {
+    phoneE164: string;
+    code: string;
+    language: "en" | "sw";
+    trackingId: string;
+    /** The public page's hostname, when the member types the code there themselves. */
+    webOtpHost?: string;
+  },
 ): Promise<OtpSendOutcome> {
   if (!PHONE_E164_REGEX.test(otp.phoneE164)) {
     throw new SafeError("invalid_sms_phone", "SMS go to Kenyan mobile numbers only");
   }
-  const text = renderOtpSms(otp.code, otp.language);
+  const text = renderOtpSms(otp.code, otp.language, otp.webOtpHost);
   if (!(await reserveSms(db))) return "paused";
   const result = await provider.send({ to: otp.phoneE164, text, trackingId: otp.trackingId });
   if (result.outcome === "accepted" || result.outcome === "duplicate") return "sent";
