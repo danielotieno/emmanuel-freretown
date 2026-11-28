@@ -111,6 +111,54 @@ test("the capturing officer can't approve (BR-10), and a stale decision says so 
   await expect(section(page, "Decisions").getByText("Registered twice by mistake")).toBeVisible();
 });
 
+test("an administrator withdraws a registration waiting for a correction (#123)", async ({
+  page,
+  browser,
+}) => {
+  const eventLabel = `E2E withdraw ${randomDigits(6)}`;
+  const fullName = `Withdrawn Person ${randomDigits(4)}`;
+  await signIn(page, ["REGISTRATION_OFFICER"], "E2E Officer");
+  await registerAtDesk(page, { fullName, eventLabel });
+
+  const admin = await otherStaff(browser, ["MEMBERSHIP_ADMIN"], "E2E Administrator");
+  await openFromQueue(admin, eventLabel, fullName);
+  const id = admin.url().split("/").pop()!;
+  const correction = admin.locator('[data-decision="correction"]');
+  await correction.locator("summary").click();
+  await correction.getByLabel("Reason").fill("Wrong HBC");
+  await correction.getByRole("button", { name: "Ask for a correction" }).click();
+  await expect(admin).toHaveURL(`${ADMIN}/review?done=correction`);
+
+  // Only an administrator is offered the way to withdraw from the correction page.
+  await page.goto(`${ADMIN}/corrections/${id}`);
+  await expect(page.getByRole("heading", { level: 1, name: /^REG-/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Withdraw the registration" })).toBeHidden();
+
+  await admin.goto(`${ADMIN}/corrections/${id}`);
+  await admin.getByRole("link", { name: "Withdraw the registration" }).click();
+  await expect(admin).toHaveURL(`${ADMIN}/review/${id}`);
+  // Waiting for a correction, the only decision offered is withdrawing.
+  await expect(admin.getByRole("button", { name: "Approve" })).toBeHidden();
+  await expect(admin.locator('[data-decision="reject"]')).toBeHidden();
+  const withdraw = admin.locator('[data-decision="withdraw"]');
+  await withdraw.locator("summary").click();
+  await expectNoAxeViolations(admin);
+  await withdraw.getByLabel("Reason").fill("Never came back for the correction");
+  await withdraw.getByRole("button", { name: "Withdraw" }).click();
+  await expect(admin).toHaveURL(`${ADMIN}/review?done=withdrawn`);
+  await expect(admin.getByRole("status")).toHaveText("Withdrawn.");
+
+  await admin.goto(`${ADMIN}/review/${id}`);
+  await expect(admin.getByText("Withdrawn: there is nothing more to decide here.")).toBeVisible();
+  await expect(
+    section(admin, "Decisions").getByText("Never came back for the correction"),
+  ).toBeVisible();
+  await admin.context().close();
+
+  await page.goto(`${ADMIN}/corrections`);
+  await expect(page.getByRole("link", { name: new RegExp(fullName) })).toBeHidden();
+});
+
 test("a Registration Officer alone can't open the queue or a registration (NFR-8)", async ({
   page,
 }) => {

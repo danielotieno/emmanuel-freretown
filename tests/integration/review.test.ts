@@ -7,11 +7,14 @@ import {
   approveRegistration,
   checkAssistedRegistration,
   listQueueEvents,
+  listCorrections,
   listReviewQueue,
+  openRegistrationForCorrection,
   openRegistrationForReview,
   rejectRegistration,
   requestCorrection,
   submitAssistedRegistration,
+  withdrawRegistration,
   type AssistedRegistrationFields,
 } from "../../src/modules/registration";
 import { connectTestDrizzle, rolledBack } from "./db";
@@ -585,6 +588,197 @@ describe("rejectRegistration and requestCorrection (FR-4)", () => {
           actor: ADMIN,
         }),
       ).toEqual({ ok: true, smsId: null });
+    });
+  });
+});
+
+describe("withdrawRegistration (requirements §6, #123)", () => {
+  const withdraw = async (tx: Transaction, id: string, reason = "Member asked to withdraw") =>
+    withdrawRegistration(tx, {
+      registrationId: id,
+      version: await versionOf(tx, id),
+      reason,
+      actor: ADMIN,
+    });
+
+  async function askForCorrection(tx: Transaction, id: string) {
+    const asked = await requestCorrection(tx, {
+      registrationId: id,
+      version: await versionOf(tx, id),
+      reason: "Wrong HBC: lives in Samaria",
+      actor: ADMIN,
+    });
+    expect(asked.ok).toBe(true);
+  }
+
+  /** The registration's status, its decisions and its withdraw audit entries. */
+  async function recorded(tx: Transaction, id: string) {
+    const status = await tx.execute<{ status: string; decided: boolean }>(
+      sql`SELECT status, decided_at IS NOT NULL AS decided FROM registration WHERE id = ${id}`,
+    );
+    const decisions = await tx.execute<{ action: string; reason: string | null }>(sql`
+      SELECT action, reason FROM registration_decision
+       WHERE registration_id = ${id} ORDER BY at, action`);
+    const entries = await tx.execute<Record<string, unknown>>(sql`
+      SELECT actor_id, before, after FROM audit_entry
+       WHERE entity_type = 'registration' AND entity_id = ${id}::text
+         AND action = 'registration.withdraw'`);
+    return { ...status.rows[0], decisions: decisions.rows, audit: entries.rows };
+  }
+
+  it("requires a reason", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await registered(tx);
+      const invalid = { name: "SafeError", code: "invalid_reason" };
+      await expect(withdraw(tx, id, "  ")).rejects.toMatchObject(invalid);
+      await expect(withdraw(tx, id, "x".repeat(501))).rejects.toMatchObject(invalid);
+    });
+  });
+
+  it("withdraws a registration waiting for review, audited, without an SMS", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await registered(tx);
+      const sms = await count(tx, "sms_outbox");
+      expect(await withdraw(tx, id, "  Member asked to withdraw  ")).toEqual({
+        ok: true,
+        smsId: null,
+      });
+      expect(await count(tx, "sms_outbox")).toBe(sms);
+      expect(await recorded(tx, id)).toEqual({
+        status: "WITHDRAWN",
+        decided: true,
+        decisions: [{ action: "WITHDRAW", reason: "Member asked to withdraw" }],
+        audit: [
+          {
+            actor_id: ADMIN.userId,
+            before: { status: "SUBMITTED" },
+            after: { status: "WITHDRAWN", reason: "Member asked to withdraw" },
+          },
+        ],
+      });
+      // Final: out of the queue, and nothing more can happen to it.
+      expect((await listReviewQueue(tx)).items.map((i) => i.id)).not.toContain(id);
+      expect(await approve(tx, id)).toEqual({ ok: false, reason: "stale" });
+      expect(await withdraw(tx, id)).toEqual({ ok: false, reason: "stale" });
+    });
+  });
+
+  it("withdraws one waiting for a correction, which then can't be corrected", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await registered(tx, { phone: "0700 009 300" });
+      await askForCorrection(tx, id);
+      const sms = await count(tx, "sms_outbox");
+      expect(await withdraw(tx, id, "Never came back for the correction")).toEqual({
+        ok: true,
+        smsId: null,
+      });
+      expect(await count(tx, "sms_outbox")).toBe(sms);
+      expect(await recorded(tx, id)).toMatchObject({
+        status: "WITHDRAWN",
+        decisions: [
+          { action: "REQUEST_CORRECTION", reason: "Wrong HBC: lives in Samaria" },
+          { action: "WITHDRAW", reason: "Never came back for the correction" },
+        ],
+        audit: [
+          {
+            before: { status: "CORRECTION_REQUESTED" },
+            after: { status: "WITHDRAWN", reason: "Never came back for the correction" },
+          },
+        ],
+      });
+      expect((await listCorrections(tx)).items.map((i) => i.id)).not.toContain(id);
+      expect(await openRegistrationForCorrection(tx, { registrationId: id, actor: ADMIN })).toBe(
+        "not_waiting",
+      );
+    });
+  });
+
+  it("frees the FWO number of a duplicate whose member never came back (BR-03, #123)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const stuck = await registered(tx, { fwoNumber: "7720" });
+      const holder = await registered(tx, { fwoNumber: "7720" });
+      await askForCorrection(tx, stuck);
+      // Waiting for a correction still counts as open, so the other one can't be approved...
+      expect(await approve(tx, holder)).toEqual({ ok: false, reason: "fwo_in_open_registration" });
+      // ...and it can't be rejected, since it isn't waiting for review.
+      expect(
+        await rejectRegistration(tx, {
+          registrationId: stuck,
+          version: await versionOf(tx, stuck),
+          reason: "Duplicate",
+          actor: ADMIN,
+        }),
+      ).toEqual({ ok: false, reason: "stale" });
+
+      expect((await withdraw(tx, stuck, "Duplicate; member never came back")).ok).toBe(true);
+      expect((await approve(tx, holder)).ok).toBe(true);
+    });
+  });
+
+  it("frees the phone of a registration whose member never came back (BR-06, #123)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const stuck = await registered(tx, { phone: "0700 009 400" });
+      const keeper = await registered(tx, { phone: "0700 009 400" });
+      await askForCorrection(tx, stuck);
+      expect(await approve(tx, keeper)).toEqual({
+        ok: false,
+        reason: "phone_in_open_registration",
+      });
+      expect((await withdraw(tx, stuck, "Agreed the other person keeps the phone")).ok).toBe(true);
+      expect((await approve(tx, keeper)).ok).toBe(true);
+    });
+  });
+
+  it("fails as stale when the registration changed since it was opened, writing nothing", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await registered(tx);
+      const seen = await versionOf(tx, id);
+      await askForCorrection(tx, id);
+      const before = await counts(tx);
+      expect(
+        await withdrawRegistration(tx, {
+          registrationId: id,
+          version: seen,
+          reason: "Member asked to withdraw",
+          actor: ADMIN,
+        }),
+      ).toEqual({ ok: false, reason: "stale" });
+      expect(await counts(tx)).toEqual(before);
+    });
+  });
+
+  it("refuses an unknown or malformed id, and a decided registration", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      for (const registrationId of [randomUUID(), "nope"]) {
+        expect(
+          await withdrawRegistration(tx, {
+            registrationId,
+            version: 1,
+            reason: "Member asked to withdraw",
+            actor: ADMIN,
+          }),
+        ).toEqual({ ok: false, reason: "not_found" });
+      }
+      const approved = await registered(tx);
+      expect((await approve(tx, approved)).ok).toBe(true);
+      const rejected = await registered(tx);
+      await rejectRegistration(tx, {
+        registrationId: rejected,
+        version: await versionOf(tx, rejected),
+        reason: "Not of this parish",
+        actor: ADMIN,
+      });
+      const before = await counts(tx);
+      expect(await withdraw(tx, approved)).toEqual({ ok: false, reason: "stale" });
+      expect(await withdraw(tx, rejected)).toEqual({ ok: false, reason: "stale" });
+      expect(await counts(tx)).toEqual(before);
     });
   });
 });

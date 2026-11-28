@@ -10,13 +10,14 @@ describe("review server actions (CLAUDE.md rule 1, NFR-8)", () => {
   const source = readFileSync(new URL("./actions.ts", import.meta.url), "utf8");
   const exported = [...source.matchAll(/^export async function (\w+)\([^)]*\)[^{]*\{\n\s*(.*)/gm)];
 
-  it("exports the three decisions, and no other function the check could miss", () => {
+  it("exports the three decisions and withdrawal, and no other function the check could miss", () => {
     expect(exported.map((a) => a[1])).toEqual([
       "approveAction",
       "rejectAction",
       "correctionAction",
+      "withdrawAction",
     ]);
-    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(3);
+    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(4);
   });
 
   it.each(exported.map((a) => [a[1], a[2]]))(

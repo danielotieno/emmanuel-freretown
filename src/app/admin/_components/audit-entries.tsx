@@ -28,6 +28,7 @@ const ACTION_NAMES: Record<string, string> = {
   "registration.approve": "Approved",
   "registration.reject": "Rejected",
   "registration.request_correction": "Correction requested",
+  "registration.withdraw": "Withdrawn",
   "registration.correct": "Corrected by staff",
   "registration.flag_conflict": "Conflict flagged",
   "registration.view": "Opened",

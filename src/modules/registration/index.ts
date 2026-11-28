@@ -84,4 +84,5 @@ export {
   type QueueItem,
   type RegistrationForReview,
   type RevisionDetails,
+  withdrawRegistration,
 } from "./review";

@@ -3,7 +3,13 @@
 import { useActionState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertIcon, PlusIcon } from "@/components/icons";
-import { approveAction, correctionAction, rejectAction, type DecisionState } from "./actions";
+import {
+  approveAction,
+  correctionAction,
+  rejectAction,
+  withdrawAction,
+  type DecisionState,
+} from "./actions";
 
 /**
  * Reasons are kept after retention removes a registration's personal details (BR-14), so they
@@ -12,11 +18,14 @@ import { approveAction, correctionAction, rejectAction, type DecisionState } fro
 const KEPT =
   "Don't write names, phone or FWO numbers here: the reason is kept after the details are removed (BR-14).";
 
+const WITHDRAW_HINT = `The reason is for staff only. The member gets no SMS. Use this when the member asks to withdraw, or never comes back for a correction: the registration stops blocking another with the same FWO number or phone, and its details are removed after 12 months (BR-14). ${KEPT}`;
+
 /**
- * The three decisions (FR-4): approve, reject with a reason, ask for a correction with a reason.
- * Plain forms posting to server actions, so they work before the page's JavaScript runs. Each
- * carries the version the administrator saw: if someone else acted first, the action fails and
- * says so (FR-4).
+ * The three decisions (FR-4): approve, reject with a reason, ask for a correction with a reason;
+ * and withdraw with a reason (requirements §6, #123), which is also offered while the
+ * registration waits for a correction. Plain forms posting to server actions, so they work
+ * before the page's JavaScript runs. Each carries the version the administrator saw: if someone
+ * else acted first, the action fails and says so (FR-4).
  */
 export function DecisionForms(props: {
   registrationId: string;
@@ -25,15 +34,17 @@ export function DecisionForms(props: {
   approvalBlocks: string[];
   hasPhone: boolean;
   /**
-   * False once the registration is no longer waiting for review. The forms stay mounted, so a
-   * refusal's message ("someone else acted first") survives the page showing the latest state.
+   * SUBMITTED offers every decision; CORRECTION_REQUESTED offers only withdrawing; a final
+   * status offers nothing. The forms stay mounted, so a refusal's message ("someone else acted
+   * first") survives the page showing the latest state.
    */
-  open: boolean;
+  status: "SUBMITTED" | "CORRECTION_REQUESTED" | "APPROVED" | "REJECTED" | "WITHDRAWN";
   statusName: string;
 }) {
   const [approved, approve] = useActionState(approveAction, {});
   const [rejected, reject] = useActionState(rejectAction, {});
   const [corrected, correct] = useActionState(correctionAction, {});
+  const [withdrawn, withdraw] = useActionState(withdrawAction, {});
   const hidden = (
     <>
       <input type="hidden" name="registrationId" value={props.registrationId} />
@@ -42,8 +53,35 @@ export function DecisionForms(props: {
   );
   const blocked = props.approvalBlocks.length > 0;
 
-  if (!props.open) {
-    const message = approved.error ?? rejected.error ?? corrected.error;
+  if (props.status === "CORRECTION_REQUESTED") {
+    return (
+      <section aria-labelledby="decide-heading" className="mt-10 space-y-3">
+        <h2 id="decide-heading" className="text-subtitle">
+          Decision
+        </h2>
+        <ErrorBox message={approved.error ?? rejected.error ?? corrected.error} />
+        <p className="text-ink-muted">
+          Waiting for a correction: once it is entered, the registration comes back here for a
+          decision. If the member asks to withdraw, or doesn&apos;t come back, withdraw it.
+        </p>
+        <div className="in-card rounded-2xl border border-line bg-paper p-5 sm:p-6">
+          <ReasonForm
+            title="Withdraw"
+            hint={WITHDRAW_HINT}
+            action={withdraw}
+            state={withdrawn}
+            hidden={hidden}
+            button="Withdraw"
+            id="withdraw"
+            danger
+          />
+        </div>
+      </section>
+    );
+  }
+
+  if (props.status !== "SUBMITTED") {
+    const message = approved.error ?? rejected.error ?? corrected.error ?? withdrawn.error;
     return (
       <section aria-labelledby="decide-heading" className="mt-10 space-y-3">
         <h2 id="decide-heading" className="text-subtitle">
@@ -102,6 +140,16 @@ export function DecisionForms(props: {
           button="Reject"
           danger
           id="reject"
+        />
+        <ReasonForm
+          title="Withdraw"
+          hint={WITHDRAW_HINT}
+          action={withdraw}
+          state={withdrawn}
+          hidden={hidden}
+          button="Withdraw"
+          id="withdraw"
+          danger
         />
       </div>
     </section>
