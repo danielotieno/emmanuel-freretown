@@ -135,7 +135,7 @@ describe("importMembers (FR-13, D47)", () => {
       const members = await tx.execute<Record<string, unknown>>(sql`
         SELECT m.fwo_number, m.full_name, m.phone_e164, m.status, m.language,
                m.source_registration_id, h.name AS hbc,
-               (SELECT string_agg(d.name || ':' || dm.state, ',' ORDER BY d.name)
+               (SELECT string_agg(d.name || ':' || dm.state, ',' ORDER BY d.name COLLATE "C")
                   FROM department_membership dm JOIN department d ON d.id = dm.department_id
                  WHERE dm.member_id = m.id AND dm.valid_to IS NULL) AS departments
           FROM member m
@@ -186,7 +186,7 @@ describe("importMembers (FR-13, D47)", () => {
 
       const entries = await tx.execute<{ action: string; actor_id: string; after: unknown }>(sql`
         SELECT action, actor_id, after FROM audit_entry
-         WHERE request_id = 'req-import' ORDER BY action, entity_id`);
+         WHERE request_id = 'req-import' ORDER BY action COLLATE "C", entity_id`);
       expect(entries.rows.map((e) => e.action)).toEqual([
         "member.create",
         "member.create",
