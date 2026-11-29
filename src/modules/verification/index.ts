@@ -21,13 +21,13 @@ export {
 export { purgeExpiredChallenges } from "./purge";
 export { formatKenyanPhone, KENYAN_MOBILE_E164, normalizeKenyanPhone } from "./phone";
 export {
-  checkDeskSmsLimits,
   checkOtpSendLimits,
+  checkStaffSmsLimits,
   consumeRateLimit,
   OTP_LIMITS,
   purgeExpiredRateLimits,
-  type DeskSmsCheck,
   type OtpSendCheck,
   type RateLimit,
+  type StaffSmsCheck,
 } from "./rate-limit";
 export { TURNSTILE_VERIFY_URL, verifyTurnstile, type TurnstileOptions } from "./turnstile";

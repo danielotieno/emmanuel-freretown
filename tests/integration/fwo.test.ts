@@ -14,7 +14,7 @@ import {
   type AssistedRegistrationFields,
 } from "../../src/modules/registration";
 import { connectTestDrizzle, PG, rolledBack } from "./db";
-import { testDatabaseUrl } from "./env";
+import { RATE_LIMIT_SECRET, testDatabaseUrl } from "./env";
 
 // New members' FWO numbers (issue #101, BR-16, D30) against real Postgres, as app_runtime.
 // Registrations are made at the desk with IN_PERSON evidence. All data is synthetic.
@@ -318,6 +318,7 @@ describe("issueFwoNumber (BR-16, D30)", () => {
       const id = await registered(tx);
       const approve = async () =>
         approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
           registrationId: id,
           version: await versionOf(tx, id),
           actor: SECRETARY,

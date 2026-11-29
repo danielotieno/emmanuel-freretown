@@ -15,15 +15,18 @@ export interface RateLimit {
  * /64), 20 an hour: generous, because many phones share one address (mobile carriers, church
  * Wi-Fi), yet enough to stop one script from sending many codes. Turnstile runs before these.
  *
- * At the officer desk (FR-3, #18) the per-IP limit gives way to one per officer: an officer
+ * At the officer desk (FR-3, #18) the per-IP limit gives way to one per staff member: an officer
  * registers about 20 people an hour (requirements §12), and several officers may share one
- * church Wi-Fi. 60 an hour leaves room for resends; the per-phone limits still apply. The
- * officer's and the phone's hourly limits also count the confirmation SMS the desk sends to a
- * number no code has checked (`checkDeskSmsLimits`).
+ * church Wi-Fi. The same staff limit counts the other SMS staff actions send: the desk's
+ * confirmation to a number no code has checked, and an administrator's approvals and requests
+ * for a correction (`checkStaffSmsLimits`, #159). It is 150 an hour (D68), well above any real
+ * pace, a fast administrator working through the queue after a large event included, so that
+ * staff never reach it; it only stops one account from draining the daily cap (D25). The
+ * per-phone limits still apply.
  */
 export const OTP_LIMITS = {
   ip: { scope: "otp:ip", limit: 20, windowSeconds: 3600 },
-  staff: { scope: "otp:staff", limit: 60, windowSeconds: 3600 },
+  staff: { scope: "otp:staff", limit: 150, windowSeconds: 3600 },
   phoneResend: { scope: "otp:phone:resend", limit: 1, windowSeconds: 60 },
   phoneHourly: { scope: "otp:phone", limit: 3, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimit>;
@@ -161,20 +164,24 @@ export async function checkOtpSendLimits(
   };
 }
 
-export type DeskSmsCheck = { allowed: true } | { allowed: false; reason: "staff" | "phone_hourly" };
+export type StaffSmsCheck =
+  { allowed: true } | { allowed: false; reason: "staff" | "phone_hourly" };
 
 /**
- * Rule 8 for the officer desk's other SMS (FR-3, #18): a registration whose phone wasn't at the
- * desk gets its confirmation SMS at a number no code has checked. Each one counts against the
- * officer's hourly limit and the phone's hourly limit, shared with the codes, so a desk can't
- * send more SMS an hour than it could send codes: no flood of texts to one number, and no drain
- * on the daily cap (D25). Counted together, all or nothing, like `checkOtpSendLimits`.
+ * Rule 8 for the SMS a staff member's action sends, other than a code: the officer desk's
+ * confirmation to a number no code has checked (FR-3, #18), and the SMS an administrator's
+ * approval or request for a correction sends (FR-4, FR-8, #159), whose number a staff correction
+ * may have entered unchecked (FR-5). Each one counts against the staff member's hourly limit and
+ * the phone's hourly limit, shared with the codes, so staff can't send more SMS an hour than
+ * the desk could send codes: no flood of texts to one number, and no drain on the daily cap
+ * (D25). Counted together, all or nothing, like `checkOtpSendLimits`. Inside the caller's
+ * transaction it is a savepoint, so a decision that rolls back counts nothing.
  */
-export async function checkDeskSmsLimits(
+export async function checkStaffSmsLimits(
   db: DbOrTx,
   request: { phoneE164: string; staffUserId: string },
   secret: string,
-): Promise<DeskSmsCheck> {
+): Promise<StaffSmsCheck> {
   const refused = await consumeAll(
     db,
     [

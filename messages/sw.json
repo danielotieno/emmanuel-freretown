@@ -227,7 +227,7 @@
   "desk_done_sms": "Mshiriki ataipata pia kwa SMS.",
   "desk_done_no_sms": "Mwandikie mshiriki: hapati SMS.",
   "desk_done_new_member": "Mkumbushe amwone Katibu wa Kanisa ili apate nambari ya FWO.",
-  "desk_err_limit_staff": "Umetuma SMS 60 kutoka dawati katika saa moja iliyopita. Tafadhali subiri dakika chache.",
+  "desk_err_limit_staff": "Umetuma SMS 150 katika saa moja iliyopita. Tafadhali subiri dakika chache.",
   "desk_err_limit_hourly": "Simu hii imepata SMS 3 katika saa moja iliyopita. Tafadhali jaribu tena baadaye.",
   "desk_err_verification": "Uthibitisho wa nambari umeisha muda. Tafadhali tuma nambari mpya.",
   "home_ministry_kama_full": "Chama cha Wanaume wa Kianglikana Kenya",

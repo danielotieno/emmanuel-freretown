@@ -20,6 +20,7 @@ import {
   type OtpPurpose,
 } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { RATE_LIMIT_SECRET } from "./env";
 
 // The membership status check (issue #20, FR-7, BR-13, D24, D48) against real Postgres, as
 // app_runtime. Registrations are made at the desk with IN_PERSON evidence; the status check's own
@@ -95,6 +96,7 @@ async function versionOf(tx: Transaction, registrationId: string): Promise<numbe
 
 async function approve(tx: Transaction, registrationId: string) {
   const result = await approveRegistration(tx, {
+    rateLimitSecret: RATE_LIMIT_SECRET,
     registrationId,
     version: await versionOf(tx, registrationId),
     actor: ADMIN,
@@ -223,6 +225,7 @@ describe("checkRegistrationStatus (FR-7)", { timeout: 120_000 }, () => {
       const corrected = nextPhone();
       const a = await registered(tx, corrected);
       await requestCorrection(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: a.id,
         version: await versionOf(tx, a.id),
         reason: "Check the HBC",

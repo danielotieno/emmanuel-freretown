@@ -24,6 +24,7 @@ import { createMember, fwoBelongsToMember, phoneBelongsToMember } from "../membe
 import { enqueueSms } from "../notifications";
 import { SafeError } from "../observability";
 import { checkUnitsForRegistration } from "../organisation";
+import { checkStaffSmsLimits, consumeRateLimit, OTP_LIMITS } from "../verification";
 import { checkReason } from "./fields";
 import { openRegistrationsWithFwo, openRegistrationsWithPhone } from "./intake";
 
@@ -472,7 +473,11 @@ export type DecisionRefusal =
   | "fwo_in_open_registration"
   | "phone_held"
   | "phone_in_open_registration"
-  | "units";
+  | "units"
+  /** The decision sends an SMS, and the administrator has sent their 150 an hour (rule 8, D68). */
+  | "sms_limit_staff"
+  /** A request for a correction sends an SMS, and the phone has had its 3 an hour (rule 8, #159). */
+  | "sms_limit_phone";
 
 export type DecisionResult =
   { ok: true; smsId: string | null; memberId?: string } | { ok: false; reason: DecisionRefusal };
@@ -483,6 +488,12 @@ interface Decision {
   version: number;
   actor: audit.StaffActor;
   requestId?: string;
+}
+
+/** A decision that sends the member an SMS (FR-8): approving, or asking for a correction. */
+interface SmsDecision extends Decision {
+  /** RATE_LIMIT_SECRET: keys the rate-limit buckets. */
+  rateLimitSecret: string;
 }
 
 /** The reason, trimmed; the caller has shown the administrator any error already. */
@@ -563,6 +574,42 @@ async function decide(
     VALUES (${decision.registrationId}, ${change.action}, ${change.reason}, ${decision.actor.userId})`);
 }
 
+/**
+ * Rule 8 (#159): the SMS a decision sends counts against the administrator's hourly limit, 150,
+ * shared with the officer desk (D68), so no one account drains the daily cap (D25).
+ *
+ * A request for a correction counts against the phone's hourly limit too (`checkStaffSmsLimits`):
+ * its number may be one a staff correction entered with no code to check it (FR-5), and asking
+ * for a correction, correcting and asking again would otherwise text it each time. An approval
+ * doesn't: it texts a phone once (BR-06 and `member_phone_uq` keep it to one member), and anyone
+ * who knows a number can use up its 3 an hour by asking for status-check codes, which would
+ * otherwise hold up that member's approval.
+ *
+ * Counted in the decision's transaction: a decision refused for any reason counts nothing, and
+ * one refused here changes nothing.
+ */
+async function countSms(
+  tx: Transaction,
+  decision: SmsDecision,
+  sms: { phoneE164: string; phoneLimit: boolean },
+) {
+  const staffUserId = decision.actor.userId;
+  if (!sms.phoneLimit) {
+    if (!(await consumeRateLimit(tx, OTP_LIMITS.staff, staffUserId, decision.rateLimitSecret))) {
+      throw new Refused("sms_limit_staff");
+    }
+    return;
+  }
+  const limits = await checkStaffSmsLimits(
+    tx,
+    { phoneE164: sms.phoneE164, staffUserId },
+    decision.rateLimitSecret,
+  );
+  if (!limits.allowed) {
+    throw new Refused(limits.reason === "staff" ? "sms_limit_staff" : "sms_limit_phone");
+  }
+}
+
 async function run(
   db: DbOrTx,
   work: (tx: Transaction) => Promise<DecisionResult>,
@@ -583,10 +630,14 @@ async function run(
  * Refused, writing nothing, when: someone acted first (`stale`); the actor captured it (BR-10);
  * there is no FWO number yet (BR-16) or no HBC yet (BR-04, D49); the FWO belongs to a member or to another open
  * registration (BR-03), or the phone to a member, now, whatever the flags said at submission
- * (checked again here, and by the database's own unique indexes); or the HBC or a department
- * was deactivated since.
+ * (checked again here, and by the database's own unique indexes); the HBC or a department was
+ * deactivated since; or the approval SMS would pass the administrator's hourly limit (rule 8,
+ * #159).
  */
-export async function approveRegistration(db: DbOrTx, decision: Decision): Promise<DecisionResult> {
+export async function approveRegistration(
+  db: DbOrTx,
+  decision: SmsDecision,
+): Promise<DecisionResult> {
   const { registrationId, actor, requestId } = decision;
   return run(db, async (tx) => {
     const reg = await lockForDecision(tx, decision);
@@ -636,6 +687,9 @@ export async function approveRegistration(db: DbOrTx, decision: Decision): Promi
       (await openRegistrationsWithPhone(tx, revision.phoneE164, registrationId)).length > 0
     ) {
       throw new Refused("phone_in_open_registration");
+    }
+    if (revision.phoneE164) {
+      await countSms(tx, decision, { phoneE164: revision.phoneE164, phoneLimit: false });
     }
 
     const created = await createMember(
@@ -711,11 +765,12 @@ export async function rejectRegistration(
  * Asks for a correction (FR-4, FR-5) with the administrator's reason, which only staff see: the
  * registration CORRECTION_REQUESTED, the decision, an audit entry and an SMS asking the member
  * to contact the church office (FR-8), in one transaction. A member with no personal phone gets
- * no SMS.
+ * no SMS. Refused, writing nothing, when the SMS would pass the administrator's or the phone's
+ * hourly limit (rule 8, #159).
  */
 export async function requestCorrection(
   db: DbOrTx,
-  decision: Decision & { reason: string },
+  decision: SmsDecision & { reason: string },
 ): Promise<DecisionResult> {
   const reason = validReason(decision.reason);
   return run(db, async (tx) => {
@@ -743,6 +798,9 @@ export async function requestCorrection(
           eq(registrationRevision.revisionNo, reg.currentRevisionNo),
         ),
       );
+    if (revision?.phoneE164) {
+      await countSms(tx, decision, { phoneE164: revision.phoneE164, phoneLimit: true });
+    }
     const smsId = revision?.phoneE164
       ? await enqueueSms(tx, {
           phoneE164: revision.phoneE164,

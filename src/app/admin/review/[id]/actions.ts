@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { getDb, getDbOpener } from "@/app/_lib/db";
-import { getEnv, jobQueue, smsProvider } from "@/app/_lib/env";
+import { getEnv, jobQueue, secret, smsProvider } from "@/app/_lib/env";
 import { getLogger } from "@/app/_lib/log";
 import { requireStaff } from "@/app/_lib/staff";
 import { sendNow } from "@/modules/notifications";
@@ -18,6 +18,7 @@ import {
   type DecisionRefusal,
   type DecisionResult,
 } from "@/modules/registration";
+import { OTP_LIMITS } from "@/modules/verification";
 
 /**
  * The administrator's decisions on a registration (FR-4, #19), and withdrawing one (#123). Each
@@ -53,6 +54,8 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   phone_in_open_registration:
     "Another open registration has this phone number. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone), rejected or withdrawn, then approve.",
   units: "The HBC or a department on this registration has been deactivated. Ask for a correction.",
+  sms_limit_staff: `This decision sends the member an SMS, and you have reached your limit of ${OTP_LIMITS.staff.limit} SMS an hour, SMS sent at the desk included. Nothing was changed. Please try again later.`,
+  sms_limit_phone: `Asking for a correction sends the member an SMS, and this phone number has reached its limit of ${OTP_LIMITS.phoneHourly.limit} SMS an hour. Nothing was changed. Please try again later.`,
 };
 
 const DONE = {
@@ -101,12 +104,18 @@ async function requestIdOf(): Promise<string | undefined> {
   return (await headers()).get("x-request-id") ?? undefined;
 }
 
+/** Keys the rate limits the SMS of an approval or a request for a correction counts against. */
+async function rateLimitSecret(): Promise<string> {
+  return secret(await getEnv(), "RATE_LIMIT_SECRET");
+}
+
 export async function approveAction(_: DecisionState, form: FormData): Promise<DecisionState> {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
   const result = await approveRegistration(await getDb(), {
     ...readDecision(form),
     actor: { type: "STAFF", userId: staff.userId },
     requestId: await requestIdOf(),
+    rateLimitSecret: await rateLimitSecret(),
   });
   return finish(result, "approve");
 }
@@ -146,6 +155,7 @@ export async function correctionAction(_: DecisionState, form: FormData): Promis
     reason: reason.value,
     actor: { type: "STAFF", userId: staff.userId },
     requestId: await requestIdOf(),
+    rateLimitSecret: await rateLimitSecret(),
   });
   return finish(result, "correction");
 }

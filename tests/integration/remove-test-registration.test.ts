@@ -14,7 +14,7 @@ import {
   submitAssistedRegistration,
 } from "../../src/modules/registration";
 import { rolledBack } from "./db";
-import { testDatabaseUrl } from "./env";
+import { RATE_LIMIT_SECRET, testDatabaseUrl } from "./env";
 import { asApp, asOwner } from "./staff";
 
 // The script that removes a test registration (`pnpm testing:remove-registration`), against real
@@ -91,7 +91,9 @@ describe("removing a test registration", () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const reg = await registered(tx);
-      expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+      expect(
+        await approveRegistration(tx, { rateLimitSecret: RATE_LIMIT_SECRET, ...reg, actor: ADMIN }),
+      ).toMatchObject({ ok: true });
       const { rows: before } = await tx.execute<{ id: string }>(
         sql`SELECT id FROM member WHERE source_registration_id = ${reg.registrationId}`,
       );
@@ -129,7 +131,13 @@ describe("removing a test registration", () => {
 
       // The same phone and FWO number register and are approved again.
       const again = await registered(tx);
-      expect(await approveRegistration(tx, { ...again, actor: ADMIN })).toMatchObject({ ok: true });
+      expect(
+        await approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
+          ...again,
+          actor: ADMIN,
+        }),
+      ).toMatchObject({ ok: true });
     });
   });
 
