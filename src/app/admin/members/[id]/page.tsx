@@ -11,10 +11,10 @@ import { readTrail } from "@/modules/audit";
 import { isClosedStatus, nextStatuses, openMember } from "@/modules/membership";
 import { listActiveDepartments, listActiveHbcs, unitNames } from "@/modules/organisation";
 import { AuditTrail, pageBefore, staffIdsIn } from "../../_components/audit-entries";
+import { messageFor } from "../../_components/message-for";
 import { formatDateTime } from "../../review/format";
 import { LANGUAGE_NAMES, REMOVED_NAME, STATUS_NAMES } from "../names";
 import { MemberForms } from "./member-forms";
-import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Member · Staff" };
