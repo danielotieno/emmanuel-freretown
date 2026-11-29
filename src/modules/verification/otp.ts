@@ -5,7 +5,7 @@ import { hmacSha256Hex, timingSafeEqual } from "../../lib/crypto";
 import * as audit from "../audit";
 import { sendOtpSms, type SmsProvider } from "../notifications";
 import { normalizeKenyanPhone } from "./phone";
-import { checkDeskSmsLimits, checkOtpSendLimits } from "./rate-limit";
+import { checkOtpSendLimits, checkStaffSmsLimits } from "./rate-limit";
 import { verifyTurnstile } from "./turnstile";
 
 /** FR-2: a code is valid for 5 minutes and allows 5 attempts. */
@@ -383,7 +383,7 @@ export async function recordInPersonVerification(
  * Rule 8 for an assisted registration whose phone wasn't at the desk (FR-3, #18): its
  * confirmation SMS goes to a number no code has checked, so the submission passes the same
  * protections as sending a code. Turnstile first, then the officer's and the phone's hourly
- * limits (`checkDeskSmsLimits`). Call it before storing the registration; nothing is counted
+ * limits (`checkStaffSmsLimits`). Call it before storing the registration; nothing is counted
  * if Turnstile fails.
  */
 export async function checkDeskSms(
@@ -397,6 +397,6 @@ export async function checkDeskSms(
     fetch: deps.fetch,
   });
   if (!human) return { ok: false, reason: "turnstile" };
-  const limits = await checkDeskSmsLimits(db, request, deps.rateLimitSecret);
+  const limits = await checkStaffSmsLimits(db, request, deps.rateLimitSecret);
   return limits.allowed ? { ok: true } : { ok: false, reason: limits.reason };
 }

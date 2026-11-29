@@ -218,6 +218,7 @@ A public page where a person enters a phone number and their FWO number or regis
 - SMS on submission (with reference), on correction request, and on approval.
 - All SMS is sent through an outbox so a provider outage never loses a message or fails the registration; delivery status is recorded.
 - SMS text contains no information beyond the reference and status.
+- The SMS an approval or a correction request sends counts against the administrator's and the phone's hourly limits, shared with the codes and the officer desk's SMS (FR-2, FR-3; rule 8). When either is used up, the decision is refused with a clear message and nothing changes; the administrator tries again later (#159).
 
 ### FR-9 Reference data administration
 

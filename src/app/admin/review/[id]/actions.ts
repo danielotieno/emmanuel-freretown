@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { getDb, getDbOpener } from "@/app/_lib/db";
-import { getEnv, jobQueue, smsProvider } from "@/app/_lib/env";
+import { getEnv, jobQueue, secret, smsProvider } from "@/app/_lib/env";
 import { getLogger } from "@/app/_lib/log";
 import { requireStaff } from "@/app/_lib/staff";
 import { sendNow } from "@/modules/notifications";
@@ -53,6 +53,10 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   phone_in_open_registration:
     "Another open registration has this phone number. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone), rejected or withdrawn, then approve.",
   units: "The HBC or a department on this registration has been deactivated. Ask for a correction.",
+  sms_limit_staff:
+    "This decision sends the member an SMS, and you have sent 60 SMS in the last hour, codes at the desk included. Nothing was changed. Please try again later.",
+  sms_limit_phone:
+    "This decision sends the member an SMS, and their phone has had 3 SMS in the last hour. Nothing was changed. Please try again later.",
 };
 
 const DONE = {
@@ -101,12 +105,18 @@ async function requestIdOf(): Promise<string | undefined> {
   return (await headers()).get("x-request-id") ?? undefined;
 }
 
+/** Keys the rate limits the SMS of an approval or a request for a correction counts against. */
+async function rateLimitSecret(): Promise<string> {
+  return secret(await getEnv(), "RATE_LIMIT_SECRET");
+}
+
 export async function approveAction(_: DecisionState, form: FormData): Promise<DecisionState> {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
   const result = await approveRegistration(await getDb(), {
     ...readDecision(form),
     actor: { type: "STAFF", userId: staff.userId },
     requestId: await requestIdOf(),
+    rateLimitSecret: await rateLimitSecret(),
   });
   return finish(result, "approve");
 }
@@ -146,6 +156,7 @@ export async function correctionAction(_: DecisionState, form: FormData): Promis
     reason: reason.value,
     actor: { type: "STAFF", userId: staff.userId },
     requestId: await requestIdOf(),
+    rateLimitSecret: await rateLimitSecret(),
   });
   return finish(result, "correction");
 }

@@ -18,6 +18,7 @@ import {
   type CorrectionFields,
 } from "../../src/modules/registration";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { RATE_LIMIT_SECRET } from "./env";
 
 // Corrections by staff (issue #21, FR-5, BR-09, D35) against real Postgres, as app_runtime.
 // Registrations are made at the desk with IN_PERSON evidence. All people are synthetic; staff
@@ -90,6 +91,7 @@ async function waitingForCorrection(
 ) {
   const id = await registered(tx, over);
   const asked = await requestCorrection(tx, {
+    rateLimitSecret: RATE_LIMIT_SECRET,
     registrationId: id,
     version: await versionOf(tx, id),
     reason: "Wrong HBC and the phone is a relative's",
@@ -297,6 +299,7 @@ describe("submitCorrection (FR-5, BR-09)", () => {
 
       // D28: the administrator who recorded the correction approves it.
       const approved = await approveRegistration(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: id,
         version: reg!.version,
         actor: ADMIN,
@@ -509,6 +512,7 @@ describe("submitCorrection (FR-5, BR-09)", () => {
         }),
       ).toEqual({ ok: true });
       await requestCorrection(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: issued,
         version: await versionOf(tx, issued),
         reason: "Name misspelt",

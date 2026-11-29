@@ -20,6 +20,7 @@ import {
 } from "../../src/modules/registration";
 import { requestPhoneChallenge, verifyPhoneChallenge } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { RATE_LIMIT_SECRET } from "./env";
 
 // The staff dashboard's figures against real Postgres, as app_runtime. Each test compares the
 // figures before and after its own registrations, so rows left by other tests don't matter. All
@@ -146,10 +147,21 @@ describe("the staff dashboard's figures", () => {
       const third = await registered(tx, "test-officer-overview");
       const fourth = await registered(tx, "test-officer-overview");
       await selfRegistered(tx);
-      expect(await requestCorrection(tx, { ...second, reason: "Wrong HBC", actor: ADMIN })).toEqual(
-        expect.objectContaining({ ok: true }),
-      );
-      expect(await approveRegistration(tx, { ...third, actor: ADMIN })).toMatchObject({ ok: true });
+      expect(
+        await requestCorrection(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
+          ...second,
+          reason: "Wrong HBC",
+          actor: ADMIN,
+        }),
+      ).toEqual(expect.objectContaining({ ok: true }));
+      expect(
+        await approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
+          ...third,
+          actor: ADMIN,
+        }),
+      ).toMatchObject({ ok: true });
       expect(
         await rejectRegistration(tx, { ...fourth, reason: "Registered twice", actor: ADMIN }),
       ).toMatchObject({ ok: true });
@@ -219,12 +231,20 @@ describe("the staff dashboard's figures", () => {
       const inJudea = (o: typeof before) => o.byHbc.find((h) => h.id === judea)!.active;
 
       const reg = await registered(tx, "test-officer-overview");
-      expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+      expect(
+        await approveRegistration(tx, { rateLimitSecret: RATE_LIMIT_SECRET, ...reg, actor: ADMIN }),
+      ).toMatchObject({ ok: true });
       const noPhone = await registered(tx, "test-officer-overview", {
         noPersonalPhone: true,
         phone: "",
       });
-      expect(await approveRegistration(tx, { ...noPhone, actor: ADMIN })).toMatchObject({
+      expect(
+        await approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
+          ...noPhone,
+          actor: ADMIN,
+        }),
+      ).toMatchObject({
         ok: true,
       });
 
@@ -253,7 +273,13 @@ describe("the staff dashboard's figures", () => {
       // One member in two departments, one in a single department, one in none.
       for (const departmentIds of [[choir, kayo], [choir], []]) {
         const reg = await registered(tx, "test-officer-overview", { departmentIds });
-        expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+        expect(
+          await approveRegistration(tx, {
+            rateLimitSecret: RATE_LIMIT_SECRET,
+            ...reg,
+            actor: ADMIN,
+          }),
+        ).toMatchObject({ ok: true });
       }
 
       const after = await membershipOverview(tx);
@@ -287,7 +313,13 @@ describe("the staff dashboard's figures", () => {
       });
       const notInKayo = await registered(tx, "test-officer-overview", { departmentIds: [choir] });
       for (const reg of [inKayo, notInKayo]) {
-        expect(await approveRegistration(tx, { ...reg, actor: ADMIN })).toMatchObject({ ok: true });
+        expect(
+          await approveRegistration(tx, {
+            rateLimitSecret: RATE_LIMIT_SECRET,
+            ...reg,
+            actor: ADMIN,
+          }),
+        ).toMatchObject({ ok: true });
       }
 
       const after = await listMembers(tx, { departmentId: kayo }, 1000);

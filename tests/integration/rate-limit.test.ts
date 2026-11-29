@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createDb, type Transaction } from "../../src/db";
 import { hmacSha256Hex } from "../../src/lib/crypto";
 import {
-  checkDeskSmsLimits,
+  checkStaffSmsLimits,
   checkOtpSendLimits,
   consumeRateLimit,
   OTP_LIMITS,
@@ -172,13 +172,13 @@ describe("checkOtpSendLimits at the officer desk (FR-3, #18)", () => {
   });
 });
 
-describe("checkDeskSmsLimits: the desk's SMS to an unchecked number (rule 8, #18)", () => {
+describe("checkStaffSmsLimits: the desk's SMS to an unchecked number (rule 8, #18)", () => {
   it("shares the officer's and the phone's hourly limits with the codes", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const phone = "+254700000411";
       const sms = (staffUserId: string, phoneE164 = phone) =>
-        checkDeskSmsLimits(tx, { phoneE164, staffUserId }, SECRET);
+        checkStaffSmsLimits(tx, { phoneE164, staffUserId }, SECRET);
       // One code, then confirmations: three SMS to one phone in the hour, whatever caused them.
       expect(
         await checkOtpSendLimits(tx, { phoneE164: phone, staffUserId: "officer-c" }, SECRET),

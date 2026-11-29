@@ -17,7 +17,9 @@ import {
   withdrawRegistration,
   type AssistedRegistrationFields,
 } from "../../src/modules/registration";
+import { consumeRateLimit, OTP_LIMITS, type RateLimit } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { RATE_LIMIT_SECRET } from "./env";
 
 // The review queue and decisions (issue #19, FR-4) against real Postgres, as app_runtime.
 // Registrations are made at the desk (#18) with IN_PERSON evidence, so no OTP is needed. All
@@ -107,7 +109,13 @@ const approve = async (
   tx: Transaction,
   id: string,
   actor: { type: "STAFF"; userId: string } = ADMIN,
-) => approveRegistration(tx, { registrationId: id, version: await versionOf(tx, id), actor });
+) =>
+  approveRegistration(tx, {
+    rateLimitSecret: RATE_LIMIT_SECRET,
+    registrationId: id,
+    version: await versionOf(tx, id),
+    actor,
+  });
 
 describe("listReviewQueue (FR-4)", () => {
   it("lists SUBMITTED registrations oldest first, with FR-4's filters", async () => {
@@ -215,6 +223,7 @@ describe("approveRegistration (FR-4, BR-08)", () => {
       const id = await registered(tx, { fwoNumber: "0091", phone: "0700 009 100" });
       const version = await versionOf(tx, id);
       const result = await approveRegistration(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: id,
         version,
         actor: ADMIN,
@@ -309,7 +318,9 @@ describe("approveRegistration (FR-4, BR-08)", () => {
       expect((await approve(tx, id)).ok).toBe(true);
       const before = await counts(tx);
       const second = { registrationId: id, version: seen, actor: ADMIN };
-      expect(await approveRegistration(tx, second)).toEqual({ ok: false, reason: "stale" });
+      expect(
+        await approveRegistration(tx, { ...second, rateLimitSecret: RATE_LIMIT_SECRET }),
+      ).toEqual({ ok: false, reason: "stale" });
       expect(await rejectRegistration(tx, { ...second, reason: "Too late" })).toEqual({
         ok: false,
         reason: "stale",
@@ -475,9 +486,14 @@ describe("approveRegistration (FR-4, BR-08)", () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       for (const registrationId of [randomUUID(), "nope"]) {
-        expect(await approveRegistration(tx, { registrationId, version: 0, actor: ADMIN })).toEqual(
-          { ok: false, reason: "not_found" },
-        );
+        expect(
+          await approveRegistration(tx, {
+            rateLimitSecret: RATE_LIMIT_SECRET,
+            registrationId,
+            version: 0,
+            actor: ADMIN,
+          }),
+        ).toEqual({ ok: false, reason: "not_found" });
       }
     });
   });
@@ -518,7 +534,9 @@ describe("rejectRegistration and requestCorrection (FR-4)", () => {
       const id = await registered(tx);
       const decision = { registrationId: id, version: await versionOf(tx, id), actor: ADMIN };
       await expect(rejectRegistration(tx, { ...decision, reason: "  " })).rejects.toThrow();
-      await expect(requestCorrection(tx, { ...decision, reason: "x" })).rejects.toThrow();
+      await expect(
+        requestCorrection(tx, { rateLimitSecret: RATE_LIMIT_SECRET, ...decision, reason: "x" }),
+      ).rejects.toThrow();
     });
   });
 
@@ -560,6 +578,7 @@ describe("rejectRegistration and requestCorrection (FR-4)", () => {
       await asApp(tx);
       const id = await registered(tx, { phone: "0700 009 200" });
       const result = await requestCorrection(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: id,
         version: await versionOf(tx, id),
         reason: "Wrong HBC: lives in Samaria",
@@ -582,12 +601,129 @@ describe("rejectRegistration and requestCorrection (FR-4)", () => {
       const none = await registered(tx, { noPersonalPhone: true, phone: "" });
       expect(
         await requestCorrection(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
           registrationId: none,
           version: await versionOf(tx, none),
           reason: "Spelling of name",
           actor: ADMIN,
         }),
       ).toEqual({ ok: true, smsId: null });
+    });
+  });
+});
+
+describe("the SMS a decision sends counts against the rate limits (rule 8, #159)", () => {
+  /** Attempts counted in the rate-limit buckets, all keys together. */
+  async function counted(tx: Transaction) {
+    const { rows } = await tx.execute<{ n: number }>(
+      sql`SELECT coalesce(sum(count), 0)::int AS n FROM rate_limit_bucket`,
+    );
+    return rows[0]!.n;
+  }
+
+  /** Uses up `limit` for `subject`, as earlier codes or SMS in the same hour would. */
+  async function useUp(tx: Transaction, limit: RateLimit, subject: string) {
+    for (let i = 0; i < limit.limit; i++) {
+      expect(await consumeRateLimit(tx, limit, subject, RATE_LIMIT_SECRET)).toBe(true);
+    }
+  }
+
+  const correction = async (
+    tx: Transaction,
+    id: string,
+    actor: { type: "STAFF"; userId: string } = ADMIN,
+  ) =>
+    requestCorrection(tx, {
+      rateLimitSecret: RATE_LIMIT_SECRET,
+      registrationId: id,
+      version: await versionOf(tx, id),
+      reason: "Wrong HBC: lives in Samaria",
+      actor,
+    });
+
+  it("counts one against the administrator and one against the phone for each SMS", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const asked = await registered(tx, { phone: "0700 009 301" });
+      const approved = await registered(tx, { phone: "0700 009 302" });
+      const before = await counted(tx);
+      expect(await correction(tx, asked)).toMatchObject({ ok: true });
+      expect(await approve(tx, approved)).toMatchObject({ ok: true });
+      expect(await counted(tx)).toBe(before + 4);
+      // The same buckets the desk and the codes use: two more SMS to the phone use it up.
+      for (let i = 0; i < 2; i++) {
+        expect(
+          await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009302", RATE_LIMIT_SECRET),
+        ).toBe(true);
+      }
+      expect(
+        await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009302", RATE_LIMIT_SECRET),
+      ).toBe(false);
+    });
+  });
+
+  it("refuses a decision whose SMS would pass the phone's hourly limit, changing nothing", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const asked = await registered(tx, { phone: "0700 009 303" });
+      const approved = await registered(tx, { phone: "0700 009 304" });
+      await useUp(tx, OTP_LIMITS.phoneHourly, "+254700009303");
+      await useUp(tx, OTP_LIMITS.phoneHourly, "+254700009304");
+      const before = { ...(await counts(tx)), counted: await counted(tx) };
+
+      expect(await correction(tx, asked)).toEqual({ ok: false, reason: "sms_limit_phone" });
+      expect(await approve(tx, approved)).toEqual({ ok: false, reason: "sms_limit_phone" });
+      // Nothing written, and the administrator's limit not counted either.
+      expect({ ...(await counts(tx)), counted: await counted(tx) }).toEqual(before);
+      const { rows } = await tx.execute<{ status: string }>(
+        sql`SELECT status FROM registration WHERE id IN (${asked}, ${approved})`,
+      );
+      expect(rows).toEqual([{ status: "SUBMITTED" }, { status: "SUBMITTED" }]);
+    });
+  });
+
+  it("refuses a decision whose SMS would pass the administrator's hourly limit", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const busy = { type: "STAFF", userId: "test-admin-159" } as const;
+      const asked = await registered(tx, { phone: "0700 009 305" });
+      const approved = await registered(tx, { phone: "0700 009 306" });
+      await useUp(tx, OTP_LIMITS.staff, busy.userId);
+      const before = { ...(await counts(tx)), counted: await counted(tx) };
+
+      expect(await correction(tx, asked, busy)).toEqual({ ok: false, reason: "sms_limit_staff" });
+      expect(await approve(tx, approved, busy)).toEqual({ ok: false, reason: "sms_limit_staff" });
+      expect({ ...(await counts(tx)), counted: await counted(tx) }).toEqual(before);
+
+      // Another administrator isn't held up by it.
+      expect(await approve(tx, approved)).toMatchObject({ ok: true });
+    });
+  });
+
+  it("counts nothing for a member with no personal phone, or a decision refused for another reason", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const busy = { type: "STAFF", userId: "test-admin-159" } as const;
+      await useUp(tx, OTP_LIMITS.staff, busy.userId);
+      const none = await registered(tx, { noPersonalPhone: true, phone: "" });
+      expect(await correction(tx, none, busy)).toEqual({ ok: true, smsId: null });
+
+      const before = await counted(tx);
+      const captured = await registered(tx, { phone: "0700 009 307" });
+      expect(await approve(tx, captured, OFFICER)).toEqual({
+        ok: false,
+        reason: "captured_by_you",
+      });
+      const stale = await registered(tx, { phone: "0700 009 308" });
+      expect(
+        await approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
+          registrationId: stale,
+          version: (await versionOf(tx, stale)) - 1,
+          actor: ADMIN,
+        }),
+      ).toEqual({ ok: false, reason: "stale" });
+      expect(await counted(tx)).toBe(before);
     });
   });
 });
@@ -603,6 +739,7 @@ describe("withdrawRegistration (requirements §6, #123)", () => {
 
   async function askForCorrection(tx: Transaction, id: string) {
     const asked = await requestCorrection(tx, {
+      rateLimitSecret: RATE_LIMIT_SECRET,
       registrationId: id,
       version: await versionOf(tx, id),
       reason: "Wrong HBC: lives in Samaria",

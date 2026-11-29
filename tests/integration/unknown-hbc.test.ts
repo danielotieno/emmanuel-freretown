@@ -12,6 +12,7 @@ import {
   type AssistedRegistrationFields,
 } from "../../src/modules/registration";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { RATE_LIMIT_SECRET } from "./env";
 
 // A new member who doesn't know their HBC (issue #105, D49, BR-04, BR-16) against real Postgres,
 // as app_runtime: stored with no HBC, refused at approval until the Church Secretary sets it with
@@ -132,6 +133,7 @@ describe("a new member without an HBC (D49)", () => {
       );
       expect(
         await approveRegistration(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
           registrationId: id,
           version: await versionOf(tx, id),
           actor: SECRETARY,
@@ -172,6 +174,7 @@ describe("a new member without an HBC (D49)", () => {
       expect(audit.rows[0]!.after).toMatchObject({ hbcId: samaria });
 
       const approved = await approveRegistration(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         registrationId: id,
         version: await versionOf(tx, id),
         actor: SECRETARY,

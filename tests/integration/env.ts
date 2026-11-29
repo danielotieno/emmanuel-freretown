@@ -21,3 +21,6 @@ export function testDatabaseUrl(): string {
   }
   return url;
 }
+
+/** Keys the rate-limit buckets in tests that send SMS through a staff decision (#159). */
+export const RATE_LIMIT_SECRET = "integration-test-rate-limit-secret-0123456789abcdef";
