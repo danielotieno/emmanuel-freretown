@@ -14,6 +14,7 @@ import { AuditTrail, pageBefore, staffIdsIn } from "../../_components/audit-entr
 import { formatDateTime } from "../../review/format";
 import { LANGUAGE_NAMES, REMOVED_NAME, STATUS_NAMES } from "../names";
 import { MemberForms } from "./member-forms";
+import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Member · Staff" };
@@ -48,9 +49,8 @@ export default async function MemberPage({
   });
   if (!record) notFound();
   const search = await searchParams;
-  const doneKey = search.done;
   const trailBefore = pageBefore(search.trail);
-  const done = typeof doneKey === "string" ? DONE_MESSAGES[doneKey] : undefined;
+  const done = messageFor(DONE_MESSAGES, search.done);
 
   const [units, hbcs, departments, trail] = await Promise.all([
     unitNames(db),

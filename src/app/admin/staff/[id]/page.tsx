@@ -15,6 +15,7 @@ import {
 } from "../actions";
 import { DONE_MESSAGES, REFUSAL_MESSAGES } from "../messages";
 import { ResetPasswordForm } from "./reset-password-form";
+import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Staff account · Staff" };
@@ -157,11 +158,6 @@ export default async function StaffAccountPage({
       </section>
     </StaffShell>
   );
-}
-
-/** The message for a code in the URL; own keys only, so `?done=constructor` finds nothing. */
-function messageFor(messages: Record<string, string>, code: unknown): string | undefined {
-  return typeof code === "string" && Object.hasOwn(messages, code) ? messages[code] : undefined;
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {

@@ -59,6 +59,10 @@ test("an administrator approves a registration from the queue (FR-4)", async ({
   await admin.getByRole("link", { name: "Review queue" }).click();
   await expect(admin.getByRole("heading", { level: 1, name: "Review queue" })).toBeVisible();
   await expectNoAxeViolations(admin);
+  // A crafted code finds no message, inherited ones included, and the page still renders (#149).
+  await admin.goto(`${ADMIN}/review?done=constructor`);
+  await expect(admin.getByRole("heading", { level: 1, name: "Review queue" })).toBeVisible();
+  await expect(admin.getByRole("status")).toBeHidden();
   await openFromQueue(admin, eventLabel, fullName);
   // In their own sections: the audit trail at the foot of the page names them too.
   await expect(section(admin, "Details").getByText("No personal phone")).toBeVisible();

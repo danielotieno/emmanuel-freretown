@@ -15,6 +15,7 @@ import {
 import { moveUnitAction, setUnitActiveAction } from "./actions";
 import { KIND_NAMES, refusalMessage } from "./messages";
 import { NameForm } from "./name-form";
+import { messageFor } from "../_components/message-for";
 import { StaffShell } from "../_components/staff-shell";
 
 export const metadata: Metadata = { title: "HBCs and departments · Staff" };
@@ -52,7 +53,7 @@ export default async function UnitsPage({ searchParams }: { searchParams: Promis
     listUnits(db, "department"),
     unitMemberCounts(db),
   ]);
-  const done = typeof search.done === "string" ? DONE_MESSAGES[search.done] : undefined;
+  const done = messageFor(DONE_MESSAGES, search.done);
   const refusedKind = (UNIT_KINDS as readonly unknown[]).includes(search.kind)
     ? (search.kind as UnitKind)
     : "hbc";
