@@ -64,9 +64,8 @@ createdb -h localhost --template=template0 --locale-provider=builtin --locale=C.
 The command above uses Neon's locale (builtin `C.UTF-8`), so text sorts locally as it does in
 staging and production. The tests don't depend on it: they pass under macOS's default
 `en_US.UTF-8` too, and where a test's result depends on text order, it names the collation
-(`COLLATE "C"`). Create a
-local database for `DATABASE_URL` the same way, so what you see in the app sorts as it will on
-Neon. Then, in `.env`:
+(`COLLATE "C"`). Create a local database for `DATABASE_URL` the same way, so what you see in
+the app sorts as it will on Neon. Then, in `.env`:
 
 ```dotenv
 TEST_DATABASE_URL=postgres://<your macOS user>@localhost:5432/ack_test
