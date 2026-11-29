@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import en from "../../messages/en.json" with { type: "json" };
 import { waitForStillness } from "./motion";
+import { sendClientIp } from "./client-ip";
 
 // The status-check journey (issue #20, FR-7, D24, D48) on all four viewports. The server runs in
 // test mode (E2E_TEST_MODE): no SMS is sent and the code is always 000000. Turnstile uses
@@ -17,10 +18,7 @@ function randomDigits(count: number): string {
 }
 
 test.beforeEach(async ({ page, context }) => {
-  const ip = `198.51.${randomDigits(2)}.${randomDigits(2)}`;
-  await page.route(/^http:\/\/localhost(:\d+)?\//, (route) =>
-    route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
-  );
+  await sendClientIp(page, /^http:\/\/localhost(:\d+)?\//);
   await context.addCookies([{ name: "PARAGLIDE_LOCALE", value: "en", url: "http://localhost" }]);
 });
 

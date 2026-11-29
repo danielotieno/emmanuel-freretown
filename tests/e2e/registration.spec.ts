@@ -3,6 +3,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import en from "../../messages/en.json" with { type: "json" };
 import sw from "../../messages/sw.json" with { type: "json" };
 import { waitForStillness } from "./motion";
+import { sendClientIp } from "./client-ip";
 
 // The self-registration journey (issue #16, FR-1) on all four viewports. The server runs in test
 // mode (E2E_TEST_MODE, src/app/_lib/env.ts): no SMS is sent and the code is always 000000.
@@ -21,12 +22,7 @@ function randomDigits(count: number): string {
 }
 
 test.beforeEach(async ({ page, context }) => {
-  // Locally there is no Cloudflare in front, so the app trusts CF-Connecting-IP as the client IP.
-  // Only on requests to the app: Cloudflare's own servers (Turnstile) refuse a client-sent CF-*.
-  const ip = `198.51.${randomDigits(2)}.${randomDigits(2)}`;
-  await page.route(/^http:\/\/localhost(:\d+)?\//, (route) =>
-    route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
-  );
+  await sendClientIp(page, /^http:\/\/localhost(:\d+)?\//);
   await context.addCookies([{ name: "PARAGLIDE_LOCALE", value: "en", url: "http://localhost" }]);
 });
 

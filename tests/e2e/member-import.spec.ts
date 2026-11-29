@@ -9,6 +9,7 @@ import {
   randomDigits,
   signIn,
 } from "./staff-helpers";
+import { sendClientIp } from "./client-ip";
 
 // The import of the parish list (issue #104, FR-13, D47, NFR-8): a Membership Administrator
 // uploads a synthetic CSV, checks the preview and confirms; the imported member then finds
@@ -85,10 +86,7 @@ test("imports the parish list after a preview; the member then finds their recor
   await publicPage
     .context()
     .addCookies([{ name: "PARAGLIDE_LOCALE", value: "en", url: "http://localhost" }]);
-  const ip = `198.51.${randomDigits(2)}.${randomDigits(2)}`;
-  await publicPage.route(/^http:\/\/localhost(:\d+)?\//, (route) =>
-    route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
-  );
+  await sendClientIp(publicPage, /^http:\/\/localhost(:\d+)?\//);
   await publicPage.goto(ADMIN.replace("admin.", "") + "/registration/status");
   await publicPage.getByLabel(en.status_phone_label).fill(phone);
   await publicPage.getByLabel(en.status_key_label).fill(fwo.slice(1));
