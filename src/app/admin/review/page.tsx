@@ -15,6 +15,7 @@ import {
   type QueueFlag,
 } from "@/modules/registration";
 import { formatDateTime } from "./format";
+import { messageFor } from "../_components/message-for";
 import { StaffShell } from "../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Review queue · Staff" };
@@ -69,7 +70,7 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
     listQueueEvents(db),
     unitNames(db),
   ]);
-  const done = DONE_MESSAGES[one(search, "done") ?? ""];
+  const done = messageFor(DONE_MESSAGES, search.done);
   const filtered = Object.values(filters).some(Boolean);
 
   return (

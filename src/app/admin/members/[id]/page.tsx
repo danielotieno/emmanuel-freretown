@@ -11,6 +11,7 @@ import { readTrail } from "@/modules/audit";
 import { isClosedStatus, nextStatuses, openMember } from "@/modules/membership";
 import { listActiveDepartments, listActiveHbcs, unitNames } from "@/modules/organisation";
 import { AuditTrail, pageBefore, staffIdsIn } from "../../_components/audit-entries";
+import { messageFor } from "../../_components/message-for";
 import { formatDateTime } from "../../review/format";
 import { LANGUAGE_NAMES, REMOVED_NAME, STATUS_NAMES } from "../names";
 import { MemberForms } from "./member-forms";
@@ -48,9 +49,8 @@ export default async function MemberPage({
   });
   if (!record) notFound();
   const search = await searchParams;
-  const doneKey = search.done;
   const trailBefore = pageBefore(search.trail);
-  const done = typeof doneKey === "string" ? DONE_MESSAGES[doneKey] : undefined;
+  const done = messageFor(DONE_MESSAGES, search.done);
 
   const [units, hbcs, departments, trail] = await Promise.all([
     unitNames(db),
