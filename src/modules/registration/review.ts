@@ -474,7 +474,7 @@ export type DecisionRefusal =
   | "phone_held"
   | "phone_in_open_registration"
   | "units"
-  /** The decision sends an SMS, and the administrator has sent their 60 an hour (rule 8, #159). */
+  /** The decision sends an SMS, and the administrator has sent their 150 an hour (rule 8, D68). */
   | "sms_limit_staff"
   /** A request for a correction sends an SMS, and the phone has had its 3 an hour (rule 8, #159). */
   | "sms_limit_phone";
@@ -575,8 +575,8 @@ async function decide(
 }
 
 /**
- * Rule 8 (#159): the SMS a decision sends counts against the administrator's hourly limit, as
- * the officer desk's do, so no one administrator drains the daily cap (D25).
+ * Rule 8 (#159): the SMS a decision sends counts against the administrator's hourly limit, 150,
+ * shared with the officer desk (D68), so no one account drains the daily cap (D25).
  *
  * A request for a correction counts against the phone's hourly limit too (`checkStaffSmsLimits`):
  * its number may be one a staff correction entered with no code to check it (FR-5), and asking

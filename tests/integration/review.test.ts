@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
+import { hmacSha256Hex } from "../../src/lib/crypto";
 import { createMember } from "../../src/modules/membership";
 import {
   approveRegistration,
@@ -623,9 +624,11 @@ describe("the SMS a decision sends counts against the rate limits (rule 8, #159)
 
   /** Uses up `limit` for `subject`, as earlier codes or SMS in the same hour would. */
   async function useUp(tx: Transaction, limit: RateLimit, subject: string) {
-    for (let i = 0; i < limit.limit; i++) {
-      expect(await consumeRateLimit(tx, limit, subject, RATE_LIMIT_SECRET)).toBe(true);
-    }
+    const key = `${limit.scope}:${await hmacSha256Hex(RATE_LIMIT_SECRET, subject)}`;
+    await tx.execute(sql`
+      INSERT INTO rate_limit_bucket (key, window_start, count)
+      VALUES (${key}, clock_timestamp() - interval '5 minutes', ${limit.limit})`);
+    expect(await consumeRateLimit(tx, limit, subject, RATE_LIMIT_SECRET)).toBe(false);
   }
 
   const correction = async (
