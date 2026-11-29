@@ -18,6 +18,7 @@ import {
   type DecisionRefusal,
   type DecisionResult,
 } from "@/modules/registration";
+import { OTP_LIMITS } from "@/modules/verification";
 
 /**
  * The administrator's decisions on a registration (FR-4, #19), and withdrawing one (#123). Each
@@ -53,10 +54,8 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   phone_in_open_registration:
     "Another open registration has this phone number. Call both people to agree who keeps it (D28), then have one of them corrected (their own number or no personal phone), rejected or withdrawn, then approve.",
   units: "The HBC or a department on this registration has been deactivated. Ask for a correction.",
-  sms_limit_staff:
-    "This decision sends the member an SMS, and you have sent 60 SMS in the last hour, codes at the desk included. Nothing was changed. Please try again later.",
-  sms_limit_phone:
-    "This decision sends the member an SMS, and their phone has had 3 SMS in the last hour. Nothing was changed. Please try again later.",
+  sms_limit_staff: `This decision sends the member an SMS, and you have reached your limit of ${OTP_LIMITS.staff.limit} SMS an hour, codes at the desk included. Nothing was changed. Please try again later.`,
+  sms_limit_phone: `Asking for a correction sends the member an SMS, and this phone number has reached its limit of ${OTP_LIMITS.phoneHourly.limit} SMS an hour. Nothing was changed. Please try again later.`,
 };
 
 const DONE = {

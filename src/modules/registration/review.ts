@@ -24,7 +24,7 @@ import { createMember, fwoBelongsToMember, phoneBelongsToMember } from "../membe
 import { enqueueSms } from "../notifications";
 import { SafeError } from "../observability";
 import { checkUnitsForRegistration } from "../organisation";
-import { checkStaffSmsLimits } from "../verification";
+import { checkStaffSmsLimits, consumeRateLimit, OTP_LIMITS } from "../verification";
 import { checkReason } from "./fields";
 import { openRegistrationsWithFwo, openRegistrationsWithPhone } from "./intake";
 
@@ -476,7 +476,7 @@ export type DecisionRefusal =
   | "units"
   /** The decision sends an SMS, and the administrator has sent their 60 an hour (rule 8, #159). */
   | "sms_limit_staff"
-  /** The decision sends an SMS, and the phone has had its 3 an hour (rule 8, #159). */
+  /** A request for a correction sends an SMS, and the phone has had its 3 an hour (rule 8, #159). */
   | "sms_limit_phone";
 
 export type DecisionResult =
@@ -575,17 +575,34 @@ async function decide(
 }
 
 /**
- * Rule 8 (#159): the SMS a decision sends counts against the administrator's and the phone's
- * hourly limits, as the officer desk's do (`checkStaffSmsLimits`). The number may be one a staff
- * correction entered with no code to check it (FR-5), and asking for a correction, correcting
- * and asking again would otherwise send it an SMS each time, bounded only by the daily cap.
+ * Rule 8 (#159): the SMS a decision sends counts against the administrator's hourly limit, as
+ * the officer desk's do, so no one administrator drains the daily cap (D25).
+ *
+ * A request for a correction counts against the phone's hourly limit too (`checkStaffSmsLimits`):
+ * its number may be one a staff correction entered with no code to check it (FR-5), and asking
+ * for a correction, correcting and asking again would otherwise text it each time. An approval
+ * doesn't: it texts a phone once (BR-06 and `member_phone_uq` keep it to one member), and anyone
+ * who knows a number can use up its 3 an hour by asking for status-check codes, which would
+ * otherwise hold up that member's approval.
+ *
  * Counted in the decision's transaction: a decision refused for any reason counts nothing, and
  * one refused here changes nothing.
  */
-async function countSms(tx: Transaction, decision: SmsDecision, phoneE164: string) {
+async function countSms(
+  tx: Transaction,
+  decision: SmsDecision,
+  sms: { phoneE164: string; phoneLimit: boolean },
+) {
+  const staffUserId = decision.actor.userId;
+  if (!sms.phoneLimit) {
+    if (!(await consumeRateLimit(tx, OTP_LIMITS.staff, staffUserId, decision.rateLimitSecret))) {
+      throw new Refused("sms_limit_staff");
+    }
+    return;
+  }
   const limits = await checkStaffSmsLimits(
     tx,
-    { phoneE164, staffUserId: decision.actor.userId },
+    { phoneE164: sms.phoneE164, staffUserId },
     decision.rateLimitSecret,
   );
   if (!limits.allowed) {
@@ -614,8 +631,8 @@ async function run(
  * there is no FWO number yet (BR-16) or no HBC yet (BR-04, D49); the FWO belongs to a member or to another open
  * registration (BR-03), or the phone to a member, now, whatever the flags said at submission
  * (checked again here, and by the database's own unique indexes); the HBC or a department was
- * deactivated since; or the approval SMS would pass the administrator's or the phone's hourly
- * limit (rule 8, #159).
+ * deactivated since; or the approval SMS would pass the administrator's hourly limit (rule 8,
+ * #159).
  */
 export async function approveRegistration(
   db: DbOrTx,
@@ -671,7 +688,9 @@ export async function approveRegistration(
     ) {
       throw new Refused("phone_in_open_registration");
     }
-    if (revision.phoneE164) await countSms(tx, decision, revision.phoneE164);
+    if (revision.phoneE164) {
+      await countSms(tx, decision, { phoneE164: revision.phoneE164, phoneLimit: false });
+    }
 
     const created = await createMember(
       tx,
@@ -779,7 +798,9 @@ export async function requestCorrection(
           eq(registrationRevision.revisionNo, reg.currentRevisionNo),
         ),
       );
-    if (revision?.phoneE164) await countSms(tx, decision, revision.phoneE164);
+    if (revision?.phoneE164) {
+      await countSms(tx, decision, { phoneE164: revision.phoneE164, phoneLimit: true });
+    }
     const smsId = revision?.phoneE164
       ? await enqueueSms(tx, {
           phoneE164: revision.phoneE164,

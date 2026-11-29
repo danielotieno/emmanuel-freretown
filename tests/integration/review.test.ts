@@ -641,7 +641,7 @@ describe("the SMS a decision sends counts against the rate limits (rule 8, #159)
       actor,
     });
 
-  it("counts one against the administrator and one against the phone for each SMS", async () => {
+  it("counts each SMS against the administrator, and a correction's against the phone too", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const asked = await registered(tx, { phone: "0700 009 301" });
@@ -649,36 +649,44 @@ describe("the SMS a decision sends counts against the rate limits (rule 8, #159)
       const before = await counted(tx);
       expect(await correction(tx, asked)).toMatchObject({ ok: true });
       expect(await approve(tx, approved)).toMatchObject({ ok: true });
-      expect(await counted(tx)).toBe(before + 4);
+      expect(await counted(tx)).toBe(before + 3);
       // The same buckets the desk and the codes use: two more SMS to the phone use it up.
       for (let i = 0; i < 2; i++) {
         expect(
-          await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009302", RATE_LIMIT_SECRET),
+          await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009301", RATE_LIMIT_SECRET),
         ).toBe(true);
       }
       expect(
-        await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009302", RATE_LIMIT_SECRET),
+        await consumeRateLimit(tx, OTP_LIMITS.phoneHourly, "+254700009301", RATE_LIMIT_SECRET),
       ).toBe(false);
     });
   });
 
-  it("refuses a decision whose SMS would pass the phone's hourly limit, changing nothing", async () => {
+  it("refuses a correction whose SMS would pass the phone's hourly limit, changing nothing", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const asked = await registered(tx, { phone: "0700 009 303" });
-      const approved = await registered(tx, { phone: "0700 009 304" });
       await useUp(tx, OTP_LIMITS.phoneHourly, "+254700009303");
-      await useUp(tx, OTP_LIMITS.phoneHourly, "+254700009304");
       const before = { ...(await counts(tx)), counted: await counted(tx) };
 
       expect(await correction(tx, asked)).toEqual({ ok: false, reason: "sms_limit_phone" });
-      expect(await approve(tx, approved)).toEqual({ ok: false, reason: "sms_limit_phone" });
       // Nothing written, and the administrator's limit not counted either.
       expect({ ...(await counts(tx)), counted: await counted(tx) }).toEqual(before);
       const { rows } = await tx.execute<{ status: string }>(
-        sql`SELECT status FROM registration WHERE id IN (${asked}, ${approved})`,
+        sql`SELECT status FROM registration WHERE id = ${asked}`,
       );
-      expect(rows).toEqual([{ status: "SUBMITTED" }, { status: "SUBMITTED" }]);
+      expect(rows).toEqual([{ status: "SUBMITTED" }]);
+    });
+  });
+
+  it("approves whatever the phone's limit: anyone can use it up with status-check codes", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const approved = await registered(tx, { phone: "0700 009 304" });
+      await useUp(tx, OTP_LIMITS.phoneHourly, "+254700009304");
+      const result = await approve(tx, approved);
+      expect(result).toMatchObject({ ok: true });
+      expect((result as { smsId: string | null }).smsId).not.toBeNull();
     });
   });
 
