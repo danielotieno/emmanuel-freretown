@@ -144,14 +144,18 @@ Floor nominations are entered by the presiding officer while the election is in 
 
 ### Ballot secrecy
 
-- Each ballot is encrypted with the election's public key (libsodium sealed box) before it is written to the database, and is stored only in encrypted form.
-- The private key is generated for each election and held by the election committee, not by the system operators. It is entered only at tally time.
-- Even a database administrator who can see insertion order cannot read ballot contents without the committee's key.
-- Residual risk: a database administrator together with a keyholder could correlate insertion order with participation records. Mitigation: two Super Administrators only, both outside the election committee; database access is audited.
+ADR 0004 (proposed) sets the design; in short:
+
+- Each election has its own key pair. The election committee generates it offline; only the public key is entered, its fingerprint checked by the keyholders, and fixed once voting opens.
+- The `/vote` server action encrypts each ballot to that key (HPKE, RFC 9180) and writes it to `ballot_cast` in the same transaction as the participation (invariant 1). The application can insert there but not read.
+- At close, `seal_ballots` copies the election's ballots into `ballot` in random order with new ids and empties the cast box, before that night's backup. After that, the database no longer links a ballot to a voter, and the voting window's Neon history is cut short.
+- The private key never reaches the server. It is held as an encrypted file by one committee member and its passphrase by another; neither is the technical lead or a Super Administrator. The committee exports the sealed ciphertexts, tallies offline in a reviewed static page, and enters the online totals with a second committee member's confirmation. At a pilot, only after the paper result.
+- One week after the final result, the ballots are deleted and the key destroyed (D52), unless a complaint holds them (D53).
+- Residual risk: the Neon owner and both keyholders together, before the history step, could link and read. The ADR lists the others.
 
 ### Known gaps in ballot secrecy (review, 24 November 2026)
 
-The design above does not yet give secret ballots. These must be resolved in an elections ADR before any online vote, including the 13 December pilot:
+The design above did not give secret ballots on its own. ADR 0004 (proposed 30 Nov 2026, #31) addresses each gap: (1) by sealing ballots into a shuffled table at close; (2) by cutting the voting window's Neon history short; (3) by keeping the private key off the server and tallying offline; and (4) by keeping the deployer and Neon owner apart from two split keyholders. No online vote, including the 13 December pilot, runs until it is accepted. The gaps as found:
 
 1. **Same-transaction linkage.** Rows written in one transaction share the same transaction id (`xmin`), so anyone who can read both tables can join a ballot to its participation record, with no timestamp column needed. Ballots must not be written in the voter's transaction in a linkable way (for example: write to a holding table, then move ballots in shuffled batches; or re-insert all ballots in random order into a fresh table at close and drop the original).
 2. **Database history.** Neon's restore history and branching show the database as it was at any moment during voting. Anyone with Neon console access can replay the order of writes. Restore history covering the voting window must be shortened or reset after the tally, and console access limited.
