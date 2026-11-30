@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed (30 November 2026). Needed accepted by the 4 December go/no-go for the 13 December pilot (D37) |
+| Status | Proposed (30 November 2026). Must be accepted by the 4 December go/no-go for the 13 December pilot (D37) |
 | Date | 30 November 2026 |
 | Proposed by | Claude (for Danny, technical lead) |
 | Decided by | — (Danny, technical lead, with the election committee for the roles in §5) |
@@ -50,8 +50,8 @@ It does **not** prevent an operator who has database-owner access and acts durin
 
 Against that, the design gives only partial detection, and no prevention:
 
-- **Caught:** a code change, because it needs a new Worker version that the observer sees (§6). That includes a swapped public key, since the voting release pins the key (§1).
-- **Caught if left in place:** a changed database function or an added trigger still present when the observer's checks run.
+- **Caught:** a code change to the app Worker, because it needs a new Worker version that the observer sees (§6). That includes a swapped public key, since the voting release pins the key (§1). Also anything Cloudflare's account audit log records, such as another Worker put in front of `/vote` or a DNS change, which the observer reviews.
+- **Caught if left in place:** a database change of a kind the drift check covers, still present when the observer's checks run. Once #36 extends it, that's functions, triggers, rules, publications, event triggers and new schemas.
 - **Not caught:** a careful operator who adds a trigger, reads and removes it before close; or one who replaces ciphertexts with fresh encryptions of chosen votes. Every count still matches.
 
 So during voting, the people with production access (§5) are trusted, as election officers are trusted with the paper ballot box. With paper official at the pilot, the committee should judge the online result knowing this. Preventing it needs verifiable voting, which is out of reach for now (see Alternatives).
@@ -60,7 +60,7 @@ So during voting, the people with production access (§5) are trusted, as electi
 
 ### 1. Ballots are encrypted to the election's public key, on the server, at submission
 
-- **One key pair per election** (each re-run too). The election committee generates it offline (§3) and enters only the **public key** in the staff portal, while the election is in `NOMINATIONS_CLOSED`.
+- **One key pair per election** (each re-run too). Each re-run therefore needs its own pinned release, reviewed and deployed at least a day before, its own freeze, shuffle and history step, so a re-run is never on the same day as its election. The election committee generates it offline (§3) and enters only the **public key** in the staff portal, while the election is in `NOMINATIONS_CLOSED`.
   - The portal shows its fingerprint: the first 16 bytes of the SHA-256 of the key's raw uncompressed P-256 point (65 bytes), in hex groups. The tool hashes the same bytes.
   - The keyholders compare it with the fingerprint their tool showed; the comparison is recorded before voting can open (`election.confirm_key_fingerprint`), and again at close.
   - From `VOTING_OPEN` on, the public key can't change: a trigger refuses it, since a `CHECK` can't compare old and new values.
@@ -83,14 +83,15 @@ So during voting, the people with production access (§5) are trusted, as electi
 Two tables. The exact columns, constraints and grants go into `database-design.md` with #32:
 
 - **`ballot_cast`** (the cast box): `id` (`gen_random_uuid()`, never a sequence or a time-ordered uuid), `election_id`, `ciphertext`. No member, no timestamp, no defaults that record time.
-  - The `/vote` transaction inserts here with the participation row (invariant 1).
+  - The `/vote` transaction inserts here with the participation row (invariant 1). It first locks the election row (`SELECT … FOR SHARE`) and checks, in the same transaction, that the election is `VOTING_OPEN` and `now() < voting_closes_at`. So a vote can't land in the cast box after its election is shuffled.
+  - The insert uses no `RETURNING` or `ON CONFLICT`: both need `SELECT`, which `app_runtime` doesn't have. Tests run it as `app_runtime`, not the owner.
   - `app_runtime` may only `INSERT`: no `SELECT`, `UPDATE` or `DELETE`.
   - `readonly_ops` gets no access, a deliberate exception to CLAUDE.md's "readonly_ops on every table without credentials". #32 notes it in `database-design.md` so no one adds the grant later.
   - `ack_backup` reads everything, so its login is disabled (`NOLOGIN`) from voting open until shuffling is done. The nightly dump also skips the cast box's rows (below).
 - **`ballot`:** the same columns. Written only by `shuffle_ballots(election_id)`, a `SECURITY DEFINER` function owned by the database owner, which, in one transaction:
-  1. refuses unless the election is `VOTING_CLOSED` and not yet shuffled;
+  1. locks the election row (`FOR UPDATE`), waiting for any vote still being written, and refuses unless the election is `VOTING_CLOSED` and not yet shuffled;
   2. locks `ballot_cast` (`ACCESS EXCLUSIVE`);
-  3. copies that election's cast ballots into `ballot` in random order (`ORDER BY random()`) with **new** random ids, so `xmin` is the same for every row and the disk order is random;
+  3. copies that election's cast ballots into `ballot` in random order (`ORDER BY gen_random_uuid()`, the strong random source) with **new** random ids, so `xmin` is the same for every row and the disk order is random;
   4. deletes that election's rows from `ballot_cast`, and `TRUNCATE`s it, replacing its file on disk, only if no rows are left. Another election's cast ballots, open or not yet shuffled, are never touched. Until the truncate, deleted rows can stay in the table's pages, so §4 waits for it;
   5. writes `election.shuffle_ballots` with the count only.
 - **Shuffling runs as soon as voting closes,** as part of closing the election.
@@ -110,13 +111,19 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
 - **The tool:** `tools/ballot-keys/index.html`, one self-contained HTML file, the HPKE code included.
   - It has a CSP of its own: `default-src 'none'`, with its script and style allowed by hash (`script-src 'sha256-…'`). So it can't load or send anything.
   - It uses WebCrypto and the same HPKE code. It runs from a committee member's laptop with the network off, **never the technical lead's**.
-  - **Generates** the key pair, shows the public key and its fingerprint, and saves the private key encrypted with a passphrase (PBKDF2-SHA256, 600,000 iterations, then AES-256-GCM). **The tool generates the passphrase:** six words from the EFF long wordlist, built into the file (about 77 bits), shown once for the second keyholder to write down. It never accepts one a person chose: a chosen passphrase could be guessed offline by whoever holds the key file.
+  - **Generates** the key pair, shows the public key and its fingerprint, and saves the private key, straight to the first keyholder's USB stick, encrypted with a passphrase (PBKDF2-SHA256, 600,000 iterations, then AES-256-GCM). **The tool generates the passphrase:** six words from the EFF long wordlist, built into the file (about 77 bits), shown once for the second keyholder to write down. It never accepts one a person chose: a chosen passphrase could be guessed offline by whoever holds the key file.
   - **Tallies:**
     - takes the encrypted key file, the passphrase and the exported file;
     - checks that the export's public key matches the private key;
     - flags any two identical ciphertexts;
     - decrypts each ballot, checks its election id, and counts per position: each candidate, abstentions, total, and how many ballots failed to open;
     - shows the result on screen and as a printable sheet. Nothing leaves the laptop.
+- **The ceremony,** each time the tool is used:
+  - a fresh browser profile with no extensions and no sync;
+  - every file (key file, export, saved tally sheet) goes straight to the USB stick;
+  - afterwards every copy on the laptop is deleted, the trash emptied and the download history cleared;
+  - only the second keyholder looks at the screen while the passphrase is shown;
+  - the laptop is not one whose files are synced or backed up to a cloud service while it's used.
 - **Whoever supplies the tool would control the keys,** so the file the keyholders run must be the reviewed one:
   - the release reviewer (§5) records the tool's SHA-256 at the reviewed tag;
   - each time, before generating keys and before tallying, the keyholders download the file themselves from GitHub at that tag and check the hash on the laptop (`shasum -a 256`, with the release reviewer's written steps).
@@ -153,9 +160,13 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
   - review the tagged release used for voting (§6);
   - record the tool's hash (§3);
   - read the public logs of the schema-drift runs (§6) and check the commit each ran from;
-  - for the voting period, are the required reviewer on the `production` GitHub environment (a reviewer needs only read access). From the code freeze until the history step, no workflow can use the production secrets without their approval.
+  - for the voting period, are the required reviewer on the `production` GitHub environment, with the environment's administrator bypass turned off. From the code freeze until the history step, no workflow can use the production secrets without their approval;
+  - approve each nightly backup in that period once they've checked it is the unmodified workflow on `main`. A run waits until approved; the dump taken before the history step (§4) doesn't depend on it.
+  - check, after the history step, the repository's Actions and `production` environment history for any job between freeze and history step they didn't approve.
 
   They need a GitHub account and no account with us. They may not be a keyholder.
+
+  The repository belongs to a personal account, whose owner (the technical lead) can still change the environment's settings, and where a reviewer may need write access to be added at all. The rehearsal finds out. If the reviewer needs write access, they count as production access too, and the history check above is what remains.
 
 ### 6. Operator controls around the voting window
 
@@ -163,11 +174,13 @@ These catch a code change, and a database change left in place. They don't catch
 
 - **Code freeze:**
   - Voting runs on a tagged release (e.g. `vote-2026-12-13`), deployed at least a day before, after the rehearsal.
+  - It is deployed only by `deploy.yml` from the tagged commit, which is `main`'s head at that moment; never by hand. The release reviewer checks in the run's public log that the commit is the tag's, and the observer records the Worker version id the log printed.
   - Its diff from the previous reviewed tag is reviewed by the release reviewer.
   - No deploy, migration or Neon branch is made from voting open until shuffling and the history step are done.
 - **The observer** (a committee member), before voting opens and after shuffling:
-  - checks Cloudflare's deployment and version list, and Neon's branch and snapshot lists, and records what they saw. No Neon snapshot is taken from voting open until the history step;
-  - watches the technical lead run the schema-drift check (`drift.yml`, which compares production's tables, constraints, functions and triggers with the migrations). The release reviewer reads its public log. An added trigger or a changed function shows up there, if it is still there.
+  - checks Cloudflare's deployment and version list (the version id must be the voting release's), the Workers and routes on the zone, and Neon's branch and snapshot lists, and records what they saw. No Neon snapshot is taken from voting open until the history step;
+  - after shuffling, reviews Cloudflare's account audit log for the window: Worker uploads, routes, DNS and rules changes, by any member;
+  - watches the technical lead run the schema-drift check (`drift.yml`, which compares production's `public` schema with the migrations). The release reviewer reads its public log. Before voting, #36 extends it to rewrite rules, publications, event triggers and the list of schemas. Today it covers tables, constraints, functions, triggers and grants. A covered change shows up there, if it is still there.
 - **Fingerprint and counts:**
   - The keyholders confirm the public key's fingerprint before voting opens and at close, and that it matches the release's pinned key (§1).
   - The tally tool checks the export's key and flags duplicates (§3).
@@ -180,7 +193,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 
 - **In the system:** the removal job (#121) deletes that election's rows from `ballot`.
 - **The key:** the keyholders destroy the key file, its printed copy, and any written or third copy of the passphrase (residual risk 5). The committee records it in the system (`election.destroy_key`).
-- **The tally's outputs:** the exported ciphertext file and the printed or saved tally sheet with per-candidate counts are destroyed, keeping only the totals per position (D52).
+- **The tally's outputs:** the exported ciphertext file and the printed or saved tally sheet with per-candidate counts are destroyed, keeping only the totals per position (D52). So is any copy left on a laptop or in its backups.
 - **Older backups** in R2 still hold the shuffled, unlinkable ballots until they age out (35 days). With the private key destroyed, they can't be opened, which meets D52's "or the means to count them per candidate".
 - **A pilot's online result** is compared with paper (Q27) and removed the same way.
 
@@ -193,7 +206,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 
 ## Who could link or read, after this
 
-"Production access" means the people in §5: the technical lead, the Vicar-held church account, GitHub administrators through the backup login.
+"Production access" means the people in §5: the technical lead, the Vicar-held church account, and anyone with write access to the repository (through the owner login, the Neon API key and the Cloudflare token in the `production` environment).
 
 | Who | Link a ballot to a voter? | Read ballots? |
 |---|---|---|
@@ -208,8 +221,8 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 ## Accepted residual risks
 
 1. **An active operator during voting.** Someone with production access who acts during voting, through code, the database or Cloudflare, can break secrecy and change votes.
-   - Code changes, the swapped key among them, show in the deployment list, and the `production` environment's required reviewer gates the workflows.
-   - Database changes are caught only if still in place at the observer's checks.
+   - Code changes to the app Worker, the swapped key among them, show in the deployment list. Other Cloudflare changes show in the account audit log. The `production` environment's required reviewer gates the workflows, short of the repository owner changing its settings.
+   - Database changes are caught only if the drift check covers them and they are still in place at the observer's checks.
    - Altered votes aren't caught.
 
    These people are trusted during voting. At the pilot, paper is official.
@@ -243,10 +256,11 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
   - the workerd check of `@hpke/core`;
   - `ELECTION_PUBLIC_KEYS` in the Worker's configuration, checked against the database before encrypting;
   - encryption in the server action;
-  - participation and `ballot_cast` in one transaction;
+  - participation and `ballot_cast` in one transaction, under the election row's `FOR SHARE` lock and time check, with no `RETURNING`;
   - nothing about the choice, the ciphertext or the cast row in logs, responses or Sentry.
 - **#36 (results):**
-  - shuffling on close;
+  - shuffling on close, taking the election row `FOR UPDATE` first;
+  - the drift check extended to rewrite rules, publications, event triggers and the list of schemas;
   - the export;
   - the offline tool (`tools/ballot-keys/`), generating the passphrase, with its hash recorded;
   - entering online totals with a second committee member;
@@ -264,6 +278,8 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
   6. the drift check;
   7. export and the offline tally;
   8. entering and confirming the result.
+  9. the `production` environment's required reviewer, with bypass off, and whether they need write access;
+  10. the observer's review of Cloudflare's audit log and the zone's Workers and routes.
 - **Other docs:** `domain-model.md`'s "Ballot secrecy" is updated to this design, and its five known gaps point here. `CONTEXT.md` defines cast box, shuffled ballots and keyholder. "Sealed" keeps its D38 meaning: results not yet shown.
 
 ## To decide before accepting
