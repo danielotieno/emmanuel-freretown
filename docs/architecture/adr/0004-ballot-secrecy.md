@@ -28,9 +28,10 @@ Facts about this deployment that matter:
 - **Who can reach production data:**
   - The technical lead owns Neon and Cloudflare, deploys, and is a GitHub administrator.
   - A church email account held by the Vicar is a collaborator on the production Neon project (`environments.md` §1). It is also a Cloudflare member and a GitHub owner (D40).
-  - The nightly backup connects as `ack_backup`, which can read every table (`pg_read_all_data`). Its connection string is a GitHub secret, so any GitHub administrator could use it through a workflow.
+  - **Anyone with write access to the repository.** The `production` GitHub environment holds `DATABASE_URL` (the owner login, for migrations), `NEON_API_KEY` (which can branch from any point in the restore history) and `CLOUDFLARE_API_TOKEN`, as well as the backup login. It has no required reviewers, and `main` needs no approving review. So anyone who can push or run a workflow can reach all of them.
+  - The nightly backup connects as `ack_backup`, which can read every table (`pg_read_all_data`).
 - **The nightly backup** (`backup.yml`) runs `pg_dump` at 04:00 Nairobi time and keeps the encrypted dump in R2 for 35 days. `pg_dump` writes rows in the order they sit on disk.
-- **Cloudflare Workers refuse to compile WebAssembly at runtime.** libsodium's JavaScript build (`libsodium-wrappers`, the "sealed box" the domain model names) does exactly that, so it can't be relied on in the Worker.
+- **Cloudflare Workers refuse to compile WebAssembly at runtime.** libsodium's usual JavaScript build (`libsodium-wrappers`, the "sealed box" the domain model names) does that. It has slower fallbacks, and pure-JS sealed boxes exist, but HPKE on WebCrypto (§1) needs neither WebAssembly nor a fallback.
 
 What #31 asks: **no single operator can link a ballot to a voter.** Also D52: one week after the final result, the ballots, or the means to count them per candidate, are gone. And D38: a pilot's online result stays sealed until the paper result is declared.
 
@@ -47,16 +48,23 @@ It does **not** prevent an operator who has database-owner access and acts durin
 - add a trigger that copies each ballot with its participation;
 - alter ballots.
 
-Against that, the design gives detection, not prevention (§6, residual risk 1). With paper official at the pilot, the committee should judge the online result knowing this. Preventing it needs verifiable voting, which is out of reach for now (see Alternatives).
+Against that, the design gives only partial detection, and no prevention:
+
+- **Caught:** a code change, because it needs a new Worker version that the observer sees (§6). That includes a swapped public key, since the voting release pins the key (§1).
+- **Caught if left in place:** a changed database function or an added trigger still present when the observer's checks run.
+- **Not caught:** a careful operator who adds a trigger, reads and removes it before close; or one who replaces ciphertexts with fresh encryptions of chosen votes. Every count still matches.
+
+So during voting, the people with production access (§5) are trusted, as election officers are trusted with the paper ballot box. With paper official at the pilot, the committee should judge the online result knowing this. Preventing it needs verifiable voting, which is out of reach for now (see Alternatives).
 
 ## Decision
 
 ### 1. Ballots are encrypted to the election's public key, on the server, at submission
 
 - **One key pair per election** (each re-run too). The election committee generates it offline (§3) and enters only the **public key** in the staff portal, while the election is in `NOMINATIONS_CLOSED`.
-  - The portal shows its fingerprint: the first 16 bytes of its SHA-256, in hex groups.
+  - The portal shows its fingerprint: the first 16 bytes of the SHA-256 of the key's raw uncompressed P-256 point (65 bytes), in hex groups. The tool hashes the same bytes.
   - The keyholders compare it with the fingerprint their tool showed; the comparison is recorded before voting can open (`election.confirm_key_fingerprint`), and again at close.
-  - From `VOTING_OPEN` on, the public key can't change: a database constraint, not just the form.
+  - From `VOTING_OPEN` on, the public key can't change: a trigger refuses it, since a `CHECK` can't compare old and new values.
+  - **The voting release pins the key.** The technical lead sets each open election's public key in the Worker's configuration for the voting release (`ELECTION_PUBLIC_KEYS`, by election id) and deploys it before voting opens. `/vote` refuses to encrypt if the database's key differs. A swapped key then needs a new Worker version, which §6's deployment-list check sees.
 - **Scheme:** HPKE (RFC 9180), base mode, with DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM.
   - It's the standard construction for encrypting to a public key, and it runs on WebCrypto, which Workers, Node and every browser provide.
   - Library: `@hpke/core` (1.10.x, pinned; 188 KB unpacked, server and tool only, never on `/vote`'s page). Rule 11's reason is written in #34's PR.
@@ -83,7 +91,7 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
   1. refuses unless the election is `VOTING_CLOSED` and not yet shuffled;
   2. locks `ballot_cast` (`ACCESS EXCLUSIVE`);
   3. copies that election's cast ballots into `ballot` in random order (`ORDER BY random()`) with **new** random ids, so `xmin` is the same for every row and the disk order is random;
-  4. deletes that election's rows from `ballot_cast`, and `TRUNCATE`s it, replacing its file on disk, only if no rows are left. Another election's cast ballots, open or not yet shuffled, are never touched;
+  4. deletes that election's rows from `ballot_cast`, and `TRUNCATE`s it, replacing its file on disk, only if no rows are left. Another election's cast ballots, open or not yet shuffled, are never touched. Until the truncate, deleted rows can stay in the table's pages, so §4 waits for it;
   5. writes `election.shuffle_ballots` with the count only.
 - **Shuffling runs as soon as voting closes,** as part of closing the election.
   - `/vote` refuses ballots after `voting_closes_at` whatever the status says.
@@ -102,7 +110,7 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
 - **The tool:** `tools/ballot-keys/index.html`, one self-contained HTML file, the HPKE code included.
   - It has a CSP of its own: `default-src 'none'`, with its script and style allowed by hash (`script-src 'sha256-…'`). So it can't load or send anything.
   - It uses WebCrypto and the same HPKE code. It runs from a committee member's laptop with the network off, **never the technical lead's**.
-  - **Generates** the key pair, shows the public key and its fingerprint, and saves the private key encrypted with a passphrase (PBKDF2-SHA256, 600,000 iterations, then AES-256-GCM).
+  - **Generates** the key pair, shows the public key and its fingerprint, and saves the private key encrypted with a passphrase (PBKDF2-SHA256, 600,000 iterations, then AES-256-GCM). **The tool generates the passphrase:** six words from the EFF long wordlist, built into the file (about 77 bits), shown once for the second keyholder to write down. It never accepts one a person chose: a chosen passphrase could be guessed offline by whoever holds the key file.
   - **Tallies:**
     - takes the encrypted key file, the passphrase and the exported file;
     - checks that the export's public key matches the private key;
@@ -122,7 +130,8 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
 ### 4. The voting window's database history is cut short
 
 - After shuffling, the database itself no longer links a ballot to a voter, but Neon's 7-day restore history still does.
-- Once shuffling is done and the count checked, the technical lead (the Neon owner), with an election committee member watching:
+- It starts only once `ballot_cast` has been truncated, which means every election of that sitting is shuffled. If one can't be, the owner runs `VACUUM FULL ballot_cast` first, so no deleted cast row is left in its pages.
+- Once that's done and the count checked, the technical lead (the Neon owner), with an election committee member watching:
   1. takes an encrypted `pg_dump` (`backup.yml`, run by hand) as a fresh recovery point;
   2. sets `ack-production`'s restore window to the shortest Neon allows;
   3. waits at least 24 hours, so Neon's own clean-up has removed the older history. The rehearsal may show a different figure;
@@ -135,31 +144,32 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
 - **People with access to production data:**
   - the technical lead;
   - whoever uses the Vicar-held church account (a Neon collaborator, Cloudflare member and GitHub owner);
-  - any other GitHub administrator, through the backup login.
+  - anyone with write access to the repository (§Context).
 
   None of them holds a key, a key file or a passphrase, or runs the tally tool with them. Nor are they election officers.
 - **The technical lead** holds no Election Committee Member role, which allows exporting ballots and entering totals.
 - **Keyholders:** two election committee members, from outside that group. Neither is a Super Administrator (D40) or a candidate (D62 already rules out candidates).
-- **A release reviewer:** someone other than the technical lead. They:
+- **A release reviewer:** someone other than the technical lead, **with no write access** to the repository, so they are not production access themselves. They:
   - review the tagged release used for voting (§6);
   - record the tool's hash (§3);
-  - start the schema-drift check (§6).
+  - read the public logs of the schema-drift runs (§6) and check the commit each ran from;
+  - for the voting period, are the required reviewer on the `production` GitHub environment (a reviewer needs only read access). From the code freeze until the history step, no workflow can use the production secrets without their approval.
 
-  They need a GitHub account with permission to run workflows on the repository, and no account with us.
+  They need a GitHub account and no account with us. They may not be a keyholder.
 
 ### 6. Operator controls around the voting window
 
-These detect an active operator. They don't prevent one.
+These catch a code change, and a database change left in place. They don't catch a careful operator who restores everything before close, or altered votes (see "What this design can and cannot promise").
 
 - **Code freeze:**
   - Voting runs on a tagged release (e.g. `vote-2026-12-13`), deployed at least a day before, after the rehearsal.
   - Its diff from the previous reviewed tag is reviewed by the release reviewer.
   - No deploy, migration or Neon branch is made from voting open until shuffling and the history step are done.
 - **The observer** (a committee member), before voting opens and after shuffling:
-  - checks Cloudflare's deployment list and Neon's branch list, and records what they saw;
-  - has the release reviewer run the schema-drift check (`drift.yml`, which compares production's tables, constraints, functions and triggers with the migrations). Its log is public. An added trigger or a changed function shows up there.
+  - checks Cloudflare's deployment and version list, and Neon's branch and snapshot lists, and records what they saw. No Neon snapshot is taken from voting open until the history step;
+  - watches the technical lead run the schema-drift check (`drift.yml`, which compares production's tables, constraints, functions and triggers with the migrations). The release reviewer reads its public log. An added trigger or a changed function shows up there, if it is still there.
 - **Fingerprint and counts:**
-  - The keyholders confirm the public key's fingerprint before voting opens and at close.
+  - The keyholders confirm the public key's fingerprint before voting opens and at close, and that it matches the release's pinned key (§1).
   - The tally tool checks the export's key and flags duplicates (§3).
   - Before tallying, the committee checks online ballots (`count_ballots`) equal online participation, and records it (D57).
 - **Branch protection on `main`:** in place since 27 November (CI must pass, no force-push).
@@ -179,7 +189,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 ### 8. What Q16 and Q17 change here
 
 - **Q16** is settled by D27, so this design adds no remote-voting evidence.
-- **Q17** (members who declined storage outside Kenya, BR-15) is not about ballots. Such a member has no record in the system, so they are in no electronic electorate and vote on paper, which is official at the pilot. How they are counted in official elections stays with the committee and does not change this design.
+- **Q17** (members who declined storage outside Kenya, BR-15) is not about ballots. Such a member has no record in the system, so they are in no electronic electorate and vote on paper, which is official at the pilot. How they are counted in official elections stays with the committee (#181) and does not change this design.
 
 ## Who could link or read, after this
 
@@ -191,13 +201,18 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 | A Super Administrator (`readonly_ops`) | No: no access to ballots | No |
 | Someone with a nightly backup | No: backups never hold the cast box's rows | No, without the key; never after it's destroyed |
 | Production access, passive | During voting, and until §4's history step: yes | No: holds no key |
-| Production access, active during voting | Yes | **Yes, alone:** by swapping the public key or adding a trigger. Detected by §6, not prevented |
+| Production access, active during voting | Yes | **Yes, alone,** and can change votes: a copying trigger removed before close isn't caught, nor are replaced ballots. A swapped key needs a deploy, which §6 sees |
 | One keyholder | No | No: needs the other's half |
 | Both keyholders | No: after shuffling, the database holds no link | Yes, after voting closes. Linking needs production access before the history step |
 
 ## Accepted residual risks
 
-1. **An active operator during voting.** Someone with production access who acts during voting, through code, the database or Cloudflare, can break secrecy and change votes. Examples: logging choices in changed code, a swapped key, a copying trigger, altered ballots. §6 makes it likely to be detected, not impossible. At the pilot, paper is official.
+1. **An active operator during voting.** Someone with production access who acts during voting, through code, the database or Cloudflare, can break secrecy and change votes.
+   - Code changes, the swapped key among them, show in the deployment list, and the `production` environment's required reviewer gates the workflows.
+   - Database changes are caught only if still in place at the observer's checks.
+   - Altered votes aren't caught.
+
+   These people are trusted during voting. At the pilot, paper is official.
 2. **Processors.** Cloudflare terminates TLS, so it could see submissions in transit. Neon keeps storage-layer copies under its own retention.
 3. **Small numbers.** If very few people vote online in an election, the online counts narrow down how they voted. At a pilot the online result is seen only by the committee (D57). In official elections online and paper totals are added together. With D53's turnout risk, this goes in the DPIA (#119).
 4. **Coercion and vote-buying** are possible with any remote voting. Votes are final (D54), so a voter can't vote again in private. Accepted with D27.
@@ -220,23 +235,24 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 
 - **#32 (data model):**
   - tables `ballot_cast` and `ballot`, with their grants (none for `readonly_ops`, noted as the exception);
-  - the election's `public_key` and fingerprint, fixed from `VOTING_OPEN`;
+  - the election's `public_key` and fingerprint, fixed from `VOTING_OPEN` by a trigger;
   - functions `shuffle_ballots`, `count_ballots` and `export_ballots`;
   - audit actions `election.shuffle_ballots`, `election.export_ballots`, `election.confirm_key_fingerprint` and `election.destroy_key`;
   - the Election Committee Member role with authorisation tests.
 - **#34 (online voting):**
   - the workerd check of `@hpke/core`;
+  - `ELECTION_PUBLIC_KEYS` in the Worker's configuration, checked against the database before encrypting;
   - encryption in the server action;
   - participation and `ballot_cast` in one transaction;
   - nothing about the choice, the ciphertext or the cast row in logs, responses or Sentry.
 - **#36 (results):**
   - shuffling on close;
   - the export;
-  - the offline tool (`tools/ballot-keys/`) with its hash recorded;
+  - the offline tool (`tools/ballot-keys/`), generating the passphrase, with its hash recorded;
   - entering online totals with a second committee member;
   - key destruction recorded;
   - `backup.yml`'s `--exclude-table-data=ballot_cast`;
-  - the steps that disable and re-enable `ack_backup`.
+  - the steps that disable and re-enable `ack_backup`, and add and remove the `production` environment's required reviewer.
 - **#121 (removal):** deletes `ballot` rows with the other records one week after the final result, held by an open complaint; the retention-schedule entries from §7.
 - **#119 (DPIA):** the residual risks above, and the history step's outcome.
 - **The D37 rehearsal on staging covers:**
@@ -252,8 +268,8 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 
 ## To decide before accepting
 
-1. **The people:** the two keyholders and the release reviewer, by role. Names go in the committee's minutes, not the repository.
-2. **The promise:** accept that this design detects, but doesn't prevent, an active operator during voting (residual risk 1), with paper official at the pilot.
+1. **The people:** the two keyholders and the release reviewer, by role. Names go in the committee's minutes, not the repository. Also who keeps write access to the repository through the voting period, and so counts as production access.
+2. **The promise:** accept that during voting the people with production access are trusted (residual risk 1). The design catches code changes, and database changes left in place, but not a careful operator or altered votes. Paper is official at the pilot.
 3. **The history step (§4):** accept at least a day on a reduced Neon restore window, covered by the dump taken just before it.
 4. **`@hpke/core` as a new dependency** (server and offline tool only), or write HPKE directly on WebCrypto from the start.
 5. **Timing.** Accepting this by 4 December is necessary, not sufficient: D37 also needs #32–#36 built and a passed rehearsal. If they aren't ready, the pilot falls back to electronic check-in only (D37), and this ADR still holds for January.

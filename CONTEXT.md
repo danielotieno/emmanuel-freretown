@@ -61,7 +61,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Electorate** | The frozen list of members eligible to vote in an election, taken when nominations close. HBC and department membership count as at the moment nominations open (D54) |
 | **Participation** | The record that a member has voted. Never linked to their ballot |
 | **Ballot** | The encrypted choices of one voter. No member reference, no timestamp |
-| **Cast box** | Where an online ballot is written when it is cast (`ballot_cast`), until voting closes. Neither the application nor any staff role can read it; only the database owner can (ADR 0004) |
+| **Cast box** | Where an online ballot is written when it is cast (`ballot_cast`), until voting closes. Neither the application nor any staff role can read it; only the database owner and, outside voting, the backup login can (ADR 0004) |
 | **Shuffled ballots** | The election's ballots once voting has closed, moved from the cast box in random order so none can be linked to a voter (ADR 0004). Not "sealed": sealed means a result not yet shown (D38) |
 | **Keyholder** | One of the two election committee members who hold an election's private key between them: one the encrypted key file, the other its passphrase. Never someone with access to production data (ADR 0004) |
 | **Personal phone** | A phone number that belongs to one member only. No two active or inactive members share a number. A member may have none |
