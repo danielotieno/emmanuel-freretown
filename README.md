@@ -107,7 +107,7 @@ app's code changes, since it doesn't reload.
 pnpm build && pnpm start --port 3100
 ```
 
-The staff-portal specs run on the phone and laptop viewports only, the public pages on all four
+The staff-portal journeys run on the phone and laptop viewports only, the public pages on all four
 (`STAFF_SPECS` in `playwright.config.ts`).
 
 ## Layout

@@ -64,7 +64,7 @@ async function register(page: Page) {
  * (#196): moves the phone's last code back a minute in its resend limit, as the database owner.
  * The limit's key is its scope and an HMAC of the phone with the server's RATE_LIMIT_SECRET,
  * which `pnpm start` reads from .dev.vars too (rate-limit.ts). The resend limit itself is
- * covered by the unit and integration tests.
+ * covered by the integration tests (rate-limit.test.ts).
  */
 async function letAMinutePass(phone: string) {
   const secret = parseEnv(readFileSync(".dev.vars", "utf8")).RATE_LIMIT_SECRET;

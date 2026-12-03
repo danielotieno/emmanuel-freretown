@@ -9,6 +9,7 @@ const PORT = Number(process.env.E2E_PORT ?? 3100);
 // `md` (900px), with the side panel (DESIGN.md §4, §6). The 768 tablet is below `md` too, so it
 // shows the phone's frame with `sm` spacing; running every journey there again took a third of
 // the suite's time. A new staff spec belongs in this list; left out, it only runs once more.
+// staff.spec.ts stays on every viewport on purpose: it checks the public site as well, and is fast.
 const STAFF_SPECS = [
   "audit",
   "corrections",
