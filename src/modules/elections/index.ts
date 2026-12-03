@@ -28,8 +28,6 @@ export { countBallots, exportBallots } from "./ballots";
 export {
   contestedPositions,
   ELECTION_STATUSES,
-  ELECTION_WORK,
-  fingerprintOf,
   formatFingerprint,
   mayDo,
   POSITION_TEMPLATES,

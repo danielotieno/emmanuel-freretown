@@ -106,12 +106,16 @@ CREATE TRIGGER election_guard
 
 -- ---------------------------------------------------------------- position
 -- Positions are added only while the election is DRAFT. app_runtime has no UPDATE on position.
+-- The election row is read FOR SHARE, so a status change waits for this insert to commit and
+-- an insert waits for a status change (the foreign key's FOR KEY SHARE doesn't conflict with it).
 CREATE FUNCTION public.position_guard()
 RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_status text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.election e
-                  WHERE e.id = NEW.election_id AND e.status = 'DRAFT') THEN
+  SELECT e.status INTO v_status FROM public.election e WHERE e.id = NEW.election_id FOR SHARE;
+  IF v_status IS DISTINCT FROM 'DRAFT' THEN
     RAISE EXCEPTION 'positions are added only to a DRAFT election' USING ERRCODE = 'EL001';
   END IF;
   RETURN NEW;
@@ -131,7 +135,9 @@ CREATE TRIGGER position_guard
 -- * D62: no live candidacy for a member linked to an active Election Committee Member grant.
 -- * D56, invariant 8: no live candidacy for a member who holds an office in the round from
 --   another election (office_holder outlives D52's removal of candidates).
--- The member row is locked first, so this and role_assignment_guard queue for one person.
+-- The election row is read FOR SHARE, so closing nominations waits for a nomination being
+-- entered or withdrawn, and sees it (EL004, invariant 5). Then the member row is locked, so this
+-- and role_assignment_guard queue for one person.
 CREATE FUNCTION public.candidate_guard()
 RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -143,7 +149,8 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     SELECT p.election_id, e.round_id, e.status INTO v_election, v_round, v_status
       FROM public.position p JOIN public.election e ON e.id = p.election_id
-     WHERE p.id = NEW.position_id;
+     WHERE p.id = NEW.position_id
+       FOR SHARE OF e;
     IF NOT FOUND THEN
       RETURN NEW;   -- the foreign key refuses it
     END IF;
@@ -167,7 +174,7 @@ BEGIN
     IF NEW.status IS NOT DISTINCT FROM OLD.status THEN
       RETURN NEW;
     END IF;
-    SELECT e.status INTO v_status FROM public.election e WHERE e.id = NEW.election_id;
+    SELECT e.status INTO v_status FROM public.election e WHERE e.id = NEW.election_id FOR SHARE;
     IF NOT (
          (v_status = 'NOMINATIONS_OPEN'
           AND ((OLD.status = 'NOMINATED' AND NEW.status IN ('ACCEPTED','WITHDRAWN'))
@@ -205,7 +212,8 @@ CREATE TRIGGER candidate_guard
 --> statement-breakpoint
 
 -- ---------------------------------------------------------------- role_assignment (D62)
--- * A grant's role, user, scope, granter, time and member link never change; only revoked_at.
+-- * A grant's role, user, scope, granter, time and member link never change; only revoked_at,
+--   once: a revoked grant stays revoked (granting again makes a new row, checked as new).
 -- * No Election Committee Member grant for a member with a NOMINATED, ACCEPTED or TIED
 --   candidacy.
 CREATE FUNCTION public.role_assignment_guard()
@@ -220,7 +228,8 @@ BEGIN
        OR NEW.granted_by_user_id IS DISTINCT FROM OLD.granted_by_user_id
        OR NEW.granted_at IS DISTINCT FROM OLD.granted_at
        OR NEW.member_id IS DISTINCT FROM OLD.member_id
-       OR NEW.no_member_record IS DISTINCT FROM OLD.no_member_record THEN
+       OR NEW.no_member_record IS DISTINCT FROM OLD.no_member_record
+       OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at) THEN
       RAISE EXCEPTION 'a role grant never changes; it is revoked' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -267,7 +276,8 @@ END $$;
 -- order (gen_random_uuid(), the strong random source) with new ids, so every shuffled row shares
 -- one transaction id and the order on disk says nothing. The cast box is truncated, replacing
 -- its file, only when no other election's ballots are left in it (ADR 0004 §2, §4).
-CREATE FUNCTION public.shuffle_ballots(p_election_id uuid, p_actor_user_id text)
+CREATE FUNCTION public.shuffle_ballots(p_election_id uuid, p_actor_user_id text,
+                                       p_request_id text DEFAULT NULL)
 RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -296,9 +306,10 @@ BEGIN
 
   UPDATE public.election SET ballots_shuffled_at = now() WHERE id = p_election_id;
 
-  INSERT INTO public.audit_entry (actor_type, actor_id, action, entity_type, entity_id, after)
+  INSERT INTO public.audit_entry (actor_type, actor_id, action, entity_type, entity_id, after,
+                                  request_id)
   VALUES ('STAFF', p_actor_user_id, 'election.shuffle_ballots', 'election', p_election_id::text,
-          jsonb_build_object('ballots', v_count));
+          jsonb_build_object('ballots', v_count), p_request_id);
   RETURN v_count;
 END $$;
 --> statement-breakpoint
@@ -318,7 +329,8 @@ END $$;
 
 -- For the offline tally (ADR 0004 §3): the election's public key and its shuffled ciphertexts,
 -- in stored order. Each export is audited, with the count only.
-CREATE FUNCTION public.export_ballots(p_election_id uuid, p_actor_user_id text)
+CREATE FUNCTION public.export_ballots(p_election_id uuid, p_actor_user_id text,
+                                      p_request_id text DEFAULT NULL)
 RETURNS TABLE (public_key bytea, ciphertext bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -331,9 +343,10 @@ BEGIN
     RAISE EXCEPTION 'the ballots are not shuffled yet' USING ERRCODE = 'EL006';
   END IF;
   SELECT count(*)::integer INTO v_count FROM public.ballot b WHERE b.election_id = p_election_id;
-  INSERT INTO public.audit_entry (actor_type, actor_id, action, entity_type, entity_id, after)
+  INSERT INTO public.audit_entry (actor_type, actor_id, action, entity_type, entity_id, after,
+                                  request_id)
   VALUES ('STAFF', p_actor_user_id, 'election.export_ballots', 'election', p_election_id::text,
-          jsonb_build_object('ballots', v_count));
+          jsonb_build_object('ballots', v_count), p_request_id);
   RETURN QUERY
     SELECT v_key, b.ciphertext FROM public.ballot b
      WHERE b.election_id = p_election_id
@@ -342,7 +355,11 @@ END $$;
 --> statement-breakpoint
 
 -- ---------------------------------------------------------------- privileges (§7.3)
-GRANT SELECT, INSERT ON election_round, election, position, candidate, office_holder TO app_runtime;
+GRANT SELECT, INSERT ON election_round, election, position, candidate TO app_runtime;
+--> statement-breakpoint
+-- office_holder: read only until #36 writes it with the results, adding then the composite
+-- foreign key to position and the round copied from the election, as candidate has.
+GRANT SELECT ON office_holder TO app_runtime;
 --> statement-breakpoint
 GRANT UPDATE (title, status, online_voting, voting_opens_at, voting_closes_at, public_key,
               key_confirmed_by_user_id, key_confirmed_at, updated_at, version)
@@ -358,9 +375,9 @@ GRANT SELECT ON election_round, election, position, candidate, office_holder TO 
 REVOKE ALL ON ballot_cast, ballot FROM app_runtime, readonly_ops;
 --> statement-breakpoint
 
-REVOKE ALL ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
-                       public.count_ballots(uuid), public.export_ballots(uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text, text),
+                       public.count_ballots(uuid), public.export_ballots(uuid, text, text) FROM PUBLIC;
 --> statement-breakpoint
-GRANT EXECUTE ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
-                          public.count_ballots(uuid), public.export_ballots(uuid, text)
+GRANT EXECUTE ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text, text),
+                          public.count_ballots(uuid), public.export_ballots(uuid, text, text)
   TO app_runtime;

@@ -41,9 +41,7 @@ export {
 export {
   GLOBAL,
   isAllowed,
-  PLAIN_ROLES,
   STAFF_ROLES,
-  type PlainRole,
   type RoleGrant,
   type RoleRequirement,
   type Scope,

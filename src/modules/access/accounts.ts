@@ -351,7 +351,8 @@ export async function grantElectionCommitteeMember(
           }),
         );
       },
-      { allowSelf: true },
+      // Never to yourself (D59): a Super Administrator granting themselves this role would
+      // reach the key and ballots ADR 0004 §5 keeps from the technical lead.
     );
   } catch (error) {
     if (isUniqueViolation(error)) return { ok: false, reason: "unchanged" };

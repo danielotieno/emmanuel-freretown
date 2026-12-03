@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
 import { GLOBAL, grantElectionCommitteeMember, type StaffRole } from "../../src/modules/access";
@@ -19,6 +20,7 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { testDatabaseUrl } from "./env";
 import { asOwner, staffUser } from "./staff";
 
 // Elections core (#32, database-design.md §7, ADR 0004) against real Postgres, as app_runtime.
@@ -294,6 +296,21 @@ describe("the lifecycle (election_guard)", () => {
     });
   });
 
+  it("won't mark an online election tallied before its ballots are shuffled, even from SQL", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const electionId = await readyToVote(tx);
+      ok(await advance(tx, electionId, "VOTING_OPEN"));
+      // Closed by hand, so the module's shuffle never ran.
+      await tx.execute(sql`UPDATE election SET status = 'VOTING_CLOSED' WHERE id = ${electionId}`);
+      expect(
+        await sqlState(tx, () =>
+          tx.execute(sql`UPDATE election SET status = 'TALLIED' WHERE id = ${electionId}`),
+        ),
+      ).toBe("EL006");
+    });
+  });
+
   it("won't open voting without a window, or online voting without a confirmed key", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
@@ -565,6 +582,113 @@ describe("nominations (D17, D56, D62, invariant 5)", () => {
         ),
       ).toBe("23514"); // no member link: role_assignment_member_link_check
     });
+  });
+});
+
+describe("grants and the committee (D59, D62)", () => {
+  it("never revive a revoked grant, which would skip the candidate check", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const someone = await aMember(tx);
+      const admin = await staffUser(tx, ["SUPER_ADMIN"]);
+      const user = await staffUser(tx, []);
+      const actor = { type: "STAFF" as const, userId: admin.id };
+      ok(await grantElectionCommitteeMember(tx, { userId: user.id, memberId: someone, actor }));
+      await tx.execute(sql`UPDATE role_assignment SET revoked_at = now()
+                            WHERE user_id = ${user.id} AND revoked_at IS NULL`);
+      expect(
+        await sqlState(tx, () =>
+          tx.execute(sql`UPDATE role_assignment SET revoked_at = NULL WHERE user_id = ${user.id}`),
+        ),
+      ).toBe("23514");
+    });
+  });
+
+  it("are never given to yourself: a Super Administrator can't reach the key (ADR 0004 §5)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const admin = await staffUser(tx, ["SUPER_ADMIN"]);
+      expect(
+        await grantElectionCommitteeMember(tx, {
+          userId: admin.id,
+          memberId: null,
+          actor: { type: "STAFF", userId: admin.id },
+        }),
+      ).toEqual({ ok: false, reason: "self" });
+    });
+  });
+});
+
+describe("concurrency (invariant 5, EL004)", () => {
+  // Two connections, so the setup is committed and removed afterwards, as the owner.
+  const connect = async () => {
+    const client = new Client({ connectionString: testDatabaseUrl() });
+    await client.connect();
+    return client;
+  };
+
+  it("closing nominations waits for a nomination being entered, then refuses to close", async () => {
+    const [owner, a, b] = [await connect(), await connect(), await connect()];
+    let electionId: string | undefined;
+    const memberIds: string[] = [];
+    try {
+      const { rows } = await owner.query<{ id: string }>(
+        `INSERT INTO election (is_pilot, title, scope_type, created_by_user_id)
+         VALUES (true, 'Concurrency test 32', 'PARISH', 'test-32') RETURNING id`,
+      );
+      electionId = rows[0]!.id;
+      const position = await owner.query<{ id: string }>(
+        `INSERT INTO position (election_id, title, sort_order) VALUES ($1, 'Parish Secretary', 1)
+         RETURNING id`,
+        [electionId],
+      );
+      await owner.query(`UPDATE election SET status = 'NOMINATIONS_OPEN' WHERE id = $1`, [
+        electionId,
+      ]);
+      for (let n = 1; n <= 3; n++) {
+        const member = await owner.query<{ id: string }>(
+          `INSERT INTO member (fwo_number, full_name, phone_e164, language)
+           VALUES ($1, 'Test Member', $2, 'en') RETURNING id`,
+          [`32900${n}`, `+25470032900${n}`],
+        );
+        memberIds.push(member.rows[0]!.id);
+      }
+
+      // A enters a nomination and hasn't committed yet.
+      await a.query("BEGIN");
+      await a.query("SET LOCAL ROLE app_runtime");
+      await a.query(
+        `INSERT INTO candidate (position_id, election_id, member_id, source,
+                                nominated_by_member_id, seconded_by_member_id, entered_by_user_id)
+         VALUES ($1, $2, $3, 'FLOOR', $4, $5, 'test-32')`,
+        [position.rows[0]!.id, electionId, ...memberIds],
+      );
+
+      // B closes nominations: it waits for A, then sees the pending nomination.
+      await b.query("BEGIN");
+      await b.query("SET LOCAL ROLE app_runtime");
+      await b.query("SET LOCAL lock_timeout = '10s'");
+      const closing = b
+        .query(`UPDATE election SET status = 'NOMINATIONS_CLOSED' WHERE id = $1`, [electionId])
+        .then(
+          () => null,
+          (error: { code?: string }) => error.code,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await a.query("COMMIT");
+      expect(await closing).toBe("EL004");
+      await b.query("ROLLBACK");
+    } finally {
+      await a.query("ROLLBACK").catch(() => undefined);
+      await b.query("ROLLBACK").catch(() => undefined);
+      if (electionId) {
+        await owner.query("DELETE FROM candidate WHERE election_id = $1", [electionId]);
+        await owner.query("DELETE FROM position WHERE election_id = $1", [electionId]);
+        await owner.query("DELETE FROM election WHERE id = $1", [electionId]);
+      }
+      await owner.query("DELETE FROM member WHERE id = ANY($1)", [memberIds]);
+      await Promise.all([owner.end(), a.end(), b.end()]);
+    }
   });
 });
 

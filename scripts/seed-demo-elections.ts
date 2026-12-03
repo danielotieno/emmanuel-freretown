@@ -7,9 +7,12 @@
  * ballot-keys tool and confirms its fingerprint (ADR 0004 §1), and then voting can open.
  *
  * Never for production. Every person it makes is invented: "Demo Member" names, FWO numbers
- * 990101–990112 and 990201–990212, phones +254700990101 onwards. The script refuses a database
- * whose host or name says production, names the database it is about to change, and asks for
- * that name again before it writes anything:
+ * 990101–990112 and 990201–990212, phones +254700990101 onwards. Those phone numbers may belong
+ * to real people: anyone who types one into the status check or the vote where SMS is live texts
+ * a stranger, so use the demo members to show the screens, and vote with members whose phones
+ * are your own. The script refuses a database whose host or name says production, names the
+ * database it is about to change, and asks for the first part of its host (on Neon, the
+ * endpoint id, which differs between staging and production) before it writes anything:
  *
  *   DATABASE_URL=<owner connection string of staging or a dev branch> pnpm testing:seed-elections
  *   DATABASE_URL=… pnpm testing:seed-elections --opens 2026-12-06T09:00+03:00 --closes 2026-12-06T17:00+03:00
@@ -104,10 +107,13 @@ export async function seedDemoElections(client: ClientBase, window: Window): Pro
         [fwo, `Demo Member ${hbc.name} ${String(n).padStart(2, "0")}`, `+254700${fwo}`],
       );
       const memberId = rows[0]!.id;
-      await client.query(`INSERT INTO member_hbc_assignment (member_id, hbc_id) VALUES ($1, $2)`, [
-        memberId,
-        hbcId,
-      ]);
+      // Members since yesterday: the electorate counts membership as at the moment nominations
+      // open (D54), which in this transaction is now().
+      await client.query(
+        `INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+         VALUES ($1, $2, now() - interval '1 day')`,
+        [memberId, hbcId],
+      );
       await audit(client, "member.seed_demo", "member", memberId, { hbc: hbc.name });
       memberIds.push(memberId);
     }
@@ -267,8 +273,9 @@ async function main(): Promise<void> {
       : `Seeding two demo pilot elections into database "${database}" on ${target.hostname},\n` +
           `voting ${window.opensAt.toISOString()} to ${window.closesAt.toISOString()}.\n`,
   );
-  if ((await ask("Type the database name to confirm: ")) !== database) {
-    throw new Error("The names don't match. Nothing was changed.");
+  const endpoint = target.hostname.split(".")[0]!;
+  if ((await ask("Type the first part of the host shown above to confirm: ")) !== endpoint) {
+    throw new Error("That doesn't match the host. Nothing was changed.");
   }
   const client = new Client({ connectionString: ownerUrl });
   await client.connect();

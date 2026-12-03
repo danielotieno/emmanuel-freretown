@@ -56,7 +56,7 @@ export async function exportBallots(
         ),
         await safeQuery(() =>
           tx.execute<{ public_key: Buffer; ciphertext: Buffer }>(
-            sql`SELECT * FROM public.export_ballots(${electionId}::uuid, ${actor.userId})`,
+            sql`SELECT * FROM public.export_ballots(${electionId}::uuid, ${actor.userId}, ${actor.requestId ?? null})`,
           ),
         ),
       ];

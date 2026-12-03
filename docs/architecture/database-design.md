@@ -728,11 +728,12 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | Status: NOMINATED → ACCEPTED or WITHDRAWN, and ACCEPTED → WITHDRAWN, only in NOMINATIONS_OPEN. ACCEPTED → TIED, ELECTED or NOT_ELECTED, and TIED → ELECTED or NOT_ELECTED, only in TALLIED or RESULTS_DECLARED (#36). Nothing else (invariant 5) | `candidate_guard` |
 | No live candidacy (NOMINATED, ACCEPTED, TIED, ELECTED) for a member who holds an office in that round from another election (D56) | `candidate_guard`, `EL003` |
 | No live candidacy for a member linked to an active Election Committee Member grant; no such grant for a member with a NOMINATED, ACCEPTED or TIED candidacy (D62) | `candidate_guard` and `role_assignment_guard`, `EL002`. Both lock the member row (`FOR NO KEY UPDATE`) first, so a grant and a nomination for the same person queue rather than race |
-| A role grant's role, user and member link never change; only `revoked_at` does | `role_assignment_guard` |
+| A role grant's role, user and member link never change; only `revoked_at` does, once (a revoked grant is never revived) | `role_assignment_guard` |
+| A nomination, a change of candidacy or a new position waits for a change of the election's status, and the reverse, so closing nominations sees every nomination (EL004, invariant 5) | `candidate_guard` and `position_guard` read the election `FOR SHARE` |
 | Online ballots go only into the cast box, under the election row's lock, while VOTING_OPEN, online voting is on and `clock_timestamp()` is inside the window | `cast_ballot` (ADR 0004 §2), `EL005` |
 | Ballots move to `ballot` once, in random order with new ids, after voting closes; the cast box is truncated when empty | `shuffle_ballots`, `EL006` |
 | Ballots are counted and exported only after shuffling; each export is audited | `count_ballots`, `export_ballots`, `EL006` |
-| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations`, `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves | Elections module, in the same transaction |
+| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations`, `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves, with the request id. Named here for later issues (ADR 0004): `election.vote`, the online vote's entry, recording election, member and channel only, never the ballot (#34); `election.destroy_key`, the committee's record that the keyholders destroyed the key (#36) | Elections module, in the same transaction |
 
 ```sql
 CREATE FUNCTION public.cast_ballot(p_election_id uuid, p_ciphertext bytea)
@@ -751,13 +752,13 @@ BEGIN
   INSERT INTO public.ballot_cast (election_id, ciphertext) VALUES (p_election_id, p_ciphertext);
 END $$;
 
--- shuffle_ballots(p_election_id uuid, p_actor_user_id text) RETURNS integer: locks the election
+-- shuffle_ballots(p_election_id uuid, p_actor_user_id text, p_request_id text DEFAULT NULL) RETURNS integer: locks the election
 -- FOR UPDATE, refuses (EL006) unless VOTING_CLOSED and not yet shuffled, locks ballot_cast
 -- ACCESS EXCLUSIVE, copies the election's ballots into ballot ORDER BY gen_random_uuid() with
 -- new ids, deletes them from ballot_cast, truncates ballot_cast if it is empty, sets
 -- ballots_shuffled_at and writes election.shuffle_ballots with the count.
 -- count_ballots(p_election_id uuid) RETURNS integer: refuses (EL006) unless shuffled.
--- export_ballots(p_election_id uuid, p_actor_user_id text)
+-- export_ballots(p_election_id uuid, p_actor_user_id text, p_request_id text DEFAULT NULL)
 --   RETURNS TABLE (public_key bytea, ciphertext bytea): refuses (EL006) unless shuffled;
 --   writes election.export_ballots with the count; returns the ballots in stored order (ctid).
 -- The full bodies are in migration 0018.
@@ -768,7 +769,10 @@ END $$;
 The table-wide grants of migration `0002` covered only the tables that existed then, so each election table gets its own:
 
 ```sql
-GRANT SELECT, INSERT ON election_round, election, position, candidate, office_holder TO app_runtime;
+GRANT SELECT, INSERT ON election_round, election, position, candidate TO app_runtime;
+-- Read only until #36 writes it, adding then the composite foreign key to position and the
+-- round copied from the election, as candidate has.
+GRANT SELECT ON office_holder TO app_runtime;
 GRANT UPDATE (title, status, online_voting, voting_opens_at, voting_closes_at, public_key,
               key_confirmed_by_user_id, key_confirmed_at, updated_at, version)
   ON election TO app_runtime;
@@ -778,10 +782,10 @@ GRANT SELECT ON election_round, election, position, candidate, office_holder TO 
 -- ballot_cast and ballot: no grant to app_runtime or readonly_ops (ADR 0004 §2). This is the
 -- deliberate exception to "readonly_ops reads every table without credentials": never add one.
 
-REVOKE ALL ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
-                       public.count_ballots(uuid), public.export_ballots(uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
-                          public.count_ballots(uuid), public.export_ballots(uuid, text)
+REVOKE ALL ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text, text),
+                       public.count_ballots(uuid), public.export_ballots(uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text, text),
+                          public.count_ballots(uuid), public.export_ballots(uuid, text, text)
   TO app_runtime;
 ```
 

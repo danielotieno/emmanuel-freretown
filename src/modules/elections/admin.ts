@@ -294,7 +294,7 @@ export async function advanceElection(
   actor: ElectionActor,
   input: { electionId: string; version: number; to: ElectionStatus },
 ): Promise<ElectionResult<{ ballotsShuffled?: number }>> {
-  if (!(input.to in TRANSITIONS)) {
+  if (!Object.hasOwn(TRANSITIONS, input.to)) {
     return mayDo(actor.grants, "administer")
       ? { ok: false, reason: "not_yet" }
       : { ok: false, reason: "forbidden" };
@@ -329,7 +329,7 @@ export async function advanceElection(
     if (to === "VOTING_CLOSED" && current.onlineVoting) {
       const { rows } = await safeQuery(() =>
         tx.execute<{ n: number }>(
-          sql`SELECT public.shuffle_ballots(${current.id}::uuid, ${actor.userId}) AS n`,
+          sql`SELECT public.shuffle_ballots(${current.id}::uuid, ${actor.userId}, ${actor.requestId ?? null}) AS n`,
         ),
       );
       return { ballotsShuffled: rows[0]!.n };

@@ -2,17 +2,10 @@
  * Elections rules with no database (domain-model.md §4, database-design.md §7): the position
  * templates, the lifecycle, who may do what, and the fingerprint format.
  */
+import { ELECTION_STATUSES } from "../../db/schema";
 import { isAllowed, type RoleGrant, type RoleRequirement } from "../access";
 
-export const ELECTION_STATUSES = [
-  "DRAFT",
-  "NOMINATIONS_OPEN",
-  "NOMINATIONS_CLOSED",
-  "VOTING_OPEN",
-  "VOTING_CLOSED",
-  "TALLIED",
-  "RESULTS_DECLARED",
-] as const;
+export { ELECTION_STATUSES };
 export type ElectionStatus = (typeof ELECTION_STATUSES)[number];
 
 export type ScopeType = "HBC" | "DEPARTMENT" | "PARISH";
