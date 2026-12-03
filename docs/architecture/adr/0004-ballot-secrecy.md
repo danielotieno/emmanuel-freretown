@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted (3 December 2026). Needed for the 13 December pilot's go/no-go, moved to 10 December (D37, amended by #201) |
+| Status | Accepted (3 December 2026). Needed for the 13 December pilot's go/no-go, which #201 moves from 4 to 10 December (decided 3 December; D37 is amended there, and that PR merges before this one) |
 | Date | Proposed 30 November 2026; accepted 3 December 2026 |
 | Proposed by | Claude (for Danny, technical lead) |
 | Decided by | Danny, technical lead. The election committee names the keyholders and the observer (§5) in its minutes, before keys are generated |
@@ -64,7 +64,7 @@ So during voting, the people with production access (§5) are trusted, as electi
   - The portal shows its fingerprint: the first 16 bytes of the SHA-256 of the key's raw uncompressed P-256 point (65 bytes), in hex groups. The tool hashes the same bytes.
   - The keyholders compare it with the fingerprint their tool showed; the comparison is recorded before voting can open (`election.confirm_key_fingerprint`), and again at close.
   - From `VOTING_OPEN` on, the public key can't change: a trigger refuses it, since a `CHECK` can't compare old and new values.
-  - **The voting release pins the key.** The technical lead commits each open election's public key to `wrangler.jsonc`, in the production environment's `vars` (`ELECTION_PUBLIC_KEYS`, by election id), so it is part of the tagged commit and of the Worker version deployed from it. It is never set in the Cloudflare dashboard or as a secret, where no diff shows it. `/vote` refuses to encrypt if the database's key differs. A swapped key then needs a new Worker version, which §6's deployment-list check sees.
+  - **The voting release pins the key.** The technical lead commits each open election's public key to `wrangler.jsonc`, in the `vars` of the environment that runs the vote (`ELECTION_PUBLIC_KEYS`, by election id; staging for the rehearsal, production for the pilot), so it is part of the tagged commit and of the Worker version deployed from it. It is never set in the Cloudflare dashboard or as a secret, where no diff shows it. `/vote` refuses to encrypt if the database's key differs. A swapped key then needs a new Worker version, which §6's deployment-list check sees.
 - **Scheme:** HPKE (RFC 9180), base mode, with DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM.
   - It's the standard construction for encrypting to a public key, and it runs on WebCrypto, which Workers, Node and every browser provide.
   - **Written directly on WebCrypto,** for this one suite only, in `src/modules/elections`: no runtime dependency. The same code, unminified, is inlined in the offline tool (§3), so the tool stays short enough to read.
@@ -86,9 +86,9 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
 - **`ballot_cast`** (the cast box): `id` (`gen_random_uuid()`, never a sequence or a time-ordered uuid), `election_id`, `ciphertext`. No member, no timestamp, no defaults that record time.
   - **Written only by `cast_ballot(election_id, ciphertext)`,** a `SECURITY DEFINER` function owned by the database owner. It returns nothing. The `/vote` transaction (invariant 1) inserts the participation row first, so the one-participation-per-member constraint refuses a second vote, then calls `cast_ballot`, which:
     1. locks the election row (`SELECT … FOR SHARE`). Postgres allows that lock only with `UPDATE` privilege on at least one of the table's columns (checked on Postgres 18, 3 December); the owner function has it, whatever `app_runtime`'s grants on `election` turn out to be in #32. The lock is held until the transaction ends;
-    2. refuses unless the election is `VOTING_OPEN` and `now() < voting_closes_at`. So a vote can't land in the cast box after its election is shuffled;
+    2. refuses unless the election is `VOTING_OPEN` and `clock_timestamp() < voting_closes_at`, read after the lock is taken: `now()` is when the transaction started, which can be before close for a vote still waiting on the lock. So a vote can't land in the cast box after close or after its election is shuffled;
     3. inserts the ciphertext, with no `RETURNING`.
-  - `app_runtime` has **no privilege on `ballot_cast`**, only `EXECUTE` on `cast_ballot`. Tests call it as `app_runtime`, not the owner.
+  - `app_runtime` has **no privilege on `ballot_cast`**, only `EXECUTE` on `cast_ballot`. Postgres grants `EXECUTE` on a new function to `PUBLIC`, so the migration revokes it (`REVOKE ALL ON FUNCTION cast_ballot(…) FROM PUBLIC`) before granting `EXECUTE` to `app_runtime` alone, and sets `search_path = pg_catalog, pg_temp`, as migrations `0002` and `0012` do. Otherwise any role, `readonly_ops` and `ack_backup` included, could drop ballots into the cast box with no participation, and the count check would void the online result. Tests call it as `app_runtime`, and check that `readonly_ops` can't.
   - **The vote's audit entry** (rule 4) is written in the same transaction and records the participation only: election, member, channel. It never names the `ballot_cast` row, the ciphertext or a choice. Its action name is set with #32.
   - `readonly_ops` gets no access, a deliberate exception to CLAUDE.md's "readonly_ops on every table without credentials". #32 notes it in `database-design.md` so no one adds the grant later.
   - `ack_backup` reads everything, so its login is disabled (`NOLOGIN`) from voting open until shuffling is done. The nightly dump also skips the cast box's rows (below).
@@ -129,8 +129,9 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
   - only the second keyholder looks at the screen while the passphrase is shown;
   - the laptop is not one whose files are synced or backed up to a cloud service while it's used.
 - **Whoever supplies the tool would control the keys,** so the file the keyholders run must be the one recorded:
-  - the technical lead reviews the tool and gives its SHA-256 at the voting tag to the committee, which writes it in its minutes. It is never recorded only in the repository: a tag can be moved, and the repository's owner could change both the file and the record;
-  - each time, before generating keys and before tallying, the keyholders download the file themselves from GitHub at that tag and check the hash on the laptop against the minutes (`shasum -a 256`, with written steps).
+  - the tool gets its own tag (e.g. `ballot-keys-v1`) before keys are generated: the voting tag can't exist yet, since it carries the public key (§1). The technical lead reviews the tool and gives its SHA-256 at that tag to the committee, which writes it in its minutes. It is never recorded only in the repository: a tag can be moved, and the repository's owner could change both the file and the record;
+  - each time, before generating keys and before tallying, the keyholders download the file themselves from GitHub at the tool's tag and check the hash on the laptop against the minutes (`shasum -a 256`, with written steps);
+  - the voting tag's review (§6) confirms `tools/ballot-keys/index.html` is unchanged since the tool's tag, with the same hash.
   - This proves the file is the one recorded, not that it is honest: no one but its author reviews it (residual risk 6).
 - **Two keyholders, split:** one election committee member keeps the encrypted key file (on a USB stick, plus a printed copy in an envelope); another keeps the passphrase. Neither can open ballots alone.
 - **Red flags:** a ballot that fails to open, a duplicate, a fingerprint mismatch, or ballots not equal to online participation. The committee records it and declares no online result until the technical lead and the committee have looked at it together. At a pilot, paper stands regardless.
@@ -171,7 +172,7 @@ These catch a code change, and a database change left in place. They don't catch
 - **Code freeze:**
   - Voting runs on a tagged release (e.g. `vote-2026-12-13`), deployed at least a day before, after the rehearsal.
   - It is deployed only by `deploy.yml` from the tagged commit, which is `main`'s head at that moment, started by hand by the technical lead; never with `wrangler` from a laptop. The observer checks in the run's public log that the commit is the tag's, and records the Worker version id the log printed.
-  - The technical lead reviews its diff from the previous tag, including the pinned keys in `wrangler.jsonc` (§1).
+  - The technical lead reviews its diff from the previous tag, including the pinned keys in `wrangler.jsonc` (§1), and that the offline tool is unchanged since its own tag (§3).
   - No deploy, migration or Neon branch is made from voting open until shuffling and the history step are done.
 - **The observer** (a committee member), before voting opens and after shuffling:
   - checks Cloudflare's deployment and version list (the version id must be the voting release's), the Workers and routes on the zone, and Neon's branch and snapshot lists, and records what they saw. No Neon snapshot is taken from voting open until the history step;
@@ -247,13 +248,13 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 - **#32 (data model):**
   - tables `ballot_cast` and `ballot`, with their grants (none for `app_runtime` or `readonly_ops`, the latter noted as the exception);
   - the election's `public_key` and fingerprint, fixed from `VOTING_OPEN` by a trigger;
-  - functions `cast_ballot` (`EXECUTE` for `app_runtime`), `shuffle_ballots`, `count_ballots` and `export_ballots`;
+  - functions `cast_ballot` (`EXECUTE` for `app_runtime` only), `shuffle_ballots`, `count_ballots` and `export_ballots`, each `SECURITY DEFINER` with `search_path = pg_catalog, pg_temp` and `EXECUTE` revoked from `PUBLIC`;
   - the vote's audit action, recording the participation only (§2);
   - audit actions `election.shuffle_ballots`, `election.export_ballots`, `election.confirm_key_fingerprint` and `election.destroy_key`;
   - the Election Committee Member role with authorisation tests.
 - **#34 (online voting):**
   - HPKE written on WebCrypto, tested against RFC 9180's Appendix A.3 vectors and cross-checked against `@hpke/core` as a dev dependency; checked in workerd;
-  - `ELECTION_PUBLIC_KEYS` committed in `wrangler.jsonc`, checked against the database before encrypting;
+  - `ELECTION_PUBLIC_KEYS` committed in `wrangler.jsonc` for staging and production, checked against the database before encrypting;
   - encryption in the server action;
   - participation, `cast_ballot` and the audit entry in one transaction;
   - nothing about the choice, the ciphertext or the cast row in logs, alerts or responses.
@@ -261,7 +262,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
   - shuffling on close, taking the election row `FOR UPDATE` first;
   - the drift check extended to rewrite rules, publications, event triggers and the list of schemas;
   - the export;
-  - the offline tool (`tools/ballot-keys/`), generating the passphrase, with its hash recorded in the committee's minutes;
+  - the offline tool (`tools/ballot-keys/`), generating the passphrase, with its own tag and its hash recorded in the committee's minutes. Its inlined HPKE code is built from `src/modules/elections`, or a unit test checks it is the same code and that the CSP's script hash matches;
   - entering online totals with a second committee member;
   - key destruction recorded;
   - `backup.yml`'s `--exclude-table-data=ballot_cast`;
@@ -287,4 +288,4 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
 3. **The offline tool:** reviewed only by its author (residual risk 6), accepted for the pilot and reconsidered before January.
 4. **The history step (§4):** at least a day on a reduced Neon restore window, covered by the dump taken just before it.
 5. **HPKE on WebCrypto,** with no runtime dependency; `@hpke/core` only as a dev dependency to cross-check (§1).
-6. **Timing:** the pilot's go/no-go moves from 4 to 10 December (#201, amending D37). Accepting this ADR is necessary, not sufficient: D37 also needs #32–#36 built and a passed rehearsal. If they aren't ready, the pilot falls back to electronic check-in only, and this ADR still holds for January.
+6. **Timing:** the pilot's go/no-go moves from 4 to 10 December (#201, amending D37; its PR merges before this one). Accepting this ADR is necessary, not sufficient: D37 also needs #32–#36 built and a passed rehearsal. If they aren't ready, the pilot falls back to electronic check-in only, and this ADR still holds for January.
