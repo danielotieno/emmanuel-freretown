@@ -59,11 +59,12 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 
 function build(base: LogFields, sink: (record: LogRecord) => void): Logger {
   const write = (level: LogRecord["level"], event: string, fields?: LogFields, error?: unknown) => {
+    // `level` and `event` last, so a field can't turn an error (or an `alert`) into another line.
     const record: LogRecord = {
-      level,
-      event: EVENT_NAME.test(event) ? event : "invalid_event_name",
       ...safeFields(base),
       ...safeFields(fields),
+      level,
+      event: EVENT_NAME.test(event) ? event : "invalid_event_name",
     };
     if (error !== undefined) Object.assign(record, safeErrorFields(error));
     Object.defineProperty(record, LOGGER_RECORD, { value: true });

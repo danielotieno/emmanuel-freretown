@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Database, DbHandle } from "../db";
-import { createLogger, type LogRecord } from "../modules/observability";
+import { createLogger, safeErrorFields, type LogRecord } from "../modules/observability";
 import { DAILY_JOBS, runDailyJobs, type DailyJob, type JobResult, type RunDeps } from "./daily";
 
 function harness() {
@@ -63,17 +63,25 @@ describe("runDailyJobs", () => {
   it("counts a job that reports failures as failed, and raises an alert", async () => {
     const { deps, lines, reported } = harness();
     const tags: Record<string, string>[] = [];
-    deps.report = (_error, t) => void tags.push(t);
-    const result = { redacted: 3, failed: 1, firstFailure: "P0001" };
+    const errors: unknown[] = [];
+    deps.report = (error, t) => {
+      errors.push(error);
+      tags.push(t);
+    };
+    const result = { redacted: 3, failed: 1, firstFailure: "23505" };
     const failed = await runDailyJobs([ok("r.redact", result)], deps);
     expect(failed).toEqual(["r.redact"]);
     expect(lines[0]).toMatchObject({
       level: "warn",
       event: "job.partly_failed",
       failed: 1,
-      firstFailure: "P0001",
     });
-    expect(tags).toEqual([{ job: "r.redact", firstFailure: "P0001" }]);
+    // On the error, so the alert keeps it: as a field the logger would scrub the digits.
+    expect(tags).toEqual([{ job: "r.redact" }]);
+    expect(safeErrorFields(errors[0])).toMatchObject({
+      errorCode: "job_partly_failed",
+      sqlState: "23505",
+    });
     expect(reported).toHaveLength(0);
   });
 

@@ -92,9 +92,14 @@ export async function runDailyJobs(jobs: DailyJob[], deps: RunDeps): Promise<str
         deps.log.warn("job.partly_failed", { job: job.name, ms, ...result });
         // An alert as well as the warning, so it shows with the other alerts (D69). A retention duty
         // that keeps failing raises one every night, so it stays in the logs until it is fixed.
-        deps.report(new SafeError("job_partly_failed", "A daily job partly failed"), {
+        // The first failure's SQLSTATE rides on the error, where safeErrorFields keeps it as
+        // `sqlState`: as a field, a code such as 23505 is a digit run the logger would scrub.
+        const firstFailure = typeof result.firstFailure === "string" ? result.firstFailure : "";
+        const isSqlState = /^[0-9A-Z]{5}$/.test(firstFailure);
+        const partly = new SafeError("job_partly_failed", "A daily job partly failed");
+        deps.report(isSqlState ? Object.assign(partly, { sqlState: firstFailure }) : partly, {
           job: job.name,
-          ...(typeof result.firstFailure === "string" ? { firstFailure: result.firstFailure } : {}),
+          ...(firstFailure && !isSqlState ? { firstFailure } : {}),
         });
       } else {
         deps.log.info("job.completed", { job: job.name, ms, ...result });

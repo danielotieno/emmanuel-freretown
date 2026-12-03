@@ -30,6 +30,13 @@ describe("reportError (D69)", () => {
     });
   });
 
+  it("stays an error-level alert whatever fields the caller passes", () => {
+    const lines = capture();
+    reportError(new Error("boom"), { level: "info", event: "job.completed" });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ level: "error", event: "alert" });
+  });
+
   it("never writes an ordinary error's message, which may carry personal data", () => {
     const lines = capture();
     reportError(new Error(`Failed query: insert ...\nparams: Test Member,${PHONE}`), {

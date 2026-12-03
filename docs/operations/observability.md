@@ -50,11 +50,11 @@ Cloudflare moves Workers Logs to Cloudflare Observability pricing on 1 December 
 
 ## Finding a failure
 
-Nothing pages anyone or sends an email (D69). An error is seen only when someone looks at Workers Logs, and only for 7 days. Who looks, and how often, is not decided yet (#197). Until it is, look:
+Nothing pages anyone or sends an email (D69). An error is seen only when someone looks at Workers Logs, and only for 7 days. Who looks, and how often, is not decided yet (#200). Until it is, look:
 
 - **after every deploy**, on staging and then production;
 - **during registration week, every day**, and the morning after a big registration event;
-- **when a staff member or member reports a problem**: ask for the `X-Request-Id` the page shows, or the time.
+- **when a staff member or member reports a problem**: ask for the time and the page they were on. (Every response carries an `X-Request-Id` header, but no page shows it.)
 
 Where:
 
@@ -75,7 +75,7 @@ The alerts (`event = "alert"`), by `errorCode`, or by `errorName` for an unexpec
 | `sms_cap_warning`, `sms_cap_reached` | `sent`, `cap` | `reserveSms` at 80% of the daily cap and at the cap (D25) | The staff overview shows the same count. At the cap, codes pause and outbox SMS wait until the next day (D25); the cap is `sms_setting.daily_cap` (database-design.md) |
 | `sms_low_balance` | `units`, `threshold` | the daily `sms.balance` job | Top up Mobile Sasa (it also sends its own low-balance SMS if a threshold is set in its portal) |
 | `sms_account_problem` | `providerCode` (e.g. `mobilesasa_0402`) | a send the provider refused for balance, token or sender | Check the Mobile Sasa account; messages stay PENDING and are retried |
-| `job_partly_failed` | `job`, `firstFailure` | a daily job that failed for some rows | Raised every night until fixed; check the job's `job.partly_failed` line |
+| `job_partly_failed` | `job`, `sqlState` (the first failure's) | a daily job that failed for some rows | Raised every night until fixed; check the job's `job.partly_failed` line |
 | any other (`errorName`, `sqlState`) | `job` or `routePath`, `requestId` | a daily or queue job that threw, a failed SMS send, an unhandled request error | Find the matching `job.failed`, `queue.job_failed` or `request.failed` line |
 
 What we gave up with Sentry: no notification, no grouping of repeated errors, no history beyond 7 days.
