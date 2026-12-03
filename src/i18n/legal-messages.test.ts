@@ -43,6 +43,9 @@ const APPROVED_NOTICES: Record<string, string> = {
   // Removal waits for an open complaint; turnout counts kept (D53, #116). Approved by the Vicar,
   // via the technical lead, 27 Nov 2026 (D39).
   "2026-11-30": "fcde1c7cb9c9b3e68017339a0d6a0c3dee5df12cd48b2efb5ea95aa85efefd3f",
+  // Sentry no longer named as a processor: it was removed (D69, #197). Awaiting the Vicar's
+  // approval (D39): record it here before this version is deployed.
+  "2026-12-03": "7173f4896e150b23da8c66b09c70a95a6f58be4205a3064b768a44fdef9e6562",
 };
 
 describe("privacy notice version (BR-15, D35)", () => {

@@ -70,7 +70,9 @@ test("the privacy notice says where data is kept and names the companies that pr
 }) => {
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: en.privacy_where_heading })).toBeVisible();
-  for (const processor of ["Neon", "Cloudflare", "Mobile Sasa", "Sentry", "GitHub"]) {
+  for (const processor of ["Neon", "Cloudflare", "Mobile Sasa", "GitHub"]) {
     await expect(page.getByText(new RegExp(`^${processor}`)).first()).toBeVisible();
   }
+  // Sentry was removed (D69): the notice must not name a processor we no longer use.
+  await expect(page.getByText(/Sentry/)).toHaveCount(0);
 });

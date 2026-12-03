@@ -6,7 +6,7 @@ import { postgresFields, SafeError } from "../modules/observability";
  * query parameters in its message (names, phone numbers, FWO numbers), and Postgres puts the
  * conflicting value in `detail` (`Key (phone_e164)=(+2547…)`). This error keeps only the
  * SQLSTATE, constraint and table, and drops the original as its cause, so nothing downstream
- * (Next.js, Sentry, a logger) can print it.
+ * (Next.js, a logger) can print it.
  */
 export class SafeDatabaseError extends SafeError {
   readonly sqlState?: string;

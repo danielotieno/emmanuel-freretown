@@ -1,6 +1,6 @@
-# Observability: logs, errors and Sentry
+# Observability: logs, errors and alerts
 
-How the platform records what happens without recording who it happened to (issues #9 and #48, CLAUDE.md rule 2, NFR-9, ADR 0002, DPIA risk R5). The aim: names, phone numbers, FWO numbers and OTP codes never reach Workers Logs or Sentry. The main control is at the source (never log personal data, wrap queries in `safeQuery`); the rest are safety nets.
+How the platform records what happens without recording who it happened to (issues #9 and #48, CLAUDE.md rule 2, NFR-9, ADR 0002, DPIA risk R5). The aim: names, phone numbers, FWO numbers and OTP codes never reach Workers Logs. There is no error-tracking service: Sentry was removed on 3 December 2026 (D69, #197), so Workers Logs is the only place errors are seen. The main control is at the source (never log personal data, wrap queries in `safeQuery`); the rest are safety nets.
 
 ## The layers
 
@@ -10,7 +10,7 @@ How the platform records what happens without recording who it happened to (issu
 | Safe errors | `safeErrorFields`, `SafeError` | An error is logged as its name, SQLSTATE, constraint, table and stack frames. Its `message`, `detail`, `params`, `query` and `cause` are never read, except the message of our own `SafeError`, which is scrubbed. Engine errors' messages are dropped too: they echo input (`JSON.parse` quotes the text it failed on). Next.js's numeric `digest` is kept |
 | Database errors | `safeQuery`, `toSafeDatabaseError`, `SafeDatabaseError` in `src/db` | Module functions wrap their queries in `safeQuery`. Any Drizzle or Postgres failure, including a dropped connection with no SQLSTATE, is rethrown as a `SafeDatabaseError` (`sqlState`, `constraint`, `table`) with no cause, so nothing downstream can print the original. `isUniqueViolation(error, "member_phone_uq")` lets a module turn a conflict into a flag (BR-06) |
 | Console guard | `installConsoleGuard`, from `src/instrumentation.ts` | Production builds only (`next dev` keeps full errors; non-production holds synthetic data only). Wraps `console.*` for code we don't control, chiefly Next.js printing an unhandled error. Errors become their safe fields; strings and objects are scrubbed. The logger's own lines pass through untouched. It can't see what the runtime records itself: workerd logs an uncaught exception's message, which is why raw errors must not escape a module |
-| Sentry | `src/jobs/worker.ts`, `sentryOptions`, `scrubEvent` | Error events only. Request data, cookies, headers, bodies, query strings, user, IP, breadcrumbs and local variables are off. Tracing is off by leaving `tracesSampleRate` unset: Sentry treats `0` as on, and a client could then force spans that skip `beforeSend`. Never set `SENTRY_TRACES_SAMPLE_RATE`. `beforeSend` redacts every exception message; what the error was travels as tags (`errorName`, `errorCode`, `sqlState`, `constraint`, `digest`). Errors thrown inside Next.js reach Sentry through `onRequestError` in `src/instrumentation.ts` |
+| Alerts | `reportError` in `src/modules/observability` (D69) | What an operator must act on is one error-level line with the event `alert`, written through the logger, so the same scrubbing applies: the error's safe fields (`errorName`, `errorCode`, `sqlState`, `constraint`, `digest`) plus the caller's fields (a job name, a route, counts). Errors thrown inside Next.js are logged as `request.failed` and raised as an alert by `onRequestError` in `src/instrumentation.ts`. Pass counts as numbers: the logger scrubs digit runs in strings (they could be FWO numbers or codes) |
 
 Why all of this: Drizzle's `DrizzleQueryError` message ends with `params: <values>`, and a Postgres unique violation's `detail` is `Key (phone_e164)=(+2547…) already exists.` Without these layers, the first phone or FWO conflict would put a member's number in the logs. `tests/integration/observability.test.ts` triggers exactly that conflict on real Postgres and checks every path.
 
@@ -48,27 +48,54 @@ Set in `wrangler.jsonc` for every environment:
 
 Cloudflare moves Workers Logs to Cloudflare Observability pricing on 1 December 2026; check the bill after the first month.
 
-## Sentry setup (one-off, per environment)
+## Finding a failure
 
-The Sentry account is owned by the church email (D40); its data processing agreement is go-live item 10.
+Nothing pages anyone or sends an email (D69). An error is seen only when someone looks at Workers Logs, and only for 7 days. Who looks, and how often, is not decided yet (#197). Until it is, look:
 
-1. Create the organisation in Sentry's **EU (Frankfurt) data region**. The region can't be changed later.
-2. Create one project (platform: Cloudflare Workers). In **Project Settings → Security & Privacy**, turn on **Data Scrubber**, **Use Default Scrubbers** and **Prevent Storing of IP Addresses**, and add `phone`, `fwo`, `otp`, `name` to **Additional Sensitive Fields**. This is server-side scrubbing on top of ours.
-3. Set the DSN as a secret in each environment:
+- **after every deploy**, on staging and then production;
+- **during registration week, every day**, and the morning after a big registration event;
+- **when a staff member or member reports a problem**: ask for the `X-Request-Id` the page shows, or the time.
+
+Where:
+
+- **The dashboard:** Cloudflare → Workers & Pages → the Worker (`ack-emmanuel-freretown-production` or `-staging`) → **Observability** → **Logs**. Filter with the query builder:
+  - `event = "alert"`: everything that needs action (table below);
+  - `level = "error"`: every error line;
+  - `requestId = "<id>"`: every line of one request.
+- **Live:** `wrangler tail` streams the Worker's lines as they happen (nothing from the past):
+
+  ```bash
+  pnpm exec wrangler tail --env production --format pretty
+  ```
+
+The alerts (`event = "alert"`), by `errorCode`, or by `errorName` for an unexpected error:
+
+| What | Fields | Raised by | What to do |
+|---|---|---|---|
+| `sms_cap_warning`, `sms_cap_reached` | `sent`, `cap` | `reserveSms` at 80% of the daily cap and at the cap (D25) | The staff overview shows the same count. At the cap, codes pause and outbox SMS wait until the next day (D25); the cap is `sms_setting.daily_cap` (database-design.md) |
+| `sms_low_balance` | `units`, `threshold` | the daily `sms.balance` job | Top up Mobile Sasa (it also sends its own low-balance SMS if a threshold is set in its portal) |
+| `sms_account_problem` | `providerCode` (e.g. `mobilesasa_0402`) | a send the provider refused for balance, token or sender | Check the Mobile Sasa account; messages stay PENDING and are retried |
+| `job_partly_failed` | `job`, `firstFailure` | a daily job that failed for some rows | Raised every night until fixed; check the job's `job.partly_failed` line |
+| any other (`errorName`, `sqlState`) | `job` or `routePath`, `requestId` | a daily or queue job that threw, a failed SMS send, an unhandled request error | Find the matching `job.failed`, `queue.job_failed` or `request.failed` line |
+
+What we gave up with Sentry: no notification, no grouping of repeated errors, no history beyond 7 days.
+
+## Removing Sentry (one-off, after #197 is deployed)
+
+1. Delete the old secret from each environment:
 
    ```bash
-   pnpm exec wrangler secret put SENTRY_DSN --env staging
+   pnpm exec wrangler secret delete SENTRY_DSN --env staging
    ```
 
    ```bash
-   pnpm exec wrangler secret put SENTRY_DSN --env production
+   pnpm exec wrangler secret delete SENTRY_DSN --env production
    ```
 
-   `SENTRY_ENVIRONMENT` is already set per environment in `wrangler.jsonc`. With no DSN (local development, CI), Sentry sends nothing.
-4. Check it on staging: cause an error, then confirm the event in Sentry has no request headers, cookies, query string, user or IP, and that the exception message reads `[redacted]` unless it is one of ours.
+2. Delete the Sentry project, then the organisation, so the error events it holds are removed. Record it in `docs/compliance/retention-schedule.md`.
 
 ## Adding to this
 
 - A new kind of personal field: add its key to `DENIED_KEYS` or `DENIED_KEY_FRAGMENTS` in `scrub.ts`, with a test.
-- A new third-party integration that logs: route its errors through `safeErrorFields` or `toSafeDatabaseError` before they reach a logger or Sentry.
-- Never add `SENTRY_DEBUG` to staging or production: Sentry's debug output prints events before `beforeSend` runs (the console guard still scrubs it, but don't rely on that).
+- A new third-party integration that logs: route its errors through `safeErrorFields` or `toSafeDatabaseError` before they reach a logger.
+- A new condition an operator must act on: call `reportError` with a `SafeError` whose code names it, and add it to the alerts table above.

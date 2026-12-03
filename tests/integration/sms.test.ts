@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb, type Database, type Transaction } from "../../src/db";
 import { hmacSha256Hex } from "../../src/lib/crypto";
 import {
@@ -17,7 +17,7 @@ import {
   type SmsProvider,
   type SmsTemplate,
 } from "../../src/modules/notifications";
-import { registerErrorReporter, SafeError } from "../../src/modules/observability";
+import type { LogRecord } from "../../src/modules/observability";
 import { connectTestDrizzle, rolledBack } from "./db";
 import { testDatabaseUrl } from "./env";
 
@@ -29,14 +29,28 @@ const db = connectTestDrizzle();
 const PHONE = "+254700000021";
 const WEBHOOK_SECRET = "whsec_test";
 
-let reports: { code: string; tags: Record<string, string> }[] = [];
+// Alerts are error-level `alert` log lines (D69). Each is read back as its SafeError code
+// ("other" for any other error) and the fields the caller gave, without the logger's own.
+const LOGGER_FIELDS = new Set([
+  "level",
+  "event",
+  "errorName",
+  "errorCode",
+  "errorMessage",
+  "stack",
+]);
+let reports: { code: string; tags: Record<string, unknown> }[] = [];
 beforeEach(() => {
   reports = [];
-  registerErrorReporter((error, tags) =>
-    reports.push({ code: error instanceof SafeError ? error.code : "other", tags }),
-  );
+  vi.spyOn(console, "error").mockImplementation((record: LogRecord) => {
+    if (record?.event !== "alert") return;
+    const tags = Object.fromEntries(
+      Object.entries(record).filter(([key]) => !LOGGER_FIELDS.has(key)),
+    );
+    reports.push({ code: typeof record.errorCode === "string" ? record.errorCode : "other", tags });
+  });
 });
-afterEach(() => registerErrorReporter(undefined));
+afterEach(() => vi.restoreAllMocks());
 
 async function asApp(tx: Transaction) {
   await tx.execute(sql`SET LOCAL ROLE app_runtime`);
@@ -97,7 +111,7 @@ describe("reserveSms: the daily cap (D25)", () => {
       for (let i = 0; i < 6; i++) results.push(await reserveSms(tx));
       expect(results).toEqual([true, true, true, true, false, false]);
       expect(reports.map((r) => r.code)).toEqual(["sms_cap_warning", "sms_cap_reached"]);
-      expect(reports[0]!.tags).toEqual({ sent: "8", cap: "10" });
+      expect(reports[0]!.tags).toEqual({ sent: 8, cap: 10 });
     });
   });
 
@@ -234,13 +248,15 @@ describe("dispatchSms (issue #14)", () => {
     });
   });
 
-  it("alerts staff when the provider account needs attention", async () => {
+  it("raises an alert when the provider account needs attention", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const id = await enqueue(tx);
       const { provider } = fakeProvider({ outcome: "retry", code: "0402", accountProblem: true });
       expect(await dispatchSms(tx, id, provider)).toBe("retry");
-      expect(reports).toEqual([{ code: "sms_account_problem", tags: { code: "0402" } }]);
+      expect(reports).toEqual([
+        { code: "sms_account_problem", tags: { providerCode: "mobilesasa_0402" } },
+      ]);
     });
   });
 
@@ -560,9 +576,7 @@ describe("daily SMS jobs (database-design.md §6)", () => {
       expect(await checkSmsBalance(tx, at(5000))).toEqual({ units: 5000, threshold: 1500, low: 0 });
       expect(reports).toEqual([]);
       expect(await checkSmsBalance(tx, at(900))).toEqual({ units: 900, threshold: 1500, low: 1 });
-      expect(reports).toEqual([
-        { code: "sms_low_balance", tags: { units: "900", threshold: "1500" } },
-      ]);
+      expect(reports).toEqual([{ code: "sms_low_balance", tags: { units: 900, threshold: 1500 } }]);
     });
   });
 });

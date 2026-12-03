@@ -30,7 +30,7 @@ The church has little or no budget. The team considers Kenyan hosting providers 
 - **Placement:** Smart Placement enabled, so the Worker runs near the database rather than near the user, avoiding several Kenya–Frankfurt round trips per page.
 - **Background jobs:** Cloudflare Cron Triggers replace pg-boss. *Amended 24 Nov 2026:* SMS is sent immediately after each write, with retries through a Cloudflare Queue (included in Workers Paid), and all purges and retention run daily. The original "dispatch every minute, purges hourly" would keep Neon's compute awake all month (about 180 CU-hours, beyond the Free plan's 100). See `database-design.md` §6.
 - **Backups:** Neon's built-in restore history, plus a nightly encrypted `pg_dump` (GitHub Actions, encrypted with `age`) stored in Cloudflare R2. A restore drill before go-live and monthly after.
-- **Errors:** Sentry (Cloudflare SDK) with personal data stripped.
+- **Errors:** ~~Sentry (Cloudflare SDK) with personal data stripped.~~ *Amended 3 Dec 2026 (D69, #197):* no error-tracking service. Errors and alerts are structured lines in Cloudflare Workers Logs (`docs/operations/observability.md`), kept 7 days, with no notification or grouping.
 
 Expected running cost: Cloudflare Workers Paid $5/month, Neon (Free, or a few dollars a month on Launch; see the amendment below), plus SMS.
 

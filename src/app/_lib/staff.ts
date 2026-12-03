@@ -21,6 +21,7 @@ import {
 } from "@/modules/access";
 import { adminOrigin } from "@/lib/hosts";
 import { getDb } from "./db";
+import { isDeployed } from "./deployed";
 import { getEnv, secret } from "./env";
 import { getLogger } from "./log";
 
@@ -31,9 +32,8 @@ import { getLogger } from "./log";
  * production, and only while neither setting is present, so a misconfiguration fails closed.
  */
 function accessPolicy(env: Record<string, unknown>, baseURL: string): AccessJwtPolicy {
-  const deployed = ["staging", "production"].includes(secret(env, "SENTRY_ENVIRONMENT"));
   return accessJwtPolicy({
-    deployed: deployed || baseURL.startsWith("https://"),
+    deployed: isDeployed(env) || baseURL.startsWith("https://"),
     teamDomain: secret(env, "CF_ACCESS_TEAM_DOMAIN"),
     audience: secret(env, "CF_ACCESS_AUD"),
   });

@@ -38,7 +38,7 @@ export async function smsUsageToday(db: DbOrTx): Promise<{ sent: number; cap: nu
  *
  * The count goes up only while under the cap, in one statement, so concurrent senders never
  * pass it. Each increment returns a distinct total, so exactly one sender sees the 80% mark
- * and one sees the cap, and staff are alerted once each (to Sentry, D25).
+ * and one sees the cap, and each raises one `alert` log line (D25, D69).
  *
  * The statement locks today's row until its transaction ends. Never call this inside a
  * transaction that then calls the provider: every other SMS would wait for that call.
@@ -57,7 +57,8 @@ export async function reserveSms(db: DbOrTx): Promise<boolean> {
   const sent = rows[0]?.sent;
   if (sent === undefined) return false;
 
-  const tags = { sent: String(sent), cap: String(cap) };
+  // Numbers, not strings: the logger scrubs digit runs in strings (they could be FWO numbers).
+  const tags = { sent, cap };
   if (sent === cap) {
     reportError(new SafeError("sms_cap_reached", "Daily SMS cap reached; sending paused"), tags);
   } else if (sent === Math.ceil(cap * WARN_AT)) {

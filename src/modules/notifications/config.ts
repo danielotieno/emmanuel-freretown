@@ -38,7 +38,7 @@ export function smsProviderFromEnv(env: Record<string, unknown>): SmsProvider {
 }
 
 /**
- * The daily low-balance check (issue #14): alerts staff through Sentry when the provider
+ * The daily low-balance check (issue #14): raises an `alert` log line (D69) when the provider
  * balance, in SMS units, is below the `low_balance_units` setting. Mobile Sasa also sends its
  * own low-balance SMS to the account phone when a threshold is set in its portal.
  */
@@ -53,8 +53,8 @@ export async function checkSmsBalance(
   const low = units < threshold ? 1 : 0;
   if (low) {
     reportError(new SafeError("sms_low_balance", "SMS balance is low; top up the account"), {
-      units: String(units),
-      threshold: String(threshold),
+      units,
+      threshold,
     });
   }
   return { units, threshold, low };

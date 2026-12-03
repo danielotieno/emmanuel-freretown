@@ -60,7 +60,7 @@ describe("runDailyJobs", () => {
     expect(JSON.stringify(lines)).not.toMatch(/Wanjiku|712345678/);
   });
 
-  it("counts a job that reports failures as failed, and reports it to Sentry", async () => {
+  it("counts a job that reports failures as failed, and raises an alert", async () => {
     const { deps, lines, reported } = harness();
     const tags: Record<string, string>[] = [];
     deps.report = (_error, t) => void tags.push(t);
