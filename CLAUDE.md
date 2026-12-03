@@ -39,7 +39,7 @@ If a requirement is ambiguous, ask. Don't invent rules (for example, there is no
 
 ## Stack
 
-Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staff portal only, themed with DESIGN.md's tokens in `src/components/ui`), Zod, Drizzle ORM 0.45.x (ADR 0003), PostgreSQL on Neon (EU/Frankfurt), Cloudflare Workers via `@opennextjs/cloudflare` with Hyperdrive (query caching disabled), Better Auth (staff only), Paraglide JS (English + Kiswahili), Mobile Sasa (SMS, D43), Cloudflare Cron Triggers (jobs), Cloudflare Turnstile, Sentry, Vitest, Playwright, pnpm.
+Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staff portal only, themed with DESIGN.md's tokens in `src/components/ui`), Zod, Drizzle ORM 0.45.x (ADR 0003), PostgreSQL on Neon (EU/Frankfurt), Cloudflare Workers via `@opennextjs/cloudflare` with Hyperdrive (query caching disabled), Better Auth (staff only), Paraglide JS (English + Kiswahili), Mobile Sasa (SMS, D43), Cloudflare Cron Triggers (jobs), Cloudflare Turnstile, Cloudflare Workers Logs (errors and alerts; no Sentry, D69), Vitest, Playwright, pnpm.
 
 ## Routes
 
@@ -72,7 +72,7 @@ src/
     access/           staff users, roles, scopes
     audit/            append-only log, retention redaction
     notifications/    SMS outbox, templates (en/sw)
-    observability/    logger, safe errors, console guard, Sentry options (no personal data)
+    observability/    logger, safe errors, console guard, alerts (no personal data)
     elections/        Release 2
   app/                Next.js routes: thin adapters only
   db/                 Drizzle schema, migrations, seeds
@@ -84,7 +84,7 @@ Each module exposes a small public API from its `index.ts`. Other code imports o
 ## Non-negotiable rules
 
 1. **Authorisation lives in module functions and server actions.** Middleware and layout guards are for redirects only, never the security boundary.
-2. **No personal data in logs, Sentry, analytics or URLs.** Names, phone numbers, FWO numbers and OTP codes never leave the database except in the UI of an authorised user and in the SMS to the member's own phone.
+2. **No personal data in logs, alerts, analytics or URLs.** Names, phone numbers, FWO numbers and OTP codes never leave the database except in the UI of an authorised user and in the SMS to the member's own phone.
 3. **Public endpoints never reveal whether an FWO number or phone exists.** Duplicate FWOs are flagged for the administrator, not shown to the public. Every non-match on the status check returns the same message.
 4. **Every state change writes an audit entry in the same transaction.**
 5. **Database access only through modules.** No Drizzle in components or route files.
@@ -131,6 +131,6 @@ Conventions set up with the scaffold:
 - Server code calls messages with an explicit locale: `m.key({}, { locale })`, with `locale` from `getLocale()` in `src/app/_lib/i18n.ts`.
 - Routes get the request's database handle from `getDb()` in `src/app/_lib/db.ts` and pass it to module functions.
 - Log only through `createLogger` (`src/modules/observability`); routes get the request's logger from `getLogger()` in `src/app/_lib/log.ts`. Log ids, counts and outcomes, never personal data. Module functions wrap queries in `safeQuery` (`src/db`) so a raw Drizzle or Postgres error never leaves a module. See `docs/operations/observability.md`.
-- The Worker entry is `src/jobs/worker.ts`: OpenNext's `fetch`, the daily Cron Trigger and the job queue consumer, wrapped with Sentry. Only it imports `@sentry/cloudflare` at runtime: the SDK needs `cloudflare:workers`, which Node doesn't have. Daily jobs live in `src/jobs/daily.ts` and call module functions; queue messages carry `{ type, id }` only, never personal data.
+- The Worker entry is `src/jobs/worker.ts`: OpenNext's `fetch`, the daily Cron Trigger and the job queue consumer. Daily jobs live in `src/jobs/daily.ts` and call module functions; queue messages carry `{ type, id }` only, never personal data. Something an operator must act on goes through `reportError` (observability module): an error-level `alert` log line, the only alerting there is (D69, `docs/operations/observability.md`).
 - Every signed-in staff page renders inside `StaffShell` (`src/app/admin/_components/staff-shell.tsx`) after its own `requireStaff`, naming its section. The shell only shows links; it is never the security boundary (rule 1). A new staff page needs a navigation entry there.
 - New tables need `app_runtime` (and, unless they hold credentials, `readonly_ops`) grants in the same migration (see `0002_privileges_and_redaction.sql`).
