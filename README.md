@@ -31,7 +31,7 @@ Run `pnpm i18n:watch` in a second terminal while editing `messages/*.json`.
 | `pnpm check`                   | Types, lint, dependency rules, formatting and unit tests                                   |
 | `pnpm test`                    | Unit tests (Vitest)                                                                        |
 | `pnpm test:integration`        | Integration tests at `TEST_DATABASE_URL`, wiped and migrated each run (see below)          |
-| `pnpm e2e`                     | Playwright on the four DESIGN.md viewports, with axe and the 200 KB budget (port 3100)     |
+| `pnpm e2e`                     | Playwright on the DESIGN.md viewports (staff portal on two), axe, 200 KB budget, port 3100 |
 | `pnpm db:generate`             | Generate a migration from `src/db/schema`                                                  |
 | `pnpm db:custom --name=<name>` | Create an empty SQL migration for what Drizzle cannot express                              |
 | `pnpm db:migrate`              | Apply migrations to `DATABASE_URL` (owner role). Never `drizzle-kit push`                  |
@@ -91,6 +91,24 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 The Turnstile key is Cloudflare's public always-pass test key. Against a remote database (such
 as a Neon branch), run with `--workers=1`: every step is a database round trip, and parallel
 browsers slow each other down. CI runs against a local Postgres container.
+
+The whole suite takes several minutes; CI runs it on every pull request. While you work, run only
+the spec you changed, on one viewport:
+
+```bash
+pnpm e2e tests/e2e/review.spec.ts --project=laptop-1280
+```
+
+Each `pnpm e2e` builds the app first. To skip that between runs, start the production server
+yourself in another terminal; Playwright uses a server already on port 3100. Rebuild it when the
+app's code changes, since it doesn't reload.
+
+```bash
+pnpm build && pnpm start --port 3100
+```
+
+The staff-portal specs run on the phone and laptop viewports only, the public pages on all four
+(`STAFF_SPECS` in `playwright.config.ts`).
 
 ## Layout
 

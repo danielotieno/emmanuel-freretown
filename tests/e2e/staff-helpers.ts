@@ -47,12 +47,15 @@ function ownerClient(): Client {
   return new Client({ connectionString: url });
 }
 
-/** Runs one statement as the e2e database's owner, for setup the application can't do. */
-export async function asOwner(text: string, values: unknown[] = []): Promise<void> {
+/**
+ * Runs one statement as the e2e database's owner, for setup the application can't do. Returns
+ * how many rows it touched.
+ */
+export async function asOwner(text: string, values: unknown[] = []): Promise<number> {
   const client = ownerClient();
   await client.connect();
   try {
-    await client.query(text, values);
+    return (await client.query(text, values)).rowCount ?? 0;
   } finally {
     await client.end();
   }

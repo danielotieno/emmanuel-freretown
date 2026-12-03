@@ -3,6 +3,27 @@ import { defineConfig, devices } from "@playwright/test";
 // Not 3000, so a dev server for another project is never mistaken for this app.
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 
+// The staff-portal journeys (#196). They run in Chromium only (admin.localhost resolves there
+// alone), and on two of its three viewports: the 360 × 800 phone, FR-3's "mid-range Android
+// phone" at the desk, where the navigation is one row of links, and the 1280 × 800 laptop, past
+// `md` (900px), with the side panel (DESIGN.md §4, §6). The 768 tablet is below `md` too, so it
+// shows the phone's frame with `sm` spacing; running every journey there again took a third of
+// the suite's time. A new staff spec belongs in this list; left out, it only runs once more.
+const STAFF_SPECS = [
+  "audit",
+  "corrections",
+  "desk",
+  "fwo",
+  "member-export",
+  "member-import",
+  "members",
+  "overview",
+  "retention",
+  "review",
+  "staff-accounts",
+  "units",
+].map((name) => `${name}.spec.ts`);
+
 // Viewports from DESIGN.md §4.
 export default defineConfig({
   testDir: "tests/e2e",
@@ -35,15 +56,17 @@ export default defineConfig({
     {
       name: "tablet-768",
       use: { browserName: "chromium", viewport: { width: 768, height: 1024 }, hasTouch: true },
+      testIgnore: STAFF_SPECS,
     },
     {
       name: "laptop-1280",
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
     },
   ],
-  // A production build, so page weight is measured as members will receive it.
+  // A production build, so page weight is measured as members will receive it. CI builds it in an
+  // earlier step, while the browsers install, and sets E2E_PREBUILT (#196).
   webServer: {
-    command: `pnpm build && pnpm start --port ${PORT}`,
+    command: `${process.env.E2E_PREBUILT ? "" : "pnpm build && "}pnpm start --port ${PORT}`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,

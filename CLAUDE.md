@@ -112,7 +112,7 @@ A change is done when:
 | `pnpm dev` | Dev server: public site on `localhost:3000`, staff portal on `admin.localhost:3000` |
 | `pnpm check` | Types, lint, dependency rules, formatting, unit tests. Run before every commit |
 | `pnpm test` / `pnpm test:integration` | Unit tests / integration tests against real Postgres at `TEST_DATABASE_URL` |
-| `pnpm e2e` | Playwright on the four viewports, with axe and the 200 KB budget (port 3100) |
+| `pnpm e2e` | Playwright on the four viewports (the staff portal on two), with axe and the 200 KB budget (port 3100) |
 | `pnpm db:generate` / `pnpm db:custom --name=x` | Generate a migration / create an empty SQL migration |
 | `pnpm db:migrate` | Apply migrations to `DATABASE_URL` |
 | `pnpm db:app-login` | Create or rotate the app's login (`ack_app`, member of `app_runtime`); the app never connects as the owner |
