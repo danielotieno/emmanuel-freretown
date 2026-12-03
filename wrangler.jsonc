@@ -4,7 +4,7 @@
   // (`--env staging` or `--env production`): the Deploy workflow, or `pnpm deploy:<env>` by hand
   // (ADR 0002 amendment).
   "name": "ack-emmanuel-freretown",
-  // OpenNext's .open-next/worker.js (fetch) plus the cron and queue handlers, with Sentry (#10).
+  // OpenNext's .open-next/worker.js (fetch) plus the cron and queue handlers (#10).
   "main": "src/jobs/worker.ts",
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -28,11 +28,9 @@
   // Daily housekeeping (database-design.md §6) at 01:00 UTC, 04:00 in Mombasa. Once a day so
   // Neon can scale to zero. Environments inherit this.
   "triggers": { "crons": ["0 1 * * *"] },
-  "vars": { "SENTRY_ENVIRONMENT": "local" },
-  // Sentry tracing compiled out of the bundle, so a SENTRY_TRACES_SAMPLE_RATE variable can never
-  // turn it on (src/modules/observability/sentry.ts). `define` isn't inherited: each environment
-  // repeats it.
-  "define": { "__SENTRY_TRACING__": "false" },
+  // APP_ENVIRONMENT: "local" here, "staging" or "production" below. Staging and production keep
+  // test mode, the Turnstile test key and the local Access bypass off (src/app/_lib/deployed.ts).
+  "vars": { "APP_ENVIRONMENT": "local" },
   // The job queue (retries, e.g. SMS in #14). Bindings aren't inherited, so each environment
   // names its own queue; create them once with `wrangler queues create` (environments.md §7).
   "queues": {
@@ -57,12 +55,12 @@
         { "pattern": "admin-staging.ackemmanuelfreretown.org", "custom_domain": true },
       ],
       "placement": { "mode": "smart" },
-      // observability is inherited from the top level; vars are not. SENTRY_DSN is a secret.
+      // observability is inherited from the top level; vars are not.
       // TURNSTILE_SITE_KEY is public (it is sent to every visitor); its secret is a Wrangler secret.
       // CF_ACCESS_AUD (the Access application's AUD tag) is set with `wrangler secret put`
       // (environments.md §5); without it every staff request is refused.
       "vars": {
-        "SENTRY_ENVIRONMENT": "staging",
+        "APP_ENVIRONMENT": "staging",
         // The OTP SMS's last line, which lets a phone fill the code in (D65). On here to test it
         // with real SMS; production gets it once codes have arrived intact on Safaricom and
         // Airtel (environments.md §6).
@@ -70,7 +68,6 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGSxdHaXpQTNGov4",
         "CF_ACCESS_TEAM_DOMAIN": "ack-emmanuel.cloudflareaccess.com",
       },
-      "define": { "__SENTRY_TRACING__": "false" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "ack-jobs-staging" }],
         "consumers": [{ "queue": "ack-jobs-staging", "max_batch_size": 10, "max_retries": 4 }],
@@ -93,15 +90,14 @@
       ],
       // Run near the database in Frankfurt rather than near the visitor (ADR 0002).
       "placement": { "mode": "smart" },
-      // observability is inherited from the top level; vars are not. SENTRY_DSN is a secret.
+      // observability is inherited from the top level; vars are not.
       // TURNSTILE_SITE_KEY is public (it is sent to every visitor); its secret is a Wrangler secret.
       // CF_ACCESS_AUD is a Wrangler secret, as in staging.
       "vars": {
-        "SENTRY_ENVIRONMENT": "production",
+        "APP_ENVIRONMENT": "production",
         "CF_ACCESS_TEAM_DOMAIN": "ack-emmanuel.cloudflareaccess.com",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGSw6xC2FNX6wX0k",
       },
-      "define": { "__SENTRY_TRACING__": "false" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "ack-jobs-production" }],
         "consumers": [{ "queue": "ack-jobs-production", "max_batch_size": 10, "max_retries": 4 }],

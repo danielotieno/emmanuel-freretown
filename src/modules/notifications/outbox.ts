@@ -109,9 +109,7 @@ export async function dispatchSms(
       }
 
       if (result.outcome === "retry" && result.accountProblem) {
-        reportError(new SafeError("sms_account_problem", "The SMS provider refused a send"), {
-          code: result.code,
-        });
+        reportAccountProblem(result.code);
       }
       const failed = result.outcome === "rejected";
       await tx
@@ -138,7 +136,7 @@ export interface JobQueue {
  * that handle is closed by another `after()` task, which runs at the same time. It is closed
  * here when the send is done.
  *
- * Anything but a send (a temporary failure, an unexpected error, which is reported to Sentry)
+ * Anything but a send (a temporary failure, an unexpected error, which raises an alert)
  * queues a retry in 30 seconds; the queue then backs off. If even the queue is unreachable,
  * the daily sweep picks the message up.
  */
@@ -166,6 +164,17 @@ export async function sendNow(
 
 /** A PENDING message not sent within this many days is given up on (FAILED, "expired"). */
 export const SMS_EXPIRY_DAYS = 7;
+
+/**
+ * The provider refused a send for a reason staff must fix: balance, token or sender (D69 alert).
+ * The code goes out prefixed: a field named `code`, and a bare digit run such as `0402`, would
+ * be scrubbed by the logger as if it were an OTP code or FWO number.
+ */
+function reportAccountProblem(code: string): void {
+  reportError(new SafeError("sms_account_problem", "The SMS provider refused a send"), {
+    providerCode: `mobilesasa_${code}`,
+  });
+}
 
 /** Cloudflare Queues accepts at most 100 messages per batch. */
 const BATCH_SIZE = 100;
@@ -254,9 +263,7 @@ export async function sendOtpSms(
   const result = await provider.send({ to: otp.phoneE164, text, trackingId: otp.trackingId });
   if (result.outcome === "accepted" || result.outcome === "duplicate") return "sent";
   if (result.outcome === "retry" && result.accountProblem) {
-    reportError(new SafeError("sms_account_problem", "The SMS provider refused a send"), {
-      code: result.code,
-    });
+    reportAccountProblem(result.code);
   }
   return "failed";
 }

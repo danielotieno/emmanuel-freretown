@@ -7,7 +7,7 @@
 | Promised to members in | The privacy notice, "How long we keep it" (`messages/en.json`, `privacy_keep_body`) |
 | Decisions | BR-14 (D13), D45 (Q13), D51–D53 (elections, Release 2), D26 (backups) |
 
-Every place the platform holds personal data, how long it stays, and what removes it. "Removed" means the values are deleted or overwritten in place; a record of the decision (status, dates, reasons, FWO number) stays, as CONTEXT.md's "Avoid: delete" says. Daily jobs run at 04:00 in Mombasa (`src/jobs/daily.ts`, database-design.md §6); a job that fails is reported to Sentry, and the next night's run picks up what was missed.
+Every place the platform holds personal data, how long it stays, and what removes it. "Removed" means the values are deleted or overwritten in place; a record of the decision (status, dates, reasons, FWO number) stays, as CONTEXT.md's "Avoid: delete" says. Daily jobs run at 04:00 in Mombasa (`src/jobs/daily.ts`, database-design.md §6); a job that fails writes an `alert` line to Workers Logs (D69), and the next night's run picks up what was missed.
 
 When a period or a place changes, update this file, the privacy notice (with a new version) and the DPIA together.
 
@@ -46,7 +46,7 @@ Staff are people too: their names, emails and IP addresses are personal data.
 | Backups (Cloudflare R2, EU) | Encrypted nightly dumps | 35 days | Lifecycle rule `expire-35-days` (`backups-and-rollback.md`). A removal under BR-14 or D45 is therefore gone from every backup 35 days later |
 | GitHub Actions (backup job) | The dump passes through the runner and is encrypted there | Not stored | `backups-and-rollback.md` |
 | Cloudflare Workers logs | Request lines and structured log lines: ids, counts and outcomes, never names, phones, FWO numbers or codes (CLAUDE.md rule 2) | 7 days (Workers Paid, D60) | Set by the plan (`observability.md`); the notice says "up to 7 days" |
-| Sentry (EU) | Error events with request data, user, IP, breadcrumbs and personal data stripped (`scrubEvent`) | The plan's retention; confirm it in the project settings and record it here | `observability.md` |
+| Sentry (EU), no longer used | Error events sent before it was removed, with request data, user, IP, breadcrumbs and personal data stripped | Until the project and organisation are deleted (D69, #197); record the date here | `observability.md`, "Removing Sentry" |
 | Cloudflare Access | Staff email and sign-in events for the staff host | Cloudflare's Access log retention for the account; confirm and record it here | Staff only, never members |
 | Mobile Sasa | Phone number and message text of each SMS sent | Mobile Sasa's own retention, under its terms as processor (D43); confirm and record it here | Messages carry the reference and status only (FR-8) |
 | Exported CSV files (FR-12) | Every active member's name, FWO, phone, HBC, departments | Wherever the administrator saved it. The page asks them to keep it only where needed and delete it when done; each export is audited with its row count | Outside the platform's control |
@@ -55,7 +55,8 @@ Staff are people too: their names, emails and IP addresses are personal data.
 
 ## Open items
 
-- Sentry, Cloudflare Access and Mobile Sasa retention: confirm each in the provider's settings or terms and record it above.
+- Cloudflare Access and Mobile Sasa retention: confirm each in the provider's settings or terms and record it above.
+- Sentry: record the date its project and organisation were deleted (D69).
 - Removal on request (erasure, or withdrawing consent to storage outside Kenya): proposed in #74, not decided. Until then, see `data-subject-requests.md`.
 - Election records: #121 (Release 2).
 - Registrations never decided (left submitted, or waiting for a correction) keep their details until a decision: #141.

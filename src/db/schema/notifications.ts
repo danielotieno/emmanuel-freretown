@@ -4,7 +4,7 @@ import { createdAt, id, PHONE_E164_PATTERN, tz, updatedAt } from "./columns";
 
 /**
  * SMS settings administrators can change (D25): the daily cap and the balance, in SMS units,
- * below which staff are alerted. One row per setting, seeded by migration.
+ * below which an `alert` line is logged (D69). One row per setting, seeded by migration.
  */
 export const smsSetting = pgTable(
   "sms_setting",

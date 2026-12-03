@@ -69,13 +69,13 @@ export interface RunDeps {
   /** Opens a database handle. Each job gets its own, closed when the job ends. */
   openDb: () => DbHandle;
   log: Logger;
-  /** Reports a failure to Sentry (reportError from the observability module). */
+  /** Raises an `alert` line for the operator (reportError from the observability module, D69). */
   report: (error: unknown, tags: Record<string, string>) => void;
   ctx: JobContext;
 }
 
 /**
- * Runs every job in turn. A job that fails, or partly fails, is logged and reported to Sentry,
+ * Runs every job in turn. A job that fails, or partly fails, is logged and raised as an alert,
  * and the rest still run. Returns the names of the jobs that failed.
  */
 export async function runDailyJobs(jobs: DailyJob[], deps: RunDeps): Promise<string[]> {
@@ -90,10 +90,16 @@ export async function runDailyJobs(jobs: DailyJob[], deps: RunDeps): Promise<str
       if (typeof result.failed === "number" && result.failed > 0) {
         failed.push(job.name);
         deps.log.warn("job.partly_failed", { job: job.name, ms, ...result });
-        // A retention duty that fails every night must not live only in short-lived logs.
-        deps.report(new SafeError("job_partly_failed", "A daily job partly failed"), {
+        // An alert as well as the warning, so it shows with the other alerts (D69). A retention duty
+        // that keeps failing raises one every night, so it stays in the logs until it is fixed.
+        // The first failure's SQLSTATE rides on the error, where safeErrorFields keeps it as
+        // `sqlState`: as a field, a code such as 23505 is a digit run the logger would scrub.
+        const firstFailure = typeof result.firstFailure === "string" ? result.firstFailure : "";
+        const isSqlState = /^[0-9A-Z]{5}$/.test(firstFailure);
+        const partly = new SafeError("job_partly_failed", "A daily job partly failed");
+        deps.report(isSqlState ? Object.assign(partly, { sqlState: firstFailure }) : partly, {
           job: job.name,
-          ...(typeof result.firstFailure === "string" ? { firstFailure: result.firstFailure } : {}),
+          ...(firstFailure && !isSqlState ? { firstFailure } : {}),
         });
       } else {
         deps.log.info("job.completed", { job: job.name, ms, ...result });

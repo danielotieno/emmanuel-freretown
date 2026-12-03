@@ -3,6 +3,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { headers } from "next/headers";
 import { publicHostname } from "@/lib/hosts";
 import { smsProviderFromEnv, type JobQueue, type SmsProvider } from "@/modules/notifications";
+import { isDeployed } from "./deployed";
 
 /** The Worker's env (bindings, vars and secrets) for this request. */
 export async function getEnv(): Promise<Record<string, unknown>> {
@@ -26,9 +27,7 @@ const text = secret;
  */
 export function isTestMode(env: Record<string, unknown>): boolean {
   return (
-    text(env, "E2E_TEST_MODE") === "1" &&
-    !text(env, "MOBILESASA_API_TOKEN") &&
-    !["staging", "production"].includes(text(env, "SENTRY_ENVIRONMENT"))
+    text(env, "E2E_TEST_MODE") === "1" && !text(env, "MOBILESASA_API_TOKEN") && !isDeployed(env)
   );
 }
 
@@ -50,9 +49,7 @@ const TURNSTILE_TEST_SITE_KEY = "1x00000000000000000000AA";
 export function turnstileSiteKey(env: Record<string, unknown>): string {
   const key = text(env, "TURNSTILE_SITE_KEY");
   if (key) return key;
-  return ["staging", "production"].includes(text(env, "SENTRY_ENVIRONMENT"))
-    ? ""
-    : TURNSTILE_TEST_SITE_KEY;
+  return isDeployed(env) ? "" : TURNSTILE_TEST_SITE_KEY;
 }
 
 /** The job queue, or one that does nothing where the binding is missing (`next start`). */

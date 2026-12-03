@@ -65,6 +65,10 @@ function build(base: LogFields, sink: (record: LogRecord) => void): Logger {
       ...safeFields(base),
       ...safeFields(fields),
     };
+    // Set again after the fields, so a field can't turn an error (or an `alert`) into another
+    // line. Reassigning keeps both keys first, where scripts/worker-smoke.sh expects them.
+    record.level = level;
+    record.event = EVENT_NAME.test(event) ? event : "invalid_event_name";
     if (error !== undefined) Object.assign(record, safeErrorFields(error));
     Object.defineProperty(record, LOGGER_RECORD, { value: true });
     sink(record);

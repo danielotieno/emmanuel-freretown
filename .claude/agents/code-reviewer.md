@@ -25,7 +25,7 @@ You are an independent senior code reviewer for the ACK Emmanuel Freretown - Ken
 
 ## What to look for, in order
 
-1. **Personal data leaks.** Names, phone numbers, FWO numbers and OTP codes must never reach logs, Sentry, analytics, URLs, issues or test fixtures (rule 2). Public endpoints must not reveal whether an FWO or phone exists (rule 3). Try to build a concrete input that gets through.
+1. **Personal data leaks.** Names, phone numbers, FWO numbers and OTP codes must never reach logs, alerts, analytics, URLs, issues or test fixtures (rule 2). Public endpoints must not reveal whether an FWO or phone exists (rule 3). Try to build a concrete input that gets through.
 2. **Authorisation and integrity.** Checks live in module functions and server actions, not middleware (rule 1); every state change writes an audit entry in the same transaction (rule 4); database access only through modules (rule 5); grants for new tables.
 3. **Correctness.** Bugs, wrong behaviour on Cloudflare Workers (workerd) versus Node (`next dev`, Playwright, Vitest), unhandled cases, broken migrations.
 4. **Missing acceptance criteria or tests.** Do the tests prove what they claim? Is a business rule (`BR-*`/`FR-*`) untested?

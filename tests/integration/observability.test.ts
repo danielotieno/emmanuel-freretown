@@ -1,17 +1,16 @@
 import { drizzle } from "drizzle-orm/node-postgres";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isUniqueViolation, safeQuery, schema } from "../../src/db";
 import {
   createLogger,
   installConsoleGuard,
-  errorTags,
-  scrubEvent,
+  reportError,
   type LogRecord,
 } from "../../src/modules/observability";
 import { connectTestDb } from "./db";
 
 // Issue #9 acceptance test: a unique violation on a phone number must not leak the number into
-// any log line or error report. Drizzle puts query parameters in its error message, and
+// any log line or alert. Drizzle puts query parameters in its error message, and
 // Postgres puts the conflicting value in `detail`; both are checked against a real database.
 
 const client = connectTestDb();
@@ -61,12 +60,11 @@ describe("a phone number unique violation", () => {
     const e = error as Error;
     expect(`${e.message}\n${e.stack}\n${JSON.stringify(e)}`).not.toMatch(LEAKS);
 
-    // The path a module takes: safeQuery, then a log line and a Sentry report. Both keep the
-    // SQLSTATE and constraint that make the failure diagnosable.
+    // The path a module takes: safeQuery, then a log line. It keeps the SQLSTATE and constraint
+    // that make the failure diagnosable.
     const lines: LogRecord[] = [];
     createLogger({ sink: (r) => lines.push(r) }).error("registration.failed", error);
     expect(lines[0]).toMatchObject({ sqlState: "23505", constraint: "member_phone_uq" });
-    expect(errorTags(error)).toMatchObject({ sqlState: "23505", constraint: "member_phone_uq" });
   });
 
   it("writes no log line containing the phone number, the name or the FWO number", async () => {
@@ -101,17 +99,21 @@ describe("a phone number unique violation", () => {
     expect(JSON.stringify(printed)).not.toMatch(LEAKS);
   });
 
-  it("is stripped from a Sentry event", async () => {
-    const raw = (await phoneConflict()) as Error & { cause: Error & { detail: string } };
-    const event = scrubEvent({
-      type: undefined,
-      exception: {
-        values: [
-          { type: raw.cause.name, value: `${raw.cause.message} ${raw.cause.detail}` },
-          { type: raw.name, value: raw.message },
-        ],
-      },
+  it("is stripped from an alert (D69), which keeps the SQLSTATE and constraint", async () => {
+    const raw = await phoneConflict();
+    const lines: unknown[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((r: unknown) => void lines.push(r));
+    try {
+      reportError(raw, { job: "itest" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      event: "alert",
+      sqlState: "23505",
+      constraint: "member_phone_uq",
     });
-    expect(JSON.stringify(event)).not.toMatch(LEAKS);
+    expect(JSON.stringify(lines)).not.toMatch(LEAKS);
   });
 });

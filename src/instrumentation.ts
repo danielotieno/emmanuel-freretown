@@ -1,5 +1,5 @@
 import type { Instrumentation } from "next";
-import { createLogger, errorTags, installConsoleGuard, reportError } from "@/modules/observability";
+import { createLogger, installConsoleGuard, reportError } from "@/modules/observability";
 
 /**
  * Runs once per server instance, before any request (Node, Edge and the Worker). The console
@@ -12,8 +12,8 @@ export function register() {
 
 /**
  * Next.js calls this for every error a route, action or page throws. The error is logged with
- * its safe fields only and reported to Sentry, which scrubs it again. Next.js also prints the
- * error itself; the console guard installed in register() strips that line.
+ * its safe fields only, and raised as an `alert` line for the operator (D69). Next.js also prints
+ * the error itself; the console guard installed in register() strips that line.
  */
 export const onRequestError: Instrumentation.onRequestError = (error, request, context) => {
   const requestId = header(request.headers, "x-request-id");
@@ -24,7 +24,6 @@ export const onRequestError: Instrumentation.onRequestError = (error, request, c
     routeType: context.routeType,
   });
   reportError(error, {
-    ...errorTags(error),
     routePath: context.routePath,
     ...(requestId ? { requestId } : {}),
   });
