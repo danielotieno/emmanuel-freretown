@@ -13,12 +13,30 @@ const grant = (role: StaffRole): RoleGrant => ({ role, scope: GLOBAL });
 // Requirements §3: who may do work that needs each role. Every pair is listed, so a change to
 // the rules shows up here as a deliberate edit (NFR-8).
 const MATRIX: Record<StaffRole, Record<StaffRole, boolean>> = {
-  SUPER_ADMIN: { SUPER_ADMIN: true, MEMBERSHIP_ADMIN: true, REGISTRATION_OFFICER: false },
-  MEMBERSHIP_ADMIN: { SUPER_ADMIN: false, MEMBERSHIP_ADMIN: true, REGISTRATION_OFFICER: false },
+  SUPER_ADMIN: {
+    SUPER_ADMIN: true,
+    MEMBERSHIP_ADMIN: true,
+    REGISTRATION_OFFICER: false,
+    // ADR 0004 §5: a Super Administrator holds no key or ballot role (database-design.md §7.4).
+    ELECTION_COMMITTEE_MEMBER: false,
+  },
+  MEMBERSHIP_ADMIN: {
+    SUPER_ADMIN: false,
+    MEMBERSHIP_ADMIN: true,
+    REGISTRATION_OFFICER: false,
+    ELECTION_COMMITTEE_MEMBER: false,
+  },
   REGISTRATION_OFFICER: {
     SUPER_ADMIN: false,
     MEMBERSHIP_ADMIN: false,
     REGISTRATION_OFFICER: true,
+    ELECTION_COMMITTEE_MEMBER: false,
+  },
+  ELECTION_COMMITTEE_MEMBER: {
+    SUPER_ADMIN: false,
+    MEMBERSHIP_ADMIN: false,
+    REGISTRATION_OFFICER: false,
+    ELECTION_COMMITTEE_MEMBER: true,
   },
 };
 
@@ -80,6 +98,11 @@ describe("idleTimeoutMs (D32)", () => {
     expect(minutes([grant("SUPER_ADMIN")])).toBe(30);
     expect(minutes([grant("MEMBERSHIP_ADMIN"), grant("REGISTRATION_OFFICER")])).toBe(30);
     expect(minutes([grant("SUPER_ADMIN"), grant("REGISTRATION_OFFICER")])).toBe(30);
+  });
+
+  it("is 30 minutes for an Election Committee Member, who handles keys and ballots", () => {
+    expect(minutes([grant("ELECTION_COMMITTEE_MEMBER")])).toBe(30);
+    expect(minutes([grant("ELECTION_COMMITTEE_MEMBER"), grant("REGISTRATION_OFFICER")])).toBe(30);
   });
 
   it("is the shorter timeout with no active role", () => {

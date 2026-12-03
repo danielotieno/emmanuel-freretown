@@ -2,8 +2,21 @@
  * Staff roles and scopes (requirements §3, FR-10). Pure rules, no database.
  */
 
-export const STAFF_ROLES = ["SUPER_ADMIN", "MEMBERSHIP_ADMIN", "REGISTRATION_OFFICER"] as const;
+export const STAFF_ROLES = [
+  "SUPER_ADMIN",
+  "MEMBERSHIP_ADMIN",
+  "REGISTRATION_OFFICER",
+  "ELECTION_COMMITTEE_MEMBER",
+] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
+
+/**
+ * Roles granted with nothing but the role itself. Election Committee Member also names the
+ * person's member record, or records that they have none (D62), so it is granted only through
+ * `grantElectionCommitteeMember`; its screens come with the elections staff portal.
+ */
+export const PLAIN_ROLES = ["SUPER_ADMIN", "MEMBERSHIP_ADMIN", "REGISTRATION_OFFICER"] as const;
+export type PlainRole = (typeof PLAIN_ROLES)[number];
 
 /** Where a role applies. Release 1 grants are all GLOBAL; HBC and department scopes are for Release 2 coordinators. */
 export type Scope = { type: "GLOBAL" } | { type: "HBC" | "DEPARTMENT"; id: string };
@@ -20,12 +33,17 @@ export interface RoleGrant {
  * The roles that satisfy a requirement for `role`. A Super Administrator can do "everything an
  * administrator can do" (requirements §3), so it satisfies Membership Administrator. Nothing
  * else is implied: a Registration Officer's work needs the Registration Officer role, which the
- * Church Secretary and Wardens are granted alongside Membership Administrator.
+ * Church Secretary and Wardens are granted alongside Membership Administrator, and an Election
+ * Committee Member's work needs that role.
  */
 const SATISFIED_BY: Record<StaffRole, readonly StaffRole[]> = {
   SUPER_ADMIN: ["SUPER_ADMIN"],
   MEMBERSHIP_ADMIN: ["MEMBERSHIP_ADMIN", "SUPER_ADMIN"],
   REGISTRATION_OFFICER: ["REGISTRATION_OFFICER"],
+  // Not satisfied by Super Administrator: ADR 0004 §5 keeps the technical lead out of the key
+  // and ballot work. Election administration that a Super Administrator may also do asks for
+  // either role (database-design.md §7.4).
+  ELECTION_COMMITTEE_MEMBER: ["ELECTION_COMMITTEE_MEMBER"],
 };
 
 function covers(granted: Scope, required: Scope): boolean {

@@ -355,11 +355,17 @@ describe("idle timeouts (D32)", () => {
 });
 
 describe("requireStaff: authorisation for every role/action pair (NFR-8)", () => {
-  const ROLES: StaffRole[] = ["SUPER_ADMIN", "MEMBERSHIP_ADMIN", "REGISTRATION_OFFICER"];
+  const ROLES: StaffRole[] = [
+    "SUPER_ADMIN",
+    "MEMBERSHIP_ADMIN",
+    "REGISTRATION_OFFICER",
+    "ELECTION_COMMITTEE_MEMBER",
+  ];
   const MAY: Record<StaffRole, StaffRole[]> = {
     SUPER_ADMIN: ["SUPER_ADMIN", "MEMBERSHIP_ADMIN"],
     MEMBERSHIP_ADMIN: ["MEMBERSHIP_ADMIN"],
     REGISTRATION_OFFICER: ["REGISTRATION_OFFICER"],
+    ELECTION_COMMITTEE_MEMBER: ["ELECTION_COMMITTEE_MEMBER"],
   };
 
   for (const held of ROLES) {
@@ -372,13 +378,14 @@ describe("requireStaff: authorisation for every role/action pair (NFR-8)", () =>
           const expected = MAY[held].includes(needed) ? "allowed" : "forbidden";
           expect(await refusal(requireStaff(browser.request(), needed)), needed).toBe(expected);
         }
-        // Corrections (FR-5, #21): a Registration Officer or a Membership Administrator.
+        // Corrections (FR-5, #21): a Registration Officer or a Membership Administrator, so not
+        // an Election Committee Member.
         expect(
           await refusal(
             requireStaff(browser.request(), ["REGISTRATION_OFFICER", "MEMBERSHIP_ADMIN"]),
           ),
           "corrections",
-        ).toBe("allowed");
+        ).toBe(held === "ELECTION_COMMITTEE_MEMBER" ? "forbidden" : "allowed");
       });
     });
   }

@@ -4,6 +4,7 @@
  */
 export {
   createStaffUser,
+  grantElectionCommitteeMember,
   grantRole,
   listStaff,
   resetPassword,
@@ -40,7 +41,9 @@ export {
 export {
   GLOBAL,
   isAllowed,
+  PLAIN_ROLES,
   STAFF_ROLES,
+  type PlainRole,
   type RoleGrant,
   type RoleRequirement,
   type Scope,

@@ -9,7 +9,7 @@
 
 This document is the source of truth for constraints. The Drizzle schema is written from it. Anything Drizzle cannot express (exclusion constraints, partial unique indexes with `NULLS NOT DISTINCT`, functions, grants) goes into a hand-written migration created with `drizzle-kit generate --custom`.
 
-Election tables are designed in Release 2 and are not included here.
+Election tables (Release 2) are in §7. #32 adds the elections core; #33–#36 add their tables to §7 before their migrations.
 
 ## 1. Conventions
 
@@ -563,3 +563,248 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 **SMS sending (#14, D43).** `enqueueSms` writes the outbox row in the caller's transaction; after the commit, `sendNow` sends it from Next.js `after()` with a database handle of its own (the request's handle is closed by another `after()` task running at the same time), and on anything but a send queues `sms.dispatch` in 30 seconds; the queue then backs off (30 s, 1, 2, 4 minutes). A message is never lost to an outage (FR-8): a failure the provider may recover from (timeout, network, 5xx, balance, token) leaves the row PENDING, and after the queue's attempts the daily `sms.sweep` retries it each day. A row is FAILED only when the provider rejects the request (`0422`), a delivery report says undeliverable, or it has been PENDING for 7 days (`expired`). The row is locked (`FOR UPDATE SKIP LOCKED`) during a send, so a message is never sent twice at once. The outbox id goes to Mobile Sasa as the v2 `trackingId`; Mobile Sasa refuses the same text to the same number once it has been delivered that day (`0409`), which the outbox treats as sent. That stops most double sends on retry, though a retry while the first is still queued with the carrier can still go out. `last_error` holds only codes (`0422`, `http_502`, `timeout`, `expired`, a delivery status), never provider text. Account problems (balance, token, sender) write an `alert` log line (D69). The daily jobs run at 04:00 Nairobi time, so messages held by yesterday's cap reach members then.
 
 **Delivery reports.** Mobile Sasa POSTs each delivery status to `/api/webhooks/sms-delivery`, signed with the webhook secret (`X-MobileSasa-Signature: t=…,v1=HMAC-SHA256("<t>.<raw body>")`). Reports with a bad signature or a timestamp more than 5 minutes off are refused (401) before anything is read. Delivered marks the row DELIVERED; Failed, Rejected, Expired and Unreachable mark a SENT row FAILED; a DELIVERED row never changes again. The body carries the member's phone number and is never logged. Delivery status changes are not audited: the outbox row is the record (FR-8), and it is purged after 90 days.
+
+## 7. Elections (Release 2)
+
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`). §7.5 sketches the tables #33–#36 add; each of those issues settles its table here before its migration.
+
+### 7.1 Schema (#32)
+
+```sql
+-- ---------------------------------------------------------------- elections
+CREATE TABLE election_round (           -- D56: the HBC, department and PCC elections of one cycle
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title               text NOT NULL CHECK (length(btrim(title)) BETWEEN 2 AND 120),
+  created_by_user_id  text NOT NULL,
+  created_at          timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE election (
+  id                        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  round_id                  uuid REFERENCES election_round(id),
+  is_pilot                  boolean NOT NULL DEFAULT false,
+  title                     text NOT NULL CHECK (length(btrim(title)) BETWEEN 2 AND 120),
+  scope_type                text NOT NULL CHECK (scope_type IN ('HBC','DEPARTMENT','PARISH')),
+  hbc_id                    uuid REFERENCES hbc(id),
+  department_id             uuid REFERENCES department(id),
+  status                    text NOT NULL DEFAULT 'DRAFT'
+                            CHECK (status IN ('DRAFT','NOMINATIONS_OPEN','NOMINATIONS_CLOSED',
+                                              'VOTING_OPEN','VOTING_CLOSED','TALLIED',
+                                              'RESULTS_DECLARED')),
+  -- false: electronic check-in only, no online ballots (D37's fallback).
+  online_voting             boolean NOT NULL DEFAULT true,
+  voting_opens_at           timestamptz,
+  voting_closes_at          timestamptz,
+  -- Set by election_guard from the database clock at each transition; never by the application.
+  nominations_opened_at     timestamptz,   -- the moment D22 and D54 count from
+  nominations_closed_at     timestamptz,   -- the freeze (invariant 5)
+  voting_closed_at          timestamptz,
+  -- ADR 0004 §1: the election's HPKE public key, a raw uncompressed P-256 point.
+  public_key                bytea CHECK (public_key IS NULL OR
+                                         (length(public_key) = 65 AND get_byte(public_key, 0) = 4)),
+  public_key_fingerprint    bytea GENERATED ALWAYS AS (substring(sha256(public_key) FROM 1 FOR 16)) STORED,
+  key_confirmed_by_user_id  text,
+  key_confirmed_at          timestamptz,
+  ballots_shuffled_at       timestamptz,   -- set only by shuffle_ballots()
+  created_by_user_id        text NOT NULL,
+  created_at                timestamptz NOT NULL DEFAULT now(),
+  updated_at                timestamptz NOT NULL DEFAULT now(),
+  version                   integer NOT NULL DEFAULT 0,
+  CHECK (is_pilot = (round_id IS NULL)),                       -- D56: a pilot belongs to no round
+  CHECK ((scope_type = 'HBC') = (hbc_id IS NOT NULL)),
+  CHECK ((scope_type = 'DEPARTMENT') = (department_id IS NOT NULL)),
+  CHECK (voting_opens_at IS NULL OR voting_closes_at IS NULL OR voting_closes_at > voting_opens_at),
+  CHECK ((key_confirmed_at IS NULL) = (key_confirmed_by_user_id IS NULL)),
+  CHECK (key_confirmed_at IS NULL OR public_key IS NOT NULL),
+  -- Voting needs its window, and online voting a confirmed key (ADR 0004 §1).
+  CHECK (status IN ('DRAFT','NOMINATIONS_OPEN','NOMINATIONS_CLOSED') OR
+         (voting_opens_at IS NOT NULL AND voting_closes_at IS NOT NULL AND
+          (NOT online_voting OR key_confirmed_at IS NOT NULL)))
+);
+
+CREATE TABLE position (                 -- D55: seeded from the scope's template with the election
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id  uuid NOT NULL REFERENCES election(id),
+  title        text NOT NULL CHECK (length(btrim(title)) BETWEEN 2 AND 80),
+  sort_order   integer NOT NULL,
+  seats        integer NOT NULL DEFAULT 1 CHECK (seats = 1),   -- D16
+  UNIQUE (election_id, title),
+  UNIQUE (election_id, sort_order),
+  UNIQUE (id, election_id)                                     -- for candidate's composite key
+);
+
+CREATE TABLE candidate (
+  id                      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  position_id             uuid NOT NULL,
+  election_id             uuid NOT NULL REFERENCES election(id),
+  round_id                uuid REFERENCES election_round(id),  -- copied from the election by candidate_guard
+  member_id               uuid NOT NULL REFERENCES member(id),
+  source                  text NOT NULL CHECK (source IN ('PRE','FLOOR')),   -- D17
+  nominated_by_member_id  uuid NOT NULL REFERENCES member(id),  -- who may nominate and second is open (Q33)
+  seconded_by_member_id   uuid NOT NULL REFERENCES member(id),
+  status                  text NOT NULL DEFAULT 'NOMINATED'
+                          CHECK (status IN ('NOMINATED','ACCEPTED','WITHDRAWN','TIED',
+                                            'ELECTED','NOT_ELECTED')),
+  entered_by_user_id      text NOT NULL,
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now(),
+  version                 integer NOT NULL DEFAULT 0,
+  FOREIGN KEY (position_id, election_id) REFERENCES position(id, election_id)
+);
+-- One standing nomination per member per position; a withdrawn one may be followed by another.
+CREATE UNIQUE INDEX candidate_position_member_uq
+  ON candidate (position_id, member_id) WHERE status <> 'WITHDRAWN';
+-- D56, invariant 8: at most one live candidacy per member per round, and none after being
+-- elected in it (with candidate_guard's check of office_holder, which outlives D52's removal).
+CREATE UNIQUE INDEX candidate_one_per_round_uq
+  ON candidate (round_id, member_id)
+  WHERE round_id IS NOT NULL AND status IN ('NOMINATED','ACCEPTED','TIED','ELECTED');
+CREATE INDEX candidate_election_idx ON candidate (election_id);
+
+CREATE TABLE office_holder (            -- D52: kept permanently; written with the results (#36)
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id  uuid NOT NULL REFERENCES election(id),
+  position_id  uuid NOT NULL UNIQUE REFERENCES position(id),   -- one seat (D16)
+  round_id     uuid NOT NULL REFERENCES election_round(id),    -- never a pilot (D52)
+  member_id    uuid NOT NULL REFERENCES member(id),
+  declared_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX office_holder_one_per_round_uq ON office_holder (round_id, member_id);
+
+-- ADR 0004 §2. No member reference and no timestamp (rule 7). Exact shape is the same in both.
+CREATE TABLE ballot_cast (              -- the cast box
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id  uuid NOT NULL REFERENCES election(id),
+  ciphertext   bytea NOT NULL CHECK (length(ciphertext) BETWEEN 1 AND 8192)
+);
+CREATE TABLE ballot (                   -- shuffled ballots
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id  uuid NOT NULL REFERENCES election(id),
+  ciphertext   bytea NOT NULL CHECK (length(ciphertext) BETWEEN 1 AND 8192)
+);
+CREATE INDEX ballot_election_idx ON ballot (election_id);
+
+-- D62: the Election Committee Member role names the person's member record, or records that
+-- they have none, so the database can refuse a committee member's candidacy.
+ALTER TABLE role_assignment
+  ADD COLUMN member_id        uuid REFERENCES member(id),
+  ADD COLUMN no_member_record boolean NOT NULL DEFAULT false,
+  DROP CONSTRAINT role_assignment_role_check,
+  ADD CONSTRAINT role_assignment_role_check CHECK (role IN
+    ('SUPER_ADMIN','MEMBERSHIP_ADMIN','REGISTRATION_OFFICER','ELECTION_COMMITTEE_MEMBER')),
+  ADD CONSTRAINT role_assignment_member_link_check CHECK (
+    CASE WHEN role = 'ELECTION_COMMITTEE_MEMBER'
+         THEN (member_id IS NOT NULL) <> no_member_record AND scope_type = 'GLOBAL'
+         ELSE member_id IS NULL AND NOT no_member_record END);
+```
+
+### 7.2 Rules enforced by triggers and functions (migration `0018`)
+
+Every trigger and function is `SET search_path = pg_catalog, pg_temp` with tables schema-qualified. Refusals raise these SQLSTATEs, which the elections module turns into refusal reasons:
+
+| SQLSTATE | Meaning |
+|---|---|
+| `EL001` | Not allowed in the election's current status (wrong transition, a locked field, a nomination outside NOMINATIONS_OPEN) |
+| `EL002` | An election committee member can't be a candidate, and a live candidate can't be made one (D62) |
+| `EL003` | Already elected in this round (D56, invariant 8, against `office_holder`) |
+| `EL004` | Nominations can't close while a nomination is neither accepted nor withdrawn |
+| `EL005` | The election isn't open for online votes (`cast_ballot`) |
+| `EL006` | Ballots aren't shuffled yet, or already are (`shuffle_ballots`, `count_ballots`, `export_ballots`) |
+
+| Rule | Where |
+|---|---|
+| A new election is DRAFT, with no key, transition times or shuffle time | `election_guard` (insert) |
+| Status moves one step forward only: DRAFT → NOMINATIONS_OPEN → NOMINATIONS_CLOSED → VOTING_OPEN → VOTING_CLOSED → TALLIED → RESULTS_DECLARED | `election_guard` |
+| `nominations_opened_at`, `nominations_closed_at` and `voting_closed_at` are set from the database clock at their transition, and never otherwise change | `election_guard` |
+| Round, pilot flag, scope and creator never change | `election_guard` |
+| Title, online voting and the voting window change only up to NOMINATIONS_CLOSED | `election_guard` |
+| The public key is entered, or replaced, only in NOMINATIONS_CLOSED; replacing it clears the fingerprint confirmation; it is fixed from VOTING_OPEN on (ADR 0004 §1) | `election_guard` |
+| The fingerprint confirmation is recorded only in NOMINATIONS_CLOSED | `election_guard` |
+| Nominations close only when every nomination is accepted or withdrawn | `election_guard`, `EL004` |
+| `ballots_shuffled_at` is set once, by `shuffle_ballots` | `election_guard`; `app_runtime` has no `UPDATE` on the column |
+| Positions are added only while the election is DRAFT, and never change | `position_guard`; `app_runtime` has no `UPDATE` on `position` |
+| A nomination is entered only in NOMINATIONS_OPEN, as NOMINATED or ACCEPTED; `election_id` and `round_id` come from the position | `candidate_guard` |
+| Who, which position, source, nominator, seconder and enterer never change | `candidate_guard` |
+| Status: NOMINATED → ACCEPTED or WITHDRAWN, and ACCEPTED → WITHDRAWN, only in NOMINATIONS_OPEN. ACCEPTED → TIED, ELECTED or NOT_ELECTED, and TIED → ELECTED or NOT_ELECTED, only in TALLIED or RESULTS_DECLARED (#36). Nothing else (invariant 5) | `candidate_guard` |
+| No live candidacy (NOMINATED, ACCEPTED, TIED, ELECTED) for a member who holds an office in that round from another election (D56) | `candidate_guard`, `EL003` |
+| No live candidacy for a member linked to an active Election Committee Member grant; no such grant for a member with a NOMINATED, ACCEPTED or TIED candidacy (D62) | `candidate_guard` and `role_assignment_guard`, `EL002`. Both lock the member row (`FOR NO KEY UPDATE`) first, so a grant and a nomination for the same person queue rather than race |
+| A role grant's role, user and member link never change; only `revoked_at` does | `role_assignment_guard` |
+| Online ballots go only into the cast box, under the election row's lock, while VOTING_OPEN, online voting is on and `clock_timestamp()` is inside the window | `cast_ballot` (ADR 0004 §2), `EL005` |
+| Ballots move to `ballot` once, in random order with new ids, after voting closes; the cast box is truncated when empty | `shuffle_ballots`, `EL006` |
+| Ballots are counted and exported only after shuffling; each export is audited | `count_ballots`, `export_ballots`, `EL006` |
+| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations`, `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves | Elections module, in the same transaction |
+
+```sql
+CREATE FUNCTION public.cast_ballot(p_election_id uuid, p_ciphertext bytea)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE e record;
+BEGIN
+  -- FOR SHARE needs UPDATE privilege on the table: the owner has it (ADR 0004 §2).
+  SELECT status, online_voting, voting_opens_at, voting_closes_at INTO e
+    FROM public.election WHERE id = p_election_id FOR SHARE;
+  -- clock_timestamp(), not now(): a vote that waited for the lock must not pass after close.
+  IF NOT FOUND OR e.status <> 'VOTING_OPEN' OR NOT e.online_voting
+     OR clock_timestamp() < e.voting_opens_at OR clock_timestamp() >= e.voting_closes_at THEN
+    RAISE EXCEPTION 'election is not open for online votes' USING ERRCODE = 'EL005';
+  END IF;
+  INSERT INTO public.ballot_cast (election_id, ciphertext) VALUES (p_election_id, p_ciphertext);
+END $$;
+
+-- shuffle_ballots(p_election_id uuid, p_actor_user_id text) RETURNS integer: locks the election
+-- FOR UPDATE, refuses (EL006) unless VOTING_CLOSED and not yet shuffled, locks ballot_cast
+-- ACCESS EXCLUSIVE, copies the election's ballots into ballot ORDER BY gen_random_uuid() with
+-- new ids, deletes them from ballot_cast, truncates ballot_cast if it is empty, sets
+-- ballots_shuffled_at and writes election.shuffle_ballots with the count.
+-- count_ballots(p_election_id uuid) RETURNS integer: refuses (EL006) unless shuffled.
+-- export_ballots(p_election_id uuid, p_actor_user_id text)
+--   RETURNS TABLE (public_key bytea, ciphertext bytea): refuses (EL006) unless shuffled;
+--   writes election.export_ballots with the count; returns the ballots in stored order (ctid).
+-- The full bodies are in migration 0018.
+```
+
+### 7.3 Privileges (#32)
+
+The table-wide grants of migration `0002` covered only the tables that existed then, so each election table gets its own:
+
+```sql
+GRANT SELECT, INSERT ON election_round, election, position, candidate, office_holder TO app_runtime;
+GRANT UPDATE (title, status, online_voting, voting_opens_at, voting_closes_at, public_key,
+              key_confirmed_by_user_id, key_confirmed_at, updated_at, version)
+  ON election TO app_runtime;
+GRANT UPDATE (status, updated_at, version) ON candidate TO app_runtime;
+GRANT SELECT ON election_round, election, position, candidate, office_holder TO readonly_ops;
+
+-- ballot_cast and ballot: no grant to app_runtime or readonly_ops (ADR 0004 §2). This is the
+-- deliberate exception to "readonly_ops reads every table without credentials": never add one.
+
+REVOKE ALL ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
+                       public.count_ballots(uuid), public.export_ballots(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.cast_ballot(uuid, bytea), public.shuffle_ballots(uuid, text),
+                          public.count_ballots(uuid), public.export_ballots(uuid, text)
+  TO app_runtime;
+```
+
+`app_runtime` has no `DELETE` on any election table. `office_holder` is never changed. `ack_backup` still reads the ballot tables through `pg_read_all_data`; ADR 0004 §2 disables its login during voting and keeps the cast box out of backups (#36).
+
+### 7.4 Who may do what (elections module)
+
+Authorisation is checked in the module functions (rule 1), with `isAllowed`:
+
+| Work | Role |
+|---|---|
+| Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting | Election Committee Member or Super Administrator |
+| Enter the public key; record the fingerprint confirmation; count and export ballots; enter online totals (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
+| Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |
+
+A Super Administrator does not satisfy Election Committee Member, unlike Membership Administrator.
+
+### 7.5 Tables the next issues add (sketch, settled by each issue here first)
+
+- **`electorate_entry` (#33):** `(election_id, member_id)` primary key, `remote_allowed` (E1). Written once, when nominations close, from membership as at `nominations_opened_at` (D22, D54, Q25). Nominations can't close unless every ACCEPTED candidate is in it (invariant 6). Removed by #121 (D51).
+- **`voter_participation` (#34, #35):** `election_id`, `member_id`, `channel` (`ONLINE`/`MANUAL`), `recorded_by_user_id` (MANUAL only), `voted_at`. `UNIQUE (election_id, member_id)` (invariant 2); foreign key to `electorate_entry`.
+- **`pilot_paper_checkin` (#35, D38):** `(election_id, member_id)` primary key, `recorded_by_user_id`, `checked_in_at`. Only for a pilot election and a member whose participation is ONLINE. So a pilot's paper ballot after an online vote is recorded without weakening `voter_participation`'s one row per member for official elections.
+- **`paper_tally` and `online_tally` (#35, #36):** per position and candidate (or abstain), `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`.
+- **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
+- **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
+- **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51).

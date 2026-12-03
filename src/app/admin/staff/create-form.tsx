@@ -66,18 +66,21 @@ export function CreateStaffForm() {
         <fieldset className="space-y-2" aria-describedby={errors.roles ? "roles-error" : undefined}>
           <legend className="font-medium">Roles</legend>
           <ErrorText id="roles-error" message={errors.roles} />
-          {(Object.keys(ROLE_NAMES) as StaffRole[]).map((role) => (
-            <label key={role} className="option items-center">
-              <input
-                type="checkbox"
-                name="roles"
-                value={role}
-                defaultChecked={values.roles.includes(role)}
-                className="size-5 shrink-0 accent-brand"
-              />
-              {ROLE_NAMES[role]}
-            </label>
-          ))}
+          {/* Not Election Committee Member: it is granted with a member link (D62). */}
+          {(Object.keys(ROLE_NAMES) as StaffRole[])
+            .filter((role) => role !== "ELECTION_COMMITTEE_MEMBER")
+            .map((role) => (
+              <label key={role} className="option items-center">
+                <input
+                  type="checkbox"
+                  name="roles"
+                  value={role}
+                  defaultChecked={values.roles.includes(role)}
+                  className="size-5 shrink-0 accent-brand"
+                />
+                {ROLE_NAMES[role]}
+              </label>
+            ))}
         </fieldset>
         <Submit />
       </form>

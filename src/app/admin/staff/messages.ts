@@ -16,6 +16,9 @@ export const REFUSAL_MESSAGES: Record<StaffChangeRefusal, string> = {
   self: "You can't do that to your own account. Ask the other Super Administrator.",
   last_super_admin:
     "This is the only active Super Administrator. Grant the role to someone else first.",
+  needs_member_link:
+    "Election Committee Member is granted with the person's member record, from the elections pages.",
+  candidate: "This member is standing in an election, so they can't join the election committee.",
 };
 
 export const INPUT_ERRORS: Record<"name" | "email" | "roles", Record<StaffInputError, string>> = {
