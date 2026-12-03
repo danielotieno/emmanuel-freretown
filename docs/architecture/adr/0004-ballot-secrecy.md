@@ -75,7 +75,7 @@ So during voting, the people with production access (§5) are trusted, as electi
   - Every encryption uses a fresh random key share (HPKE's `enc`), so two ballots with the same choices still differ, and identical ciphertexts mean a copy.
 - **Encryption happens in the `/vote` server action**, immediately.
   - The plaintext choice exists only in that request's memory.
-  - Never stored, logged, returned to the page, or sent to Sentry: not the plaintext, the ciphertext, or the `ballot_cast` row's id. Any of those seen beside a voter's id would link them.
+  - Never stored, logged (alerts included), or returned to the page: not the plaintext, the ciphertext, or the `ballot_cast` row's id. Any of those seen beside a voter's id would link them.
   - Encrypting in the voter's browser was considered (see Alternatives) and not chosen.
 
 ### 2. Ballots go into a cast box, then are shuffled into the ballot table at close
@@ -257,7 +257,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
   - `ELECTION_PUBLIC_KEYS` in the Worker's configuration, checked against the database before encrypting;
   - encryption in the server action;
   - participation and `ballot_cast` in one transaction, under the election row's `FOR SHARE` lock and time check, with no `RETURNING`;
-  - nothing about the choice, the ciphertext or the cast row in logs, responses or Sentry.
+  - nothing about the choice, the ciphertext or the cast row in logs, alerts or responses.
 - **#36 (results):**
   - shuffling on close, taking the election row `FOR UPDATE` first;
   - the drift check extended to rewrite rules, publications, event triggers and the list of schemas;
