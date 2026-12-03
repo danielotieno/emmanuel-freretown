@@ -1,14 +1,18 @@
+import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import en from "../../messages/en.json" with { type: "json" };
 import { waitForStillness } from "./motion";
 import { sendClientIp } from "./client-ip";
+import { asOwner } from "./staff-helpers";
 
 // The status-check journey (issue #20, FR-7, D24, D48) on all four viewports. The server runs in
 // test mode (E2E_TEST_MODE): no SMS is sent and the code is always 000000. Turnstile uses
 // Cloudflare's always-pass test keys. Every test uses its own synthetic phone and IP.
 
-test.describe.configure({ timeout: 240_000 });
+test.describe.configure({ timeout: 120_000 });
 
 const PAGE_WEIGHT_BUDGET_BYTES = 200 * 1024; // NFR-2
 const TEST_CODE = "000000";
@@ -55,6 +59,25 @@ async function register(page: Page) {
   return { phone, reference: (await reference.textContent())!.trim() };
 }
 
+/**
+ * Ends the 60-second wait FR-2 puts between two codes to one phone, without sleeping through it
+ * (#196): moves the phone's last code back a minute in its resend limit, as the database owner.
+ * The limit's key is its scope and an HMAC of the phone with the server's RATE_LIMIT_SECRET,
+ * which `pnpm start` reads from .dev.vars too (rate-limit.ts). The resend limit itself is
+ * covered by the integration tests (rate-limit.test.ts).
+ */
+async function letAMinutePass(phone: string) {
+  const secret = parseEnv(readFileSync(".dev.vars", "utf8")).RATE_LIMIT_SECRET;
+  if (!secret) throw new Error("RATE_LIMIT_SECRET is not set in .dev.vars");
+  const phoneE164 = `+254${phone.slice(1)}`;
+  const key = `otp:phone:resend:${createHmac("sha256", secret).update(phoneE164).digest("hex")}`;
+  const moved = await asOwner(
+    `UPDATE rate_limit_bucket SET window_start = window_start - interval '1 minute' WHERE key = $1`,
+    [key],
+  );
+  expect(moved, "the code registering sent is counted against this phone").toBe(1);
+}
+
 /** Runs the status check up to its answer. */
 async function check(page: Page, phone: string, key: string) {
   await page.goto("/registration/status");
@@ -73,8 +96,8 @@ test("shows a member's own registration after the code: status, name, HBC (FR-7,
 }) => {
   const { phone, reference } = await register(page);
   // Registering just sent this phone a code; FR-2 allows the next one after 60 seconds, so a
-  // member checking straight away is asked to wait. Wait it out, as they would.
-  await page.waitForTimeout(61_000);
+  // member checking straight away is asked to wait. Let the minute pass, as it would for them.
+  await letAMinutePass(phone);
   // From the registration page's link, as a member who is unsure would.
   await page.goto("/registration");
   await page.getByRole("link", { name: en.reg_check_first_link }).click();

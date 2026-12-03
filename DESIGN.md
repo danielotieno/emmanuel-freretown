@@ -350,7 +350,7 @@ Mobile first: design at **360 × 800** before anything else.
 - Tiles are 12px apart (16px from `sm`), padded 28px (40px from `sm`). Bands are padded 28px, 48px from `sm`, 64px from `lg`.
 - Respect `prefers-reduced-motion`; motion is subtle and never blocks input (§8).
 - Safe-area padding for phones with notches (`viewport-fit=cover`).
-- Test viewports in Playwright: 360×800 (low-end Android), 375×667 (small iPhone), 768×1024 (tablet), 1280×800 (laptop).
+- Test viewports in Playwright: 360×800 (low-end Android), 375×667 (small iPhone), 768×1024 (tablet), 1280×800 (laptop). The staff-portal journeys run on 360 and 1280 only: the tablet is below `md`, so it shows the phone's frame (`STAFF_SPECS` in `playwright.config.ts`, #196).
 
 ## 5. Imagery
 
