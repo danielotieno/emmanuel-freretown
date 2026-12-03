@@ -23,6 +23,13 @@ describe("createLogger", () => {
     expect(isLoggerRecord(lines[0])).toBe(true);
   });
 
+  it("keeps `level` and `event` first and unchangeable by fields (scripts/worker-smoke.sh, D69)", () => {
+    const { log, lines } = capture();
+    log.error("jobs.daily_finished", undefined, { level: "info", event: "x", failed: 0 });
+    expect(Object.keys(lines[0]!).slice(0, 2)).toEqual(["level", "event"]);
+    expect(lines[0]).toMatchObject({ level: "error", event: "jobs.daily_finished", failed: 0 });
+  });
+
   it("redacts fields named like personal data and scrubs strings", () => {
     const { log, lines } = capture();
     log.info("otp.sent", {
