@@ -94,6 +94,8 @@ export async function checkInAction(previous: CheckInState, form: FormData): Pro
       },
     };
   }
+  // The turnout figures at the top of the page count this check-in.
+  refresh();
   return {
     ...previous,
     error: undefined,
@@ -112,6 +114,8 @@ export async function checkInAction(previous: CheckInState, form: FormData): Pro
 }
 
 export interface TotalsState {
+  /** When the action ran: the form shows the message of whichever ran last. */
+  at?: number;
   error?: string;
   done?: "saved" | "confirmed";
   /** What was typed, by field name, when a save is refused: the form shows it again. */
@@ -126,7 +130,8 @@ const TOTALS_REFUSALS: Partial<Record<ElectionRefusal, string>> = {
     "You entered these totals, so another committee member must confirm them (two officers).",
   nothing_entered: "No totals are entered for this position yet.",
   wrong_status: "Paper totals are entered after voting closes, and before the tally.",
-  stale: "Someone else changed this election. Reload the page and try again.",
+  stale:
+    "These totals changed after you opened the page. Check the figures shown now against the count, then confirm.",
 };
 
 /** A count as typed: digits only, up to six. Anything else is not a number. */
@@ -135,19 +140,24 @@ function count(form: FormData, name: string): number {
   return /^[0-9]{1,6}$/.test(value) ? Number(value) : Number.NaN;
 }
 
+/** The totals in a form: `votes.<candidate id>`, `abstentions` and `spoilt`. */
+function totalsIn(form: FormData) {
+  const votes: Record<string, number> = {};
+  for (const key of form.keys()) {
+    if (key.startsWith("votes.")) votes[key.slice("votes.".length)] = count(form, key);
+  }
+  return { votes, abstentions: count(form, "abstentions"), spoilt: count(form, "spoilt") };
+}
+
 export async function enterTotalsAction(
   _previous: TotalsState,
   form: FormData,
 ): Promise<TotalsState> {
   const { actor } = await committeeMember();
-  const votes: Record<string, number> = {};
-  for (const key of form.keys()) {
-    if (key.startsWith("votes.")) votes[key.slice("votes.".length)] = count(form, key);
-  }
   const result = await enterPaperTally(await getDb(), actor, {
     electionId: text(form, "electionId"),
     positionId: text(form, "positionId"),
-    totals: { votes, abstentions: count(form, "abstentions"), spoilt: count(form, "spoilt") },
+    totals: totalsIn(form),
   });
   (await getLogger()).info("election.paper_tally_entered", {
     outcome: result.ok ? "saved" : result.reason,
@@ -160,12 +170,13 @@ export async function enterTotalsAction(
       }
     }
     return {
+      at: Date.now(),
       error: TOTALS_REFUSALS[result.reason] ?? "The totals couldn't be saved. Try again.",
       typed,
     };
   }
   refresh();
-  return { done: "saved" };
+  return { at: Date.now(), done: "saved" };
 }
 
 export async function confirmTotalsAction(
@@ -176,15 +187,20 @@ export async function confirmTotalsAction(
   const result = await confirmPaperTally(await getDb(), actor, {
     electionId: text(form, "electionId"),
     positionId: text(form, "positionId"),
+    // The figures the page showed this officer, sent back with the button.
+    seen: totalsIn(form),
   });
   (await getLogger()).info("election.paper_tally_confirmed", {
     outcome: result.ok ? "confirmed" : result.reason,
   });
   if (!result.ok) {
+    // The totals were entered again meanwhile: show the figures as they stand now.
+    if (result.reason === "stale") refresh();
     return {
+      at: Date.now(),
       error: TOTALS_REFUSALS[result.reason] ?? "The totals couldn't be confirmed. Try again.",
     };
   }
   refresh();
-  return { done: "confirmed" };
+  return { at: Date.now(), done: "confirmed" };
 }

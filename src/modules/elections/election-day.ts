@@ -17,6 +17,7 @@ import {
   Refused,
   run,
   staff,
+  UUID,
   type ElectionActor,
   type ElectionResult,
 } from "./admin";
@@ -31,7 +32,6 @@ import { mayDo, type ElectionStatus } from "./rules";
  * the caller does.
  */
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VOTER_SEARCH_LIMIT = 20;
 const MAX_VOTES = 100_000;
 
@@ -501,15 +501,17 @@ export async function enterPaperTally(
 
 /**
  * Confirms a position's paper totals as entered: a different Election Committee Member from
- * the one who entered them (D72). Final once confirmed.
+ * the one who entered them (D72). Final once confirmed. `seen` is the figures the officer
+ * checked against the count: if the stored totals are no longer those (entered again in the
+ * meantime), nothing is confirmed (`stale`), so nobody confirms figures they never saw.
  */
 export async function confirmPaperTally(
   db: DbOrTx,
   actor: ElectionActor,
-  input: { electionId: string; positionId: string },
+  input: { electionId: string; positionId: string; seen: PaperTotals },
 ): Promise<ElectionResult> {
   return run(db, actor, "electionDay", async (tx) => {
-    const { electionId, positionId } = input;
+    const { electionId, positionId, seen } = input;
     if (!UUID.test(positionId)) throw new Refused("not_found");
     const current = await lockElection(tx, electionId);
     if (current.status !== "VOTING_CLOSED") throw new Refused("wrong_status");
@@ -522,6 +524,19 @@ export async function confirmPaperTally(
     if (lines.length === 0) throw new Refused("nothing_entered");
     if (lines.some((l) => l.confirmedAt !== null)) throw new Refused("confirmed");
     if (lines.some((l) => l.enteredByUserId === actor.userId)) throw new Refused("same_officer");
+    const candidateLines = lines.filter((l) => l.line === "CANDIDATE");
+    const asSeen =
+      Object.keys(seen.votes).length === candidateLines.length &&
+      lines.every(
+        (l) =>
+          l.votes ===
+          (l.line === "ABSTAIN"
+            ? seen.abstentions
+            : l.line === "SPOILT"
+              ? seen.spoilt
+              : seen.votes[l.candidateId!]),
+      );
+    if (!asSeen) throw new Refused("stale");
     await safeQuery(() =>
       tx
         .update(paperTally)

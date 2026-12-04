@@ -102,7 +102,7 @@ export class Refused extends Error {
   }
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The refusal a trigger's SQLSTATE stands for (database-design.md §7.2), if it is one. */
 export function refusalFor(error: unknown): ElectionRefusal | null {

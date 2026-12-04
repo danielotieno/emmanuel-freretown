@@ -22,7 +22,9 @@ export function TotalsForm({
 }) {
   const [entered, enter] = useActionState(enterTotalsAction, {});
   const [confirmed, confirm] = useActionState(confirmTotalsAction, {});
-  const error = entered.error ?? confirmed.error;
+  // The message of whichever action ran last, so an old refusal never sits beside a new result.
+  const last = (confirmed.at ?? 0) > (entered.at ?? 0) ? confirmed : entered;
+  const error = last.error;
   const key = position.positionId;
   const fixed = position.confirmed || !editable;
   const lines = [
@@ -57,10 +59,10 @@ export function TotalsForm({
           <span>{error}</span>
         </p>
       )}
-      {!error && (entered.done ?? confirmed.done) && (
+      {!error && last.done && (
         <p role="status" className="mt-3 flex gap-3 rounded-xl bg-mist p-4">
           <CheckIcon size="size-5" />
-          <span>{confirmed.done ? "Confirmed." : "Saved."}</span>
+          <span>{last.done === "confirmed" ? "Confirmed." : "Saved."}</span>
         </p>
       )}
       {fixed ? (
@@ -116,6 +118,10 @@ export function TotalsForm({
             <form action={confirm} className="mt-3">
               <input type="hidden" name="electionId" value={electionId} />
               <input type="hidden" name="positionId" value={position.positionId} />
+              {/* The saved figures this officer is shown: confirmed only if still the same. */}
+              {lines.map((line) => (
+                <input key={line.name} type="hidden" name={line.name} value={line.votes ?? ""} />
+              ))}
               <Button className="btn-primary w-full sm:w-auto">
                 Confirm these totals<span className="sr-only"> for {position.title}</span>
               </Button>

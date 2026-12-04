@@ -430,10 +430,12 @@ describe("paper totals (D72, E3)", () => {
       expect(
         await refused({ votes: { [secretary.candidates[0]!.id]: 1 } }, secretary.id),
       ).toMatchObject({ reason: "unopposed" });
-      expect(await confirmPaperTally(tx, SECOND, { electionId, positionId })).toEqual({
-        ok: false,
-        reason: "nothing_entered",
-      });
+      expect(await confirmPaperTally(tx, SECOND, { electionId, positionId, seen: totals })).toEqual(
+        {
+          ok: false,
+          reason: "nothing_entered",
+        },
+      );
 
       expect(await enterPaperTally(tx, OFFICER, { electionId, positionId, totals })).toEqual({
         ok: true,
@@ -449,10 +451,17 @@ describe("paper totals (D72, E3)", () => {
       });
 
       // Two different officers (D72), in the module and in the database.
-      expect(await confirmPaperTally(tx, OFFICER, { electionId, positionId })).toEqual({
-        ok: false,
-        reason: "same_officer",
-      });
+      expect(
+        await confirmPaperTally(tx, OFFICER, { electionId, positionId, seen: corrected }),
+      ).toEqual({ ok: false, reason: "same_officer" });
+      // The second officer checked the first figures, which were entered again since: nothing
+      // is confirmed, so nobody confirms totals they never saw.
+      expect(await confirmPaperTally(tx, SECOND, { electionId, positionId, seen: totals })).toEqual(
+        {
+          ok: false,
+          reason: "stale",
+        },
+      );
       expect(
         await sqlState(tx, () =>
           tx.execute(sql`UPDATE paper_tally SET confirmed_by_user_id = 'test-officer-35'
@@ -460,7 +469,7 @@ describe("paper totals (D72, E3)", () => {
         ),
       ).toBe("23514");
 
-      ok(await confirmPaperTally(tx, SECOND, { electionId, positionId }));
+      ok(await confirmPaperTally(tx, SECOND, { electionId, positionId, seen: corrected }));
       expect(await lastAudit(tx, electionId)).toMatchObject({
         action: "election.confirm_paper_tally",
         after: { positionId },
@@ -482,7 +491,9 @@ describe("paper totals (D72, E3)", () => {
         ok: false,
         reason: "confirmed",
       });
-      expect(await confirmPaperTally(tx, SECOND, { electionId, positionId })).toEqual({
+      expect(
+        await confirmPaperTally(tx, SECOND, { electionId, positionId, seen: corrected }),
+      ).toEqual({
         ok: false,
         reason: "confirmed",
       });
@@ -550,7 +561,12 @@ describe("authorisation for every role/action pair (rule 1, D72)", () => {
     ],
     [
       "confirmPaperTally",
-      (tx, a) => confirmPaperTally(tx, a, { electionId: unknown, positionId: unknown }),
+      (tx, a) =>
+        confirmPaperTally(tx, a, {
+          electionId: unknown,
+          positionId: unknown,
+          seen: { votes: {}, abstentions: 0, spoilt: 0 },
+        }),
     ],
   ];
   for (const role of ROLES) {
@@ -634,7 +650,8 @@ describe("the race between an online vote and a check-in (invariant 2)", () => {
         [electionId, memberId],
       );
 
-      // The officer checks the same member in: it waits for the vote, then sees it.
+      // The officer checks the same member in, as the app: it waits for the vote, then sees it.
+      await desk.query("SET ROLE app_runtime");
       await desk.query("SET lock_timeout = '10s'");
       const checking = checkIn(drizzle(desk, { schema }), OFFICER, { electionId, memberId });
       await new Promise((resolve) => setTimeout(resolve, 200));
