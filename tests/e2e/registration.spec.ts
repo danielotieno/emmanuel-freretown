@@ -133,6 +133,8 @@ test("from the code step, a mistyped number can be changed without starting over
 
   await page.getByRole("button", { name: en.reg_change_phone }).click();
   await expect(page.getByLabel(en.reg_phone_label)).toHaveValue(phone);
+  const corrected = `07${randomDigits(8)}`;
+  await page.getByLabel(en.reg_phone_label).fill(corrected);
   await next(page);
   await next(page);
   // Every earlier answer is still there.
@@ -140,6 +142,9 @@ test("from the code step, a mistyped number can be changed without starting over
   const review = page.locator("main dl");
   await expect(review.getByText("Test Person")).toBeVisible();
   await expect(review.getByText("Judea")).toBeVisible();
+  // The corrected number is the one the next code would go to.
+  await expect(review.getByText(corrected)).toBeVisible();
+  await expect(review.getByText(phone)).toHaveCount(0);
 });
 
 test("lets a new member register without an FWO number (BR-16)", async ({ page }) => {
