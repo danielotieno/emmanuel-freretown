@@ -19,6 +19,7 @@ export function registrationText(locale: Locale) {
     sendCode: m.reg_send_code({}, o),
     verify: m.reg_verify({}, o),
     newCode: m.reg_new_code({}, o),
+    changePhone: m.reg_change_phone({}, o),
     nameLabel: m.reg_name_label({}, o),
     nameHint: m.reg_name_hint({}, o),
     fwoLabel: m.reg_fwo_label({}, o),
