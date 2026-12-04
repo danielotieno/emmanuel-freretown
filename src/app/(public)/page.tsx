@@ -354,8 +354,8 @@ export default async function HomePage() {
                 {m.reg_title({}, o)}
                 <ArrowIcon />
               </PendingLink>
-              {/* Members already on the church's list check first instead of registering again
-                  (D47, D50). A plain link: Turnstile's CSP is set per page load. */}
+              {/* Only those who already completed this registration check their status instead
+                  (D70). A plain link: Turnstile's CSP is set per page load. */}
               <p className="mt-5 max-w-[42ch] text-card text-mist">
                 {m.reg_check_first({}, o)}{" "}
                 <a

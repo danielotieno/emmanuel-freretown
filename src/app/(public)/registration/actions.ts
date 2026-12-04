@@ -65,6 +65,9 @@ export async function registrationStep(
 
   if (intent === "back") return at(STEPS[Math.max(STEPS.indexOf(step) - 1, 0)]!);
   if (intent === "new-code") return at("review");
+  // From the code step, back to the phone step to fix a mistyped number; a new code is sent
+  // only once the member reaches "Send me a code" again, under the same limits.
+  if (intent === "change-phone") return at("phone");
 
   try {
     if (step === "review") return await sendCode(values, form, locale, at);
