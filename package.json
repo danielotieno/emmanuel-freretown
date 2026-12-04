@@ -35,6 +35,7 @@
     "db:drift": "node scripts/db-drift.ts",
     "staff:bootstrap": "node scripts/staff-bootstrap.ts",
     "testing:remove-registration": "node scripts/remove-test-registration.ts",
+    "tool:ballot-keys": "node tools/ballot-keys/build.ts",
     "testing:seed-elections": "node scripts/seed-demo-elections.ts",
     "auth:schema": "./scripts/generate-auth-schema.sh",
     "deploy:staging": "pnpm gen:i18n && opennextjs-cloudflare build && opennextjs-cloudflare deploy --env staging",

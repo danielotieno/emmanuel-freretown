@@ -14,3 +14,5 @@ CLAUDE.md
 CONTEXT.md
 DESIGN.md
 PRODUCT.md
+# Built by tools/ballot-keys/build.ts: its CSP hashes cover these exact bytes (#227)
+tools/ballot-keys/index.html

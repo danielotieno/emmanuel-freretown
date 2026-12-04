@@ -13,7 +13,9 @@
  * It is encrypted with HPKE (hpke.ts) to the election's public key, with the election's id (its
  * lowercase text) as `info`, so a ballot can't be moved to another election, and no `aad`. What
  * goes into the cast box is the encapsulated key (65 bytes) followed by the ciphertext and its
- * tag: 65 + 512 + 16 = 593 bytes for every ballot. The offline tool (#36) reads the same format.
+ * tag: 65 + 512 + 16 = 593 bytes for every ballot. The offline tool (#227) reads the same format
+ * and inlines this file: any change to it changes the tool's file and its SHA-256, which then
+ * needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  */
 import { HPKE_ENC_LENGTH, openBase, sealBase } from "./hpke";
 
@@ -98,7 +100,7 @@ export async function encryptBallot(
 
 /**
  * Opens a stored ballot with the election's private key and checks it belongs to `electionId`.
- * For tests and the offline tool (#36); never with a real key on the server (ADR 0004 §3).
+ * For tests and the offline tool (#227); never with a real key on the server (ADR 0004 §3).
  */
 export async function decryptBallot(
   recipient: { privateKey: CryptoKey; publicKey: Uint8Array },

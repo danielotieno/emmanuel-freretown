@@ -1,8 +1,9 @@
 /**
  * HPKE (RFC 9180), base mode, for one suite only: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and
  * AES-128-GCM (ADR 0004 §1). Written directly on WebCrypto, which workerd, Node and every
- * browser provide, so it needs no dependency and no WebAssembly. The offline tool (#36) inlines
- * this same code, unminified, so keep it short and plain.
+ * browser provide, so it needs no dependency and no WebAssembly. The offline tool (#227) inlines
+ * this same code, unminified, so keep it short and plain. Any change here changes the tool's file
+ * and its SHA-256, which then needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  *
  * Tested against RFC 9180's Appendix A.3.1 vectors and cross-checked against `@hpke/core`, a
  * dev dependency only (hpke.test.ts).
