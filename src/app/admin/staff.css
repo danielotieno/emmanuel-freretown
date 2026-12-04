@@ -1,8 +1,9 @@
 /*
- * The staff portal's stylesheet: Tailwind over the whole source tree (staff pages reuse the
- * public site's components), the shared tokens and controls, then what only the portal needs.
+ * The staff portal's stylesheet: Tailwind over the whole of `src` (staff pages reuse the public
+ * site's components) but not the docs and tests around it, the shared tokens and controls, then
+ * what only the portal needs.
  */
-@import "tailwindcss";
+@import "tailwindcss" source("../..");
 @import "../globals.css";
 
 @layer base {

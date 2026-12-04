@@ -1,10 +1,18 @@
 /*
- * The public site's stylesheet: Tailwind, then the shared tokens and controls. The staff portal's
- * pages and its component kit are left out of the scan, so none of their classes reach members:
- * public pages must stay under 200 KB on first load (NFR-2, CLAUDE.md rule 10).
+ * The public site's stylesheet: Tailwind, then the shared tokens and controls. Tailwind scans
+ * `src` only, not the docs, tests or Markdown around it, whose prose would otherwise become CSS
+ * ("blur", "invert"); and the staff portal's pages and its component kit are left out, so none
+ * of their classes reach members: public pages must stay under 200 KB on first load (NFR-2,
+ * CLAUDE.md rule 10, #211).
  */
-@import "tailwindcss";
+@import "tailwindcss" source("../..");
 @import "../globals.css";
 
 @source not "../admin";
 @source not "../../components/ui";
+/*
+ * Words the scan mistakes for classes: `filter` from JavaScript's `.filter(` (it brings ten
+ * filter properties with it), `transition` from prose. No public page uses either class; use
+ * `transition-colors` and the like, which name what they animate.
+ */
+@source not inline("filter transition");
