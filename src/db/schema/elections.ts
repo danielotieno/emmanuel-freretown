@@ -7,6 +7,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   unique,
   uniqueIndex,
@@ -217,6 +218,29 @@ export const officeHolder = pgTable(
     declaredAt: tz("declared_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("office_holder_one_per_round_uq").on(t.roundId, t.memberId)],
+);
+
+/**
+ * The frozen electorate (#33, D22, D54, D71): written once, by the trigger that closes
+ * nominations, from membership as at `nominations_opened_at`. The application only reads it
+ * (invariant 5); D51's removal (#121) runs as the owner.
+ */
+export const electorateEntry = pgTable(
+  "electorate_entry",
+  {
+    electionId: uuid("election_id")
+      .notNull()
+      .references(() => election.id),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => member.id),
+    /** E1: the member had a personal phone when the electorate was frozen, so may vote online. */
+    remoteAllowed: boolean("remote_allowed").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "electorate_entry_pkey", columns: [t.electionId, t.memberId] }),
+    index("electorate_entry_member_idx").on(t.memberId),
+  ],
 );
 
 // ADR 0004 §2. No member reference and no timestamp (CLAUDE.md rule 7). The application has no

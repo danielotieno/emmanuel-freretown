@@ -58,6 +58,9 @@ describe("seedDemoElections", () => {
         expect(summary).toMatchObject({ status: "NOMINATIONS_CLOSED", isPilot: true });
         const detail = await getElection(tx, COMMITTEE, summary.id);
         if (!detail.ok) throw new Error(detail.reason);
+        // The HBC's twelve demo members, approved a day back, are in its frozen electorate.
+        expect(detail.election.electorate).toMatchObject({ frozen: true, manual: 0 });
+        expect(detail.election.electorate!.eligible).toBeGreaterThanOrEqual(12);
         const positions = detail.election.positions.map((p) => ({
           title: p.title,
           acceptedCandidates: p.candidates.filter((c) => c.status === "ACCEPTED").length,
@@ -86,10 +89,15 @@ describe("seedDemoElections", () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const before = await asOwner(tx, () => count(tx, "member"));
+      const entriesBefore = await asOwner(tx, () => count(tx, "electorate_entry"));
       await asOwner(tx, () => seedDemoElections(client, WINDOW));
+      expect(await asOwner(tx, () => count(tx, "electorate_entry"))).toBeGreaterThanOrEqual(
+        entriesBefore + 24,
+      );
       const removed = await asOwner(tx, () => removeDemoElections(client));
       expect(removed).toEqual({ elections: 2, members: 24 });
       expect(await asOwner(tx, () => count(tx, "member"))).toBe(before);
+      expect(await asOwner(tx, () => count(tx, "electorate_entry"))).toBe(entriesBefore);
       const { rows } = await asOwner(tx, () =>
         tx.execute<{ action: string; after: unknown }>(
           sql`SELECT action, after FROM audit_entry

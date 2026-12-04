@@ -22,6 +22,7 @@ export {
   type ElectionRefusal,
   type ElectionResult,
   type ElectionSummary,
+  type ElectorateSize,
   type Nomination,
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";

@@ -47,18 +47,27 @@ async function hbcId(tx: Transaction, name: string) {
 
 let counter = 0;
 
-/** An ACTIVE member of Jerusalem HBC. */
-async function aMember(tx: Transaction, name = "Test Member") {
+/**
+ * An ACTIVE member of an HBC (Jerusalem unless named), approved and in the HBC since yesterday,
+ * so in the electorate of an election whose nominations open in this transaction (D22, D54).
+ * `approved: "now"` makes one approved at the moment nominations open, so not before it.
+ */
+async function aMember(
+  tx: Transaction,
+  name = "Test Member",
+  options: { hbc?: string; phone?: boolean; approved?: "yesterday" | "now" } = {},
+) {
   counter++;
+  const phone = options.phone === false ? null : `+25470032${String(counter).padStart(4, "0")}`;
+  const createdAt = options.approved === "now" ? sql`now()` : sql`now() - interval '1 day'`;
   const { rows } = await tx.execute<{ id: string }>(sql`
-    INSERT INTO member (fwo_number, full_name, phone_e164, language)
-    VALUES (${`32${String(counter).padStart(4, "0")}`}, ${name},
-            ${`+2547003200${String(counter).padStart(2, "0")}`.slice(0, 13)}, 'en')
+    INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+    VALUES (${`32${String(counter).padStart(4, "0")}`}, ${name}, ${phone}, 'en', ${createdAt})
     RETURNING id`);
   const id = rows[0]!.id;
   await tx.execute(sql`
     INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    VALUES (${id}, ${await hbcId(tx, "Jerusalem")}, now() - interval '1 day')`);
+    VALUES (${id}, ${await hbcId(tx, options.hbc ?? "Jerusalem")}, now() - interval '1 day')`);
   return id;
 }
 
@@ -615,6 +624,260 @@ describe("grants and the committee (D59, D62)", () => {
           actor: { type: "STAFF", userId: admin.id },
         }),
       ).toEqual({ ok: false, reason: "self" });
+    });
+  });
+});
+
+describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
+  async function electorate(tx: Transaction, electionId: string) {
+    const { rows } = await tx.execute<{ member_id: string; remote_allowed: boolean }>(
+      sql`SELECT member_id, remote_allowed FROM electorate_entry WHERE election_id = ${electionId}`,
+    );
+    return new Map(rows.map((r) => [r.member_id, r.remote_allowed]));
+  }
+
+  async function setStatus(tx: Transaction, memberId: string, status: string) {
+    await tx.execute(
+      sql`UPDATE member SET status = ${status}, status_reason = 'Test' WHERE id = ${memberId}`,
+    );
+  }
+
+  /** Ends the member's HBC period an hour after now and starts one in `to`. */
+  async function transfer(tx: Transaction, memberId: string, to: string) {
+    await tx.execute(sql`
+      UPDATE member_hbc_assignment SET valid_to = now() + interval '1 hour'
+       WHERE member_id = ${memberId} AND valid_to IS NULL`);
+    await tx.execute(sql`
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      VALUES (${memberId}, ${await hbcId(tx, to)}, now() + interval '1 hour')`);
+  }
+
+  it("freezes an HBC's members as at nominations open when nominations close, audited", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const withPhone = await aMember(tx);
+      const noPhone = await aMember(tx, "Test Member", { phone: false });
+      const inactive = await aMember(tx);
+      const deceased = await aMember(tx);
+      const transferredOut = await aMember(tx);
+      const otherHbc = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      const approvedAtOpen = await aMember(tx, "Test Member", { approved: "now" });
+      const movedOut = await aMember(tx);
+      const movedIn = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      await setStatus(tx, inactive, "INACTIVE");
+      await setStatus(tx, deceased, "DECEASED");
+      await setStatus(tx, transferredOut, "TRANSFERRED_OUT");
+      // Transfers while nominations are open don't move a voter (D54).
+      await transfer(tx, movedOut, "Zion Freretown");
+      await transfer(tx, movedIn, "Jerusalem");
+
+      const electionId = await aPilot(tx);
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      expect(await electorate(tx, electionId)).toEqual(new Map());
+      const closed = ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
+
+      const frozen = await electorate(tx, electionId);
+      expect(frozen).toEqual(
+        new Map([
+          [withPhone, true],
+          [noPhone, false],
+          [inactive, true],
+          [movedOut, true],
+        ]),
+      );
+      for (const id of [deceased, transferredOut, otherHbc, approvedAtOpen, movedIn]) {
+        expect(frozen.has(id)).toBe(false);
+      }
+      // Other members of Jerusalem in the test database count too: compare with the table.
+      const size = { eligible: frozen.size, online: [...frozen.values()].filter(Boolean).length };
+      expect(closed.electorate).toEqual({ ...size, manual: size.eligible - size.online });
+      const entry = (await auditActions(tx, electionId)).at(-1)!;
+      expect(entry).toEqual({
+        action: "election.close_nominations",
+        after: { status: "NOMINATIONS_CLOSED", electorate: closed.electorate },
+      });
+    });
+  });
+
+  it("takes a department's confirmed roster as at nominations open (E4, D62)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`SELECT id FROM department WHERE name = 'KAYO'`,
+      );
+      const kayo = rows[0]!.id;
+      const roster = async (
+        memberId: string,
+        state: "DECLARED" | "CONFIRMED",
+        from = sql`now() - interval '1 day'`,
+        to = sql`NULL`,
+      ) =>
+        asOwner(tx, () =>
+          tx.execute(sql`
+            INSERT INTO department_membership
+              (member_id, department_id, state, valid_from, valid_to, confirmed_by_user_id, confirmed_at)
+            VALUES (${memberId}, ${kayo}, ${state}, ${from}, ${to},
+                    ${state === "CONFIRMED" ? "test-committee-32" : null},
+                    ${state === "CONFIRMED" ? sql`now()` : sql`NULL`})`),
+        );
+      const confirmed = await aMember(tx);
+      const declared = await aMember(tx);
+      const declaredLate = await aMember(tx);
+      const leftDuringNominations = await aMember(tx);
+      const otherHbcConfirmed = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      const confirmedDuringNominations = await aMember(tx);
+      await roster(confirmed, "CONFIRMED");
+      await roster(confirmedDuringNominations, "DECLARED");
+      await roster(declared, "DECLARED");
+      await roster(declaredLate, "CONFIRMED", sql`now() + interval '1 hour'`);
+      await roster(leftDuringNominations, "CONFIRMED", undefined, sql`now() + interval '1 hour'`);
+      await roster(otherHbcConfirmed, "CONFIRMED");
+
+      const { roundId } = ok(await createRound(tx, COMMITTEE, { title: "January 2027" }));
+      const { electionId } = ok(
+        await createElection(tx, COMMITTEE, {
+          roundId,
+          title: "KAYO 2027",
+          scope: { type: "DEPARTMENT", departmentId: kayo },
+        }),
+      );
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      // The leader's signed list comes back while nominations are open: the confirmation
+      // updates the declared period in place, so it still stands from before they opened (§7.6).
+      await tx.execute(sql`
+        UPDATE department_membership
+           SET state = 'CONFIRMED', confirmed_by_user_id = 'test-committee-32', confirmed_at = now()
+         WHERE member_id = ${confirmedDuringNominations} AND valid_to IS NULL`);
+      ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
+
+      expect([...(await electorate(tx, electionId)).keys()].sort()).toEqual(
+        [confirmed, leftDuringNominations, otherHbcConfirmed, confirmedDuringNominations].sort(),
+      );
+    });
+  });
+
+  it("takes every approved ACTIVE or INACTIVE member for the parish, whatever their HBC", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const jerusalem = await aMember(tx);
+      const zion = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      const inactive = await aMember(tx);
+      const deceased = await aMember(tx);
+      const late = await aMember(tx, "Test Member", { approved: "now" });
+      await setStatus(tx, inactive, "INACTIVE");
+      await setStatus(tx, deceased, "DECEASED");
+      const { electionId } = ok(
+        await createElection(tx, COMMITTEE, {
+          roundId: null,
+          title: "Parish pilot",
+          scope: { type: "PARISH" },
+        }),
+      );
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
+      const frozen = await electorate(tx, electionId);
+      for (const id of [jerusalem, zion, inactive]) expect(frozen.has(id)).toBe(true);
+      for (const id of [deceased, late]) expect(frozen.has(id)).toBe(false);
+    });
+  });
+
+  it("won't close nominations while an accepted candidate isn't in it, and shows who (EL007)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const [eligible, nominator, seconder] = [
+        await aMember(tx),
+        await aMember(tx),
+        await aMember(tx),
+      ];
+      const outsider = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      const electionId = await aPilot(tx);
+
+      const draft = ok(await getElection(tx, COMMITTEE, electionId)).election;
+      expect(draft.electorate).toBeNull();
+
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      const [chair, vice] = await positionsOf(tx, electionId);
+      const enter = async (positionId: string, memberId: string) => {
+        const { candidateId } = ok(
+          await nominate(tx, COMMITTEE, {
+            positionId,
+            memberId,
+            source: "PRE",
+            nominatedByMemberId: nominator,
+            secondedByMemberId: seconder,
+          }),
+        );
+        ok(await acceptCandidacy(tx, COMMITTEE, candidateId));
+        return candidateId;
+      };
+      await enter(chair!.id, eligible);
+      const outsiderCandidacy = await enter(vice!.id, outsider);
+
+      // The committee sees it before trying to close.
+      const open = ok(await getElection(tx, COMMITTEE, electionId)).election;
+      expect(open.electorate).toMatchObject({ frozen: false });
+      expect(open.electorate!.eligible).toBeGreaterThan(0);
+      const marks = Object.fromEntries(
+        open.positions.flatMap((p) => p.candidates.map((c) => [c.memberId, c.inElectorate])),
+      );
+      expect(marks).toEqual({ [eligible]: true, [outsider]: false });
+
+      expect(await advance(tx, electionId, "NOMINATIONS_CLOSED")).toEqual({
+        ok: false,
+        reason: "candidate_not_eligible",
+      });
+      expect(await electionRow(tx, electionId)).toMatchObject({ status: "NOMINATIONS_OPEN" });
+      expect(await electorate(tx, electionId)).toEqual(new Map());
+
+      // A candidate marked deceased while nominations are open blocks the close too (D71).
+      ok(await withdrawCandidacy(tx, COMMITTEE, outsiderCandidacy));
+      await setStatus(tx, eligible, "DECEASED");
+      expect(await advance(tx, electionId, "NOMINATIONS_CLOSED")).toMatchObject({
+        reason: "candidate_not_eligible",
+      });
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`SELECT id FROM candidate WHERE member_id = ${eligible} AND election_id = ${electionId}`,
+      );
+      ok(await withdrawCandidacy(tx, COMMITTEE, rows[0]!.id));
+      ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
+      const closed = ok(await getElection(tx, COMMITTEE, electionId)).election;
+      expect(closed.electorate).toMatchObject({ frozen: true });
+      // Every accepted candidate is in it now (invariant 6): candidates aren't marked.
+      expect(closed.positions.flatMap((p) => p.candidates.map((c) => c.inElectorate))).toEqual([
+        null,
+        null,
+      ]);
+    });
+  });
+
+  it("never changes once frozen: the app can't write it, and later changes don't move it", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const voter = await aMember(tx);
+      const latecomer = await aMember(tx, "Test Member", { approved: "now" });
+      const electionId = await aPilot(tx);
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
+      const before = await electorate(tx, electionId);
+      expect(before.has(voter)).toBe(true);
+
+      // Marked deceased after the freeze: still counted (D71); #34 and #35 refuse the vote.
+      await setStatus(tx, voter, "DECEASED");
+      expect(await electorate(tx, electionId)).toEqual(before);
+
+      for (const statement of [
+        sql`INSERT INTO electorate_entry (election_id, member_id, remote_allowed)
+            VALUES (${electionId}, ${latecomer}, true)`,
+        sql`UPDATE electorate_entry SET remote_allowed = false WHERE election_id = ${electionId}`,
+        sql`DELETE FROM electorate_entry WHERE election_id = ${electionId}`,
+      ]) {
+        expect(await sqlState(tx, () => tx.execute(statement))).toBe("42501");
+        await asOwner(tx, async () => {
+          await tx.execute(sql`SET LOCAL ROLE readonly_ops`);
+          expect(await sqlState(tx, () => tx.execute(statement))).toBe("42501");
+        });
+      }
+      expect(await electorate(tx, electionId)).toEqual(before);
     });
   });
 });
