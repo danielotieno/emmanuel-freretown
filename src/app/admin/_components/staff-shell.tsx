@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   UserRoundPlus,
   Users,
+  Vote,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -31,6 +32,7 @@ export type StaffSection =
   | "import"
   | "fwo"
   | "units"
+  | "election-day"
   | "audit"
   | "staff";
 
@@ -74,7 +76,7 @@ export function StaffShell({
   lang?: string;
   children: ReactNode;
 }) {
-  const { officer, reviewer, superAdmin } = rolesOf(staff);
+  const { officer, reviewer, superAdmin, committee } = rolesOf(staff);
   const groups: { label: string; items: (NavItem | false)[] }[] = [
     {
       label: "Registrations",
@@ -117,6 +119,17 @@ export function StaffShell({
           href: "/units",
           label: "HBCs and departments",
           icon: Network,
+        },
+      ],
+    },
+    {
+      label: "Elections",
+      items: [
+        committee && {
+          section: "election-day",
+          href: "/election-day",
+          label: "Election day",
+          icon: Vote,
         },
       ],
     },

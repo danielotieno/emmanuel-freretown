@@ -14,6 +14,7 @@ const STAFF_SPECS = [
   "audit",
   "corrections",
   "desk",
+  "election-day",
   "fwo",
   "member-export",
   "member-import",

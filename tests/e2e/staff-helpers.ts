@@ -111,7 +111,10 @@ export async function createStaff(roles: string[], name = "E2E Staff"): Promise<
     );
     for (const role of roles) {
       await client.query(
-        `INSERT INTO role_assignment (user_id, role, granted_by_user_id) VALUES ($1, $2, $1)`,
+        // An Election Committee Member's grant names their member record or says there is none
+        // (D62): these synthetic users have none.
+        `INSERT INTO role_assignment (user_id, role, granted_by_user_id, no_member_record)
+         VALUES ($1, $2, $1, $2 = 'ELECTION_COMMITTEE_MEMBER')`,
         [id, role],
       );
     }
