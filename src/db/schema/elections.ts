@@ -194,6 +194,8 @@ export const candidate = pgTable(
         sql`${t.roundId} IS NOT NULL AND ${t.status} IN ('NOMINATED','ACCEPTED','TIED','ELECTED')`,
       ),
     index("candidate_election_idx").on(t.electionId),
+    // For paper_tally's composite key: a tally line's candidate stands for that position.
+    unique("candidate_id_position_uq").on(t.id, t.positionId),
   ],
 );
 
@@ -240,6 +242,118 @@ export const electorateEntry = pgTable(
   (t) => [
     primaryKey({ name: "electorate_entry_pkey", columns: [t.electionId, t.memberId] }),
     index("electorate_entry_member_idx").on(t.memberId),
+  ],
+);
+
+/**
+ * Who voted (#35, #34; invariant 2): one row per member per election, across both channels, so
+ * a check-in refuses a member who voted online and an online vote is refused after a check-in.
+ * Only a member in the electorate. Written once: the application may insert and read, never
+ * change. D51's removal (#121) runs as the owner.
+ */
+export const voterParticipation = pgTable(
+  "voter_participation",
+  {
+    electionId: uuid("election_id").notNull(),
+    memberId: uuid("member_id").notNull(),
+    channel: text("channel", { enum: ["ONLINE", "MANUAL"] }).notNull(),
+    /** The Election Committee Member who checked the member in (MANUAL only, D72). */
+    recordedByUserId: text("recorded_by_user_id"),
+    /** Set from the database clock by voter_participation_guard. */
+    votedAt: tz("voted_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "voter_participation_pkey", columns: [t.electionId, t.memberId] }),
+    foreignKey({
+      name: "voter_participation_electorate_fk",
+      columns: [t.electionId, t.memberId],
+      foreignColumns: [electorateEntry.electionId, electorateEntry.memberId],
+    }),
+    check("voter_participation_channel_check", sql`${t.channel} IN ('ONLINE','MANUAL')`),
+    check(
+      "voter_participation_recorded_by_check",
+      sql`(${t.channel} = 'MANUAL') = (${t.recordedByUserId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * D38: at a pilot, a member who voted online still gets a paper ballot; the check-in records it
+ * here, so `voter_participation` keeps one row per member (invariant 2) for official elections.
+ */
+export const pilotPaperCheckin = pgTable(
+  "pilot_paper_checkin",
+  {
+    electionId: uuid("election_id").notNull(),
+    memberId: uuid("member_id").notNull(),
+    recordedByUserId: text("recorded_by_user_id").notNull(),
+    /** Set from the database clock by pilot_paper_checkin_guard. */
+    checkedInAt: tz("checked_in_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "pilot_paper_checkin_pkey", columns: [t.electionId, t.memberId] }),
+    foreignKey({
+      name: "pilot_paper_checkin_participation_fk",
+      columns: [t.electionId, t.memberId],
+      foreignColumns: [voterParticipation.electionId, voterParticipation.memberId],
+    }),
+  ],
+);
+
+/**
+ * Paper totals (#35, D72): per contested position, one line for each accepted candidate, one
+ * for abstentions and one for spoilt ballots. Entered by one Election Committee Member and
+ * confirmed by another; fixed once confirmed. Candidate lines are removed by #121 (D52).
+ */
+export const paperTally = pgTable(
+  "paper_tally",
+  {
+    id: id(),
+    electionId: uuid("election_id")
+      .notNull()
+      .references(() => election.id),
+    positionId: uuid("position_id").notNull(),
+    line: text("line", { enum: ["CANDIDATE", "ABSTAIN", "SPOILT"] }).notNull(),
+    candidateId: uuid("candidate_id"),
+    votes: integer("votes").notNull(),
+    enteredByUserId: text("entered_by_user_id").notNull(),
+    /** Set from the database clock by paper_tally_guard, at entry and at each re-entry. */
+    enteredAt: tz("entered_at").notNull().defaultNow(),
+    confirmedByUserId: text("confirmed_by_user_id"),
+    confirmedAt: tz("confirmed_at"),
+  },
+  (t) => [
+    foreignKey({
+      name: "paper_tally_position_election_fk",
+      columns: [t.positionId, t.electionId],
+      foreignColumns: [position.id, position.electionId],
+    }),
+    foreignKey({
+      name: "paper_tally_candidate_position_fk",
+      columns: [t.candidateId, t.positionId],
+      foreignColumns: [candidate.id, candidate.positionId],
+    }),
+    check("paper_tally_line_check", sql`${t.line} IN ('CANDIDATE','ABSTAIN','SPOILT')`),
+    check(
+      "paper_tally_candidate_check",
+      sql`(${t.line} = 'CANDIDATE') = (${t.candidateId} IS NOT NULL)`,
+    ),
+    check("paper_tally_votes_check", sql`${t.votes} BETWEEN 0 AND 100000`),
+    check(
+      "paper_tally_confirmed_check",
+      sql`(${t.confirmedAt} IS NULL) = (${t.confirmedByUserId} IS NULL)`,
+    ),
+    // Two different officers (D72).
+    check(
+      "paper_tally_two_officers_check",
+      sql`${t.confirmedByUserId} IS NULL OR ${t.confirmedByUserId} <> ${t.enteredByUserId}`,
+    ),
+    uniqueIndex("paper_tally_candidate_uq")
+      .on(t.positionId, t.candidateId)
+      .where(sql`${t.line} = 'CANDIDATE'`),
+    uniqueIndex("paper_tally_other_uq")
+      .on(t.positionId, t.line)
+      .where(sql`${t.line} <> 'CANDIDATE'`),
   ],
 );
 

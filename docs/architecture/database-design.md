@@ -566,7 +566,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`). §7.5 sketches the tables #34–#36 add; each of those issues settles its table here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`). §7.5 sketches what #34 and #36 add; each of those issues settles its table here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -711,6 +711,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | `EL005` | The election isn't open for online votes (`cast_ballot`) |
 | `EL006` | Ballots aren't shuffled yet, or already are (`shuffle_ballots`, `count_ballots`, `export_ballots`) |
 | `EL007` | Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, `freeze_electorate`, §7.6) |
+| `EL008` | The member can no longer vote: their record is not `ACTIVE` or `INACTIVE` (D71; `voter_participation_guard`, `pilot_paper_checkin_guard`, §7.7) |
 
 | Rule | Where |
 |---|---|
@@ -807,9 +808,8 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 
 ### 7.5 Tables the next issues add (sketch, settled by each issue here first)
 
-- **`voter_participation` (#34, #35):** `election_id`, `member_id`, `channel` (`ONLINE`/`MANUAL`), `recorded_by_user_id` (MANUAL only), `voted_at`. `UNIQUE (election_id, member_id)` (invariant 2); foreign key to `electorate_entry`. A vote or check-in is refused for a member whose record is not `ACTIVE` or `INACTIVE` at that moment, though they stay in the electorate (D71).
-- **`pilot_paper_checkin` (#35, D38):** `(election_id, member_id)` primary key, `recorded_by_user_id`, `checked_in_at`. Only for a pilot election and a member whose participation is ONLINE. So a pilot's paper ballot after an online vote is recorded without weakening `voter_participation`'s one row per member for official elections.
-- **`paper_tally` and `online_tally` (#35, #36):** per position and candidate, abstain or, for `paper_tally` only, spoilt (D72), `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`.
+- **`online_tally` (#36):** per position and candidate or abstain, `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`, as `paper_tally` (§7.7) without a spoilt line.
+- **The online vote (#34):** inserts its `voter_participation` row (`ONLINE`, §7.7) first, then calls `cast_ballot`, in one transaction (invariant 1, ADR 0004 §2).
 - **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
 - **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
 - **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51). #36 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again.
@@ -904,3 +904,79 @@ GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readon
 ```
 
 The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after. While nominations are open it also marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries; after the freeze every accepted candidate is in it (invariant 6). Who is in it is not listed there: the printed list for the list check comes with #139 (D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.
+
+### 7.7 Election day: participation, check-in and paper totals (#35)
+
+Who voted, the pilot's record of a paper ballot after an online vote (D38), and the paper totals (D72). Election Committee Members only (§7.4).
+
+```sql
+CREATE TABLE voter_participation (       -- who voted; invariant 2: one row per member per election
+  election_id          uuid NOT NULL,
+  member_id            uuid NOT NULL,
+  channel              text NOT NULL CHECK (channel IN ('ONLINE','MANUAL')),
+  recorded_by_user_id  text,             -- the committee member who checked the member in
+  voted_at             timestamptz NOT NULL DEFAULT now(),   -- set by the guard
+  CONSTRAINT voter_participation_pkey PRIMARY KEY (election_id, member_id),
+  CONSTRAINT voter_participation_electorate_fk FOREIGN KEY (election_id, member_id)
+    REFERENCES electorate_entry (election_id, member_id),
+  CHECK ((channel = 'MANUAL') = (recorded_by_user_id IS NOT NULL))
+);
+
+CREATE TABLE pilot_paper_checkin (       -- D38: a pilot's online voter took a paper ballot too
+  election_id          uuid NOT NULL,
+  member_id            uuid NOT NULL,
+  recorded_by_user_id  text NOT NULL,
+  checked_in_at        timestamptz NOT NULL DEFAULT now(),   -- set by the guard
+  CONSTRAINT pilot_paper_checkin_pkey PRIMARY KEY (election_id, member_id),
+  CONSTRAINT pilot_paper_checkin_participation_fk FOREIGN KEY (election_id, member_id)
+    REFERENCES voter_participation (election_id, member_id)
+);
+
+ALTER TABLE candidate ADD CONSTRAINT candidate_id_position_uq UNIQUE (id, position_id);
+
+CREATE TABLE paper_tally (               -- D72: one line per accepted candidate, ABSTAIN and SPOILT
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id           uuid NOT NULL REFERENCES election(id),
+  position_id           uuid NOT NULL,
+  line                  text NOT NULL CHECK (line IN ('CANDIDATE','ABSTAIN','SPOILT')),
+  candidate_id          uuid,
+  votes                 integer NOT NULL CHECK (votes BETWEEN 0 AND 100000),
+  entered_by_user_id    text NOT NULL,
+  entered_at            timestamptz NOT NULL DEFAULT now(),  -- set by the guard
+  confirmed_by_user_id  text,
+  confirmed_at          timestamptz,                         -- set by the guard
+  FOREIGN KEY (position_id, election_id) REFERENCES position (id, election_id),
+  FOREIGN KEY (candidate_id, position_id) REFERENCES candidate (id, position_id),
+  CHECK ((line = 'CANDIDATE') = (candidate_id IS NOT NULL)),
+  CHECK ((confirmed_at IS NULL) = (confirmed_by_user_id IS NULL)),
+  CHECK (confirmed_by_user_id IS NULL OR confirmed_by_user_id <> entered_by_user_id)  -- two officers
+);
+CREATE UNIQUE INDEX paper_tally_candidate_uq ON paper_tally (position_id, candidate_id) WHERE line = 'CANDIDATE';
+CREATE UNIQUE INDEX paper_tally_other_uq ON paper_tally (position_id, line) WHERE line <> 'CANDIDATE';
+```
+
+| Rule | Where |
+|---|---|
+| A participation is recorded only while the election is VOTING_OPEN; the election row is read `FOR SHARE`, so closing voting waits for it, and the reverse | `voter_participation_guard` (`BEFORE INSERT`), `EL001` |
+| An `ONLINE` participation only in an election with online voting (D37's fallback has none) | `voter_participation_guard`, `EL005` |
+| Not for a member whose record is no longer `ACTIVE` or `INACTIVE`: they stay in the electorate but can't vote or be checked in (D71) | `voter_participation_guard`, `pilot_paper_checkin_guard`, `EL008` |
+| One participation per member per election, across both channels: a check-in refuses a member who voted online, and an online vote is refused after a check-in (invariant 2). Only a member in the electorate (D72) | The primary key; the foreign key to `electorate_entry` |
+| A check-in isn't held to the online voting window (`voting_opens_at`, `voting_closes_at`): the committee closes voting when the paper queue is done. `cast_ballot` holds online votes to it | Design |
+| The pilot's paper check-in: only at a pilot, while VOTING_OPEN, for a member whose participation is `ONLINE`; once per member (D38) | `pilot_paper_checkin_guard`, `EL001`; the primary key |
+| `voted_at`, `checked_in_at`, `entered_at` and `confirmed_at` come from the database clock | The three guards |
+| Participation and the pilot's paper check-in never change | `app_runtime` may only read and insert them |
+| Paper totals are entered, entered again and confirmed only while the election is VOTING_CLOSED | `paper_tally_guard` (`BEFORE INSERT OR UPDATE`), `EL001` |
+| Only for a contested position (two or more ACCEPTED candidates, E3); a candidate line only for an ACCEPTED candidate of that position | `paper_tally_guard`, `EL001`; the composite foreign key |
+| A new line is unconfirmed. An unconfirmed line's votes may be entered again; confirming changes nothing else; a confirmed line never changes. Whoever entered a line can't confirm it (D72) | `paper_tally_guard`, `EL001`; `paper_tally_two_officers_check` |
+| A position's lines are entered together (every accepted candidate, ABSTAIN and SPOILT) and confirmed together | Elections module (`enterPaperTally`, `confirmPaperTally`), under the election row's lock |
+| The totals aren't compared with the check-ins: the page shows both. At a pilot they differ by the people outside the electorate who vote on paper (D72) | Elections module, `getPaperTally` |
+| Audit entries, on the election: `election.check_in` (member and channel), `election.pilot_paper_check_in` (member), `election.enter_paper_tally` (position, votes per candidate, abstentions, spoilt; the earlier figures as `before` when entered again), `election.confirm_paper_tally` (position). A voter search is `member.search` with its number of results (D31) | Elections module, in the same transaction |
+| Removed one week after the final result, as the owner: participation, the pilot's paper check-ins and the audit entries about them (D51); candidate lines of `paper_tally` and the per-candidate counts in its audit entries (D52). ABSTAIN and SPOILT lines are kept (D72) | #121 |
+
+```sql
+GRANT SELECT, INSERT ON voter_participation, pilot_paper_checkin, paper_tally TO app_runtime;
+GRANT UPDATE (votes, entered_by_user_id, confirmed_by_user_id) ON paper_tally TO app_runtime;
+GRANT SELECT ON voter_participation, pilot_paper_checkin, paper_tally TO readonly_ops;
+```
+
+The check-in (`checkIn`) inserts the `MANUAL` participation with `ON CONFLICT DO NOTHING`. That waits for an online vote being recorded for the same member, then inserts nothing, and the module reads what is there: at an official election the check-in is refused (`already_voted_online`); at a pilot it records the paper ballot in `pilot_paper_checkin` and tells the officer. A second check-in is `already_checked_in`. The voter search (`findVoters`) reads only the election's electorate, by FWO number or name, and returns names and FWO numbers with each member's state, never a phone number. The full trigger bodies are in migration `0022`.

@@ -12,5 +12,7 @@ export function rolesOf(staff: Pick<Staff, "grants">) {
     officer: isAllowed(staff.grants, "REGISTRATION_OFFICER"),
     reviewer: isAllowed(staff.grants, "MEMBERSHIP_ADMIN"),
     superAdmin: isAllowed(staff.grants, "SUPER_ADMIN"),
+    /** Election day is for Election Committee Members only (D72): not a Super Administrator. */
+    committee: isAllowed(staff.grants, "ELECTION_COMMITTEE_MEMBER"),
   };
 }

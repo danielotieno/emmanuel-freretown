@@ -13,16 +13,28 @@ describe("rolesOf (what the overview and the navigation show)", () => {
       officer: true,
       reviewer: false,
       superAdmin: false,
+      committee: false,
     });
     expect(rolesOf({ grants: [grant("MEMBERSHIP_ADMIN")] })).toEqual({
       officer: false,
       reviewer: true,
       superAdmin: false,
+      committee: false,
     });
     expect(rolesOf({ grants: [grant("SUPER_ADMIN")] })).toEqual({
       officer: false,
       reviewer: true,
       superAdmin: true,
+      committee: false,
+    });
+  });
+
+  it("opens election day to Election Committee Members only, not a Super Administrator (D72)", () => {
+    expect(rolesOf({ grants: [grant("ELECTION_COMMITTEE_MEMBER")] })).toEqual({
+      officer: false,
+      reviewer: false,
+      superAdmin: false,
+      committee: true,
     });
   });
 
@@ -32,6 +44,6 @@ describe("rolesOf (what the overview and the navigation show)", () => {
       rolesOf({
         grants: [grant("MEMBERSHIP_ADMIN", scoped), grant("REGISTRATION_OFFICER", scoped)],
       }),
-    ).toEqual({ officer: false, reviewer: false, superAdmin: false });
+    ).toEqual({ officer: false, reviewer: false, superAdmin: false, committee: false });
   });
 });

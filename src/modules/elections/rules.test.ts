@@ -78,11 +78,12 @@ describe("mayDo: who may do what (database-design.md §7.4)", () => {
   const grant = (role: StaffRole): RoleGrant => ({ role, scope: GLOBAL });
   // Every pair is listed, so a change to the rules shows up here as a deliberate edit.
   const MATRIX: Record<StaffRole, Record<ElectionWork, boolean>> = {
-    ELECTION_COMMITTEE_MEMBER: { administer: true, keysAndBallots: true },
-    // ADR 0004 §5: the technical lead administers but never handles keys or ballots.
-    SUPER_ADMIN: { administer: true, keysAndBallots: false },
-    MEMBERSHIP_ADMIN: { administer: false, keysAndBallots: false },
-    REGISTRATION_OFFICER: { administer: false, keysAndBallots: false },
+    ELECTION_COMMITTEE_MEMBER: { administer: true, keysAndBallots: true, electionDay: true },
+    // ADR 0004 §5: the technical lead administers but never handles keys or ballots, and is
+    // no election officer (D72).
+    SUPER_ADMIN: { administer: true, keysAndBallots: false, electionDay: false },
+    MEMBERSHIP_ADMIN: { administer: false, keysAndBallots: false, electionDay: false },
+    REGISTRATION_OFFICER: { administer: false, keysAndBallots: false, electionDay: false },
   };
   for (const [role, works] of Object.entries(MATRIX) as [StaffRole, typeof MATRIX.SUPER_ADMIN][]) {
     for (const [work, allowed] of Object.entries(works) as [ElectionWork, boolean][]) {
