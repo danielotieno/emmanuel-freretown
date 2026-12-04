@@ -57,7 +57,7 @@ export interface VoteState {
 
 export const EMPTY_VOTE_VALUES: VoteValues = { phone: "", fwo: "", declared: false };
 
-/** The value a position's choice takes for an abstention. */
+/** The value a position's choice takes for an abstention: the elections module's ABSTAIN. */
 export const ABSTAIN_VALUE = "ABSTAIN";
 /** Choices are posted as `choice:<position id>`. */
 export const CHOICE_PREFIX = "choice:";

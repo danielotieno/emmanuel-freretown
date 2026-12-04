@@ -94,6 +94,24 @@ export function isP256PublicKey(key: Uint8Array): boolean {
 }
 
 /**
+ * The key pinned for `electionId` in a release's `ELECTION_PUBLIC_KEYS` (ADR 0004 §1): an
+ * object from election id to the key's 65 bytes in hex or base64, or the same object as JSON
+ * text (`.dev.vars` holds only strings). Null when none is pinned or it isn't a P-256 key.
+ */
+export function pinnedKeyFor(pins: unknown, electionId: string): Uint8Array | null {
+  if (typeof pins === "string") {
+    try {
+      pins = JSON.parse(pins);
+    } catch {
+      return null;
+    }
+  }
+  if (!pins || typeof pins !== "object" || !Object.hasOwn(pins, electionId)) return null;
+  const value = (pins as Record<string, unknown>)[electionId];
+  return typeof value === "string" ? readPublicKey(value) : null;
+}
+
+/**
  * A public key as pasted into the portal: the 65 bytes in hex (130 digits; spaces, colons and
  * line breaks don't matter) or in base64, either alphabet. Null unless it is a P-256 point.
  */

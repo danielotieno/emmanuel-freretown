@@ -2,7 +2,7 @@ import "server-only";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { headers } from "next/headers";
 import { publicHostname } from "@/lib/hosts";
-import { readPublicKey } from "@/modules/elections";
+import { pinnedKeyFor } from "@/modules/elections";
 import { smsProviderFromEnv, type JobQueue, type SmsProvider } from "@/modules/notifications";
 import { isDeployed } from "./deployed";
 
@@ -92,15 +92,5 @@ export function pinnedElectionKey(
   env: Record<string, unknown>,
   electionId: string,
 ): Uint8Array | null {
-  let pins = env.ELECTION_PUBLIC_KEYS;
-  if (typeof pins === "string") {
-    try {
-      pins = JSON.parse(pins);
-    } catch {
-      return null;
-    }
-  }
-  if (!pins || typeof pins !== "object" || !Object.hasOwn(pins, electionId)) return null;
-  const value = (pins as Record<string, unknown>)[electionId];
-  return typeof value === "string" ? readPublicKey(value) : null;
+  return pinnedKeyFor(env.ELECTION_PUBLIC_KEYS, electionId);
 }

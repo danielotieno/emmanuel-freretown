@@ -65,6 +65,7 @@ export {
   mayDo,
   POSITION_TEMPLATES,
   readFingerprint,
+  pinnedKeyFor,
   readPublicKey,
   type ElectionScope,
   type ElectionStatus,

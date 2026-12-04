@@ -16,20 +16,18 @@ import { getLocale } from "@/app/_lib/i18n";
 import { getLogger } from "@/app/_lib/log";
 import type { Locale } from "@/i18n/locale";
 import {
-  ABSTAIN,
   castOnlineVote,
   findVoterElections,
   type OnlineVoteRefusal,
   type VoterSitting,
 } from "@/modules/elections";
 import { readFwoNumber } from "@/modules/membership";
-import { reportError } from "@/modules/observability";
+import { reportError, SafeError } from "@/modules/observability";
 import { checkPhone } from "@/modules/registration";
 import { requestPhoneChallenge, verifyPhoneChallenge } from "@/modules/verification";
 import { m } from "@/paraglide/messages";
 import { formatVoteTime } from "./format";
 import {
-  ABSTAIN_VALUE,
   CHOICE_PREFIX,
   EMPTY_VOTE_VALUES,
   isVoteStep,
@@ -208,7 +206,12 @@ async function list(
   const log = await getLogger();
   if (!found.ok) {
     log.info("vote.sitting_over");
-    return at("review", { notice: m.vote_err_sitting({}, { locale }) });
+    // Just after a vote, the sitting can end before the list is read again: the vote stands,
+    // and the member is told so rather than only that their time is up.
+    const notice = votedId
+      ? m.vote_done_sitting_over({}, { locale })
+      : m.vote_err_sitting({}, { locale });
+    return at("review", { notice });
   }
   log.info("vote.elections_listed", {
     open: found.elections.filter((e) => !e.voted).length,
@@ -241,7 +244,8 @@ async function vote(sitting: VoterSitting, form: FormData, locale: Locale, at: A
   for (const [name, value] of form.entries()) {
     if (!name.startsWith(CHOICE_PREFIX) || typeof value !== "string") continue;
     if (++count > 20) break;
-    choices[name.slice(CHOICE_PREFIX.length)] = value === ABSTAIN_VALUE ? ABSTAIN : value;
+    // A candidate's id, or ABSTAIN_VALUE, which is the module's ABSTAIN.
+    choices[name.slice(CHOICE_PREFIX.length)] = value;
   }
   const env = await getEnv();
   const id = typeof electionId === "string" ? electionId : "";
@@ -261,7 +265,13 @@ async function vote(sitting: VoterSitting, form: FormData, locale: Locale, at: A
   if (result.reason === "key_mismatch") {
     // The release's pinned key and the database's differ (ADR 0004 §1): nothing was written, and
     // nobody can vote online in this election until an operator looks.
-    reportError(new Error("election key differs from the pinned key"), { electionId: id });
+    reportError(
+      new SafeError(
+        "election_key_mismatch",
+        "The election's key isn't the one pinned in this release",
+      ),
+      { electionId: id },
+    );
   }
   if (result.reason === "sitting") return at("review", { notice: m.vote_err_sitting({}, o) });
   return list(sitting, locale, at, { notice: refusalText(result.reason, locale) });
