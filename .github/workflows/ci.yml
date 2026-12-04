@@ -58,12 +58,13 @@ jobs:
     timeout-minutes: 25
     # Playwright's own image already holds the browsers and the system packages they need, so this
     # job no longer installs them from the runner's Ubuntu mirror, which slowed to minutes a package
-    # on 3 and 4 December (#212). Pinned by tag and digest. The tag must match @playwright/test in
-    # pnpm-lock.yaml, which the first step after install checks: when Playwright is upgraded, set
-    # the new tag and its digest here (the digest is the Docker-Content-Digest header of
-    # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+    # on 3 and 4 December (#212). Pinned by tag and digest; Docker runs the digest. The image must
+    # hold the Playwright version in pnpm-lock.yaml, which the first step after install checks: when
+    # Playwright is upgraded, set the new tag and its digest here. The digest is the
+    # Docker-Content-Digest header of https://mcr.microsoft.com/v2/playwright/manifests/<tag>,
+    # requested with "Accept: application/vnd.oci.image.index.v1+json" (the multi-platform index).
     container:
-      image: &playwright-image mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
     services:
       postgres:
         # The registration journey (#16) stores registrations, so it needs a migrated database.
@@ -79,7 +80,6 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/ack_e2e
-      PLAYWRIGHT_IMAGE: *playwright-image
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -88,15 +88,17 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The image records the version it was built for in /ms-playwright/.docker-info, the file
+      # Playwright itself reads, so this checks the image that runs, whatever its tag says.
       - name: The image matches the Playwright version in the lockfile
         run: |
           version="$(pnpm exec playwright --version | awk '{print $2}')"
-          tag="${PLAYWRIGHT_IMAGE%%@*}"
-          if [ "$tag" != "mcr.microsoft.com/playwright:v${version}-noble" ]; then
-            echo "::error::The job runs in ${tag}, but the lockfile has Playwright ${version}. Set the e2e job's image to v${version}-noble and its digest."
+          image="$(node -p 'JSON.parse(require("fs").readFileSync("/ms-playwright/.docker-info", "utf8")).driverVersion')"
+          if [ "$image" != "$version" ]; then
+            echo "::error::The image holds Playwright ${image}, but the lockfile has ${version}. Set the e2e job's image to v${version}-noble and its digest."
             exit 1
           fi
-          echo "Playwright ${version} in ${tag}"
+          echo "Playwright ${version} in the lockfile and the image"
       - run: pnpm build
       - name: Migrate the e2e database and connect the app as its login
         run: |
