@@ -107,6 +107,9 @@ test("shows a member's own registration after the code: status, name, HBC (FR-7,
   await expect(page.getByRole("heading", { name: en.status_received_title })).toBeVisible({
     timeout: 30_000,
   });
+  // The answer opens with the green banner (FR-7, D70).
+  await expect(page.getByRole("heading", { name: en.status_found_banner })).toBeVisible();
+  await expect(page.getByText(en.status_not_found_banner)).toHaveCount(0);
   await expect(page.getByText("Test Status Person")).toBeVisible();
   await expect(page.getByText("Galilaya")).toBeVisible();
   await expect(page.getByText(en.status_wrong_note)).toBeVisible();
@@ -122,6 +125,9 @@ test("gives a non-match the one same answer, with a link to register (rule 3)", 
   await expect(page.getByRole("heading", { name: en.status_not_found })).toBeVisible({
     timeout: 30_000,
   });
+  // The answer opens with the red banner (FR-7, D70), and never the green one.
+  await expect(page.getByRole("heading", { name: en.status_not_found_banner })).toBeVisible();
+  await expect(page.getByText(en.status_found_banner)).toHaveCount(0);
   await expect(page.getByRole("link", { name: en.status_register_link })).toHaveAttribute(
     "href",
     "/registration",
@@ -144,7 +150,9 @@ test("is sent with Cache-Control: no-store", async ({ request }) => {
   expect(response.headers()["cache-control"]).toContain("no-store");
 });
 
-test("has no WCAG 2.2 AA violations on the first step and the review", async ({ page }) => {
+test("has no WCAG 2.2 AA violations on the first step, the review and the answer", async ({
+  page,
+}) => {
   const scan = async () => {
     await waitForStillness(page);
     return new AxeBuilder({ page })
@@ -158,6 +166,15 @@ test("has no WCAG 2.2 AA violations on the first step and the review", async ({ 
   await page.getByLabel(en.status_key_label).fill("42");
   await page.getByRole("button", { name: en.reg_continue }).click();
   await expect(page.getByRole("heading", { name: en.status_review_title })).toBeVisible();
+  expect((await scan()).violations).toEqual([]);
+  // The red banner's colours, on the answer every non-match gets.
+  await waitForTurnstile(page);
+  await page.getByRole("button", { name: en.reg_send_code }).click();
+  await page.getByLabel(en.reg_code_label).fill(TEST_CODE);
+  await page.getByRole("button", { name: en.status_check }).click();
+  await expect(page.getByRole("heading", { name: en.status_not_found_banner })).toBeVisible({
+    timeout: 30_000,
+  });
   expect((await scan()).violations).toEqual([]);
 });
 
