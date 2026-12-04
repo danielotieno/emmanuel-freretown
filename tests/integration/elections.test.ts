@@ -11,8 +11,10 @@ import {
   createElection,
   createRound,
   exportBallots,
+  findMembers,
   getElection,
   listElections,
+  listRounds,
   nominate,
   setPublicKey,
   updateElection,
@@ -1061,6 +1063,64 @@ describe("ballots (ADR 0004 §2)", () => {
   });
 });
 
+describe("the elections screens' lists and member search (#204)", () => {
+  it("lists rounds, newest first", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const round = ok(await createRound(tx, COMMITTEE, { title: "Elections 2027 (test)" }));
+      const { rounds } = ok(await listRounds(tx, SUPER));
+      expect(rounds).toContainEqual({ id: round.roundId, title: "Elections 2027 (test)" });
+    });
+  });
+
+  it("finds members by FWO number or name, with their HBC and never a phone", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await aMember(tx, "Picker Zawadi Testname", { hbc: "Zion Freretown" });
+      const { rows } = await tx.execute<{ fwo_number: string }>(
+        sql`SELECT fwo_number FROM member WHERE id = ${id}`,
+      );
+      const fwoNumber = rows[0]!.fwo_number;
+
+      const byName = ok(await findMembers(tx, COMMITTEE, { query: "  zawadi   testname " }));
+      expect(byName).toMatchObject({ total: 1 });
+      expect(byName.members).toEqual([
+        { memberId: id, fullName: "Picker Zawadi Testname", fwoNumber, hbcName: "Zion Freretown" },
+      ]);
+      // Leading zeros don't count (D61).
+      const byFwo = ok(await findMembers(tx, SUPER, { query: `00${fwoNumber}` }));
+      expect(byFwo.members.map((m) => m.memberId)).toEqual([id]);
+      // Never by phone.
+      expect(ok(await findMembers(tx, COMMITTEE, { query: "+254700320001" })).total).toBe(0);
+      // A wildcard is a character, not a pattern.
+      expect(ok(await findMembers(tx, COMMITTEE, { query: "%%" })).total).toBe(0);
+
+      // A closed record is never found (D71): its name is still held until D45 removes it.
+      const closed = await aMember(tx, "Picker Closed Testname");
+      await tx.execute(
+        sql`UPDATE member SET status = 'DECEASED', status_reason = 'Test' WHERE id = ${closed}`,
+      );
+      expect(ok(await findMembers(tx, COMMITTEE, { query: "closed testname" })).total).toBe(0);
+
+      expect(await findMembers(tx, COMMITTEE, { query: "z" })).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+
+      // Each search is recorded with its number of results, never the terms (D31, rule 2).
+      const audit = await asOwner(tx, () =>
+        tx.execute<{ results: number; text: string }>(sql`
+          SELECT (a.after ->> 'results')::int AS results, to_jsonb(a)::text AS text
+            FROM audit_entry a
+           WHERE a.action = 'member.search' AND a.actor_id IN (${COMMITTEE.userId}, ${SUPER.userId})
+           ORDER BY a.id`),
+      );
+      expect(audit.rows.map((r) => r.results)).toEqual([1, 1, 0, 0, 0]);
+      for (const row of audit.rows) expect(row.text).not.toMatch(/zawadi/i);
+    });
+  });
+});
+
 describe("authorisation for every role/action pair (rule 1, database-design.md §7.4)", () => {
   // administer: Election Committee Member or Super Administrator. keysAndBallots: Election
   // Committee Member only. Each action is tried with each role; only "forbidden" is checked,
@@ -1111,6 +1171,8 @@ describe("authorisation for every role/action pair (rule 1, database-design.md �
       ["acceptCandidacy", ADMINISTER, (tx, a) => acceptCandidacy(tx, a, unknown)],
       ["withdrawCandidacy", ADMINISTER, (tx, a) => withdrawCandidacy(tx, a, unknown)],
       ["listElections", ADMINISTER, (tx, a) => listElections(tx, a)],
+      ["listRounds", ADMINISTER, (tx, a) => listRounds(tx, a)],
+      ["findMembers", ADMINISTER, (tx, a) => findMembers(tx, a, { query: "Nobody" })],
       ["getElection", ADMINISTER, (tx, a) => getElection(tx, a, unknown)],
       [
         "setPublicKey",

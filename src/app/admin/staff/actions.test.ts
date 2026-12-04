@@ -8,16 +8,17 @@ describe("staff account server actions (CLAUDE.md rule 1, NFR-8)", () => {
   const source = readFileSync(new URL("./actions.ts", import.meta.url), "utf8");
   const exported = [...source.matchAll(/^export async function (\w+)\([^)]*\)[^{]*\{\n\s*(.*)/gm)];
 
-  it("exports the six actions, and no other function the check could miss", () => {
+  it("exports the seven actions, and no other function the check could miss", () => {
     expect(exported.map((a) => a[1])).toEqual([
       "createStaffAction",
       "grantRoleAction",
+      "grantCommitteeAction",
       "revokeRoleAction",
       "resetSecondFactorAction",
       "revokeSessionsAction",
       "resetPasswordAction",
     ]);
-    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(6);
+    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(7);
   });
 
   it("checks for a Super Administrator first in each (FR-10, requirements §3)", () => {

@@ -2,6 +2,7 @@ import {
   ClipboardCheck,
   FileUp,
   Hash,
+  Landmark,
   LayoutDashboard,
   Network,
   PenLine,
@@ -32,6 +33,7 @@ export type StaffSection =
   | "import"
   | "fwo"
   | "units"
+  | "elections"
   | "election-day"
   | "audit"
   | "staff";
@@ -125,6 +127,12 @@ export function StaffShell({
     {
       label: "Elections",
       items: [
+        (committee || superAdmin) && {
+          section: "elections",
+          href: "/elections",
+          label: "Elections",
+          icon: Landmark,
+        },
         committee && {
           section: "election-day",
           href: "/election-day",

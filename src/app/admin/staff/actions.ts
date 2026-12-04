@@ -7,6 +7,7 @@ import { getLogger } from "@/app/_lib/log";
 import { requireStaff } from "@/app/_lib/staff";
 import {
   createStaffUser,
+  grantElectionCommitteeMember,
   grantRole,
   resetPassword,
   resetSecondFactor,
@@ -114,6 +115,24 @@ export async function grantRoleAction(form: FormData): Promise<void> {
   const role = roleOf(form);
   if (!role) redirect(`/staff/${encodeURIComponent(c.userId)}`);
   await answer(c.userId, "granted", await grantRole(await getDb(), { ...c, role }));
+}
+
+/**
+ * Grants Election Committee Member with the person's own member record, or recording that they
+ * have none (D62). Never to yourself: the access module refuses it as `self` (D59).
+ */
+export async function grantCommitteeAction(form: FormData): Promise<void> {
+  const staff = await requireStaff("SUPER_ADMIN");
+  const c = await target(form, staff.userId);
+  const memberId = form.get("record") === "none" ? null : field(form, "memberId", 40);
+  // An id from the picker, or nothing was picked: anything else never reaches the database.
+  if (memberId !== null && !/^[0-9a-f-]{36}$/.test(memberId))
+    redirect(`/staff/${encodeURIComponent(c.userId)}?refused=needs_member_link`);
+  await answer(
+    c.userId,
+    "granted",
+    await grantElectionCommitteeMember(await getDb(), { ...c, memberId }),
+  );
 }
 
 export async function revokeRoleAction(form: FormData): Promise<void> {

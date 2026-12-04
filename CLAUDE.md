@@ -57,7 +57,8 @@ Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staf
 | `admin.ackemmanuelfreretown.org/units` | HBCs and departments (FR-9, #23): rename, reorder, deactivate, and how many members each has. None is added: the list is fixed (D63). Membership Administrators |
 | `admin.ackemmanuelfreretown.org/corrections` | Corrections by staff (FR-5, #21). Registration Officers and Membership Administrators |
 | `admin.ackemmanuelfreretown.org/audit` | The full audit log (FR-11, #24). Super Administrators only. Each registration's and member's own trail is on its page |
-| `admin.ackemmanuelfreretown.org/staff` | Staff accounts (FR-10, #91): add staff, grant and revoke roles, reset an authenticator app or password, sign out everywhere. Super Administrators only |
+| `admin.ackemmanuelfreretown.org/staff` | Staff accounts (FR-10, #91): add staff, grant and revoke roles (Election Committee Member with a member record or "none", D62), reset an authenticator app or password, sign out everywhere. Super Administrators only |
+| `admin.ackemmanuelfreretown.org/elections` | Elections administration (#204): rounds and elections, an election's details and lifecycle, nominations (members picked by search), and the public key and its fingerprint (committee only, ADR 0004 §1). Election Committee Members and Super Administrators |
 | `admin.ackemmanuelfreretown.org/election-day` | Election day (#35, D72): check in members who vote on paper, and enter and confirm the paper totals, per election. Election Committee Members only |
 | `admin.ackemmanuelfreretown.org/change-password` | Any staff member changes their own password; a temporary one must be replaced here first (#91) |
 
