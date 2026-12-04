@@ -767,7 +767,8 @@ export interface MemberChoice {
 /**
  * Finds members to pick as a candidate, nominator or seconder, or as the member record of a new
  * Election Committee Member (D62): by FWO number (leading zeros don't count, D61) or part of
- * the name. Never by phone, and no phone is returned. Whether the member may stand is the
+ * the name, among records that are ACTIVE or INACTIVE (D71). Never by phone, and no phone is
+ * returned. Whether the member may stand is the
  * database's to refuse (§7.2). Records `member.search` with the number of results, never the
  * terms (D31); the terms must never reach a URL or a log (rule 2).
  */
@@ -789,8 +790,13 @@ export async function findMembers(
     const escaped = query.replace(/[\\%_]/g, (c) => `\\${c}`);
     matches.push(ilike(member.fullName, `%${escaped}%`));
   }
-  // A record whose name D45 has removed can't be picked.
-  const where = and(isNotNull(member.fullName), matches.length ? or(...matches) : sql`false`);
+  // Only records that are ACTIVE or INACTIVE (D71): a closed record, such as a member who has
+  // died or transferred out, is never shown or picked. Nor one whose name D45 has removed.
+  const where = and(
+    inArray(member.status, ["ACTIVE", "INACTIVE"]),
+    isNotNull(member.fullName),
+    matches.length ? or(...matches) : sql`false`,
+  );
   const openPeriod = and(
     eq(memberHbcAssignment.memberId, member.id),
     isNull(memberHbcAssignment.validTo),

@@ -1095,6 +1095,13 @@ describe("the elections screens' lists and member search (#204)", () => {
       // A wildcard is a character, not a pattern.
       expect(ok(await findMembers(tx, COMMITTEE, { query: "%%" })).total).toBe(0);
 
+      // A closed record is never found (D71): its name is still held until D45 removes it.
+      const closed = await aMember(tx, "Picker Closed Testname");
+      await tx.execute(
+        sql`UPDATE member SET status = 'DECEASED', status_reason = 'Test' WHERE id = ${closed}`,
+      );
+      expect(ok(await findMembers(tx, COMMITTEE, { query: "closed testname" })).total).toBe(0);
+
       expect(await findMembers(tx, COMMITTEE, { query: "z" })).toEqual({
         ok: false,
         reason: "invalid",
@@ -1108,7 +1115,7 @@ describe("the elections screens' lists and member search (#204)", () => {
            WHERE a.action = 'member.search' AND a.actor_id IN (${COMMITTEE.userId}, ${SUPER.userId})
            ORDER BY a.id`),
       );
-      expect(audit.rows.map((r) => r.results)).toEqual([1, 1, 0, 0]);
+      expect(audit.rows.map((r) => r.results)).toEqual([1, 1, 0, 0, 0]);
       for (const row of audit.rows) expect(row.text).not.toMatch(/zawadi/i);
     });
   });

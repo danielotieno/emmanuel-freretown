@@ -141,8 +141,12 @@ export async function updateDetailsAction(
   });
   (await getLogger()).info("election.update", { outcome: result.ok ? "saved" : result.reason });
   if (!result.ok) {
-    // Changed meanwhile: show the election as it stands now.
-    if (result.reason === "stale") refresh();
+    // Changed meanwhile: show the election as it stands now, not what was typed, so a second
+    // save can't put back what the other person changed.
+    if (result.reason === "stale") {
+      refresh();
+      return { at: Date.now(), error: refusalMessage("stale") };
+    }
     return {
       at: Date.now(),
       typed,
@@ -266,18 +270,13 @@ export async function nominateAction(_previous: FormState, form: FormData): Prom
   redirect(`${page(electionId)}?done=nominated`);
 }
 
-export interface KeyState extends FormState {
-  /** The fingerprint of the key just entered, in groups of four. */
-  fingerprint?: string;
-}
-
-export async function setKeyAction(_previous: KeyState, form: FormData): Promise<KeyState> {
+export async function setKeyAction(_previous: FormState, form: FormData): Promise<FormState> {
   const { actor } = await electionsStaff();
-  const publicKey = readPublicKey(text(form, "publicKey", 400));
   // The key is the committee's alone (ADR 0004 §5): nobody else learns even that it was malformed.
   if (!mayDo(actor.grants, "keysAndBallots")) {
     return { at: Date.now(), error: refusalMessage("forbidden") };
   }
+  const publicKey = readPublicKey(text(form, "publicKey", 400));
   if (!publicKey) {
     return {
       at: Date.now(),
@@ -304,7 +303,7 @@ export async function setKeyAction(_previous: KeyState, form: FormData): Promise
     };
   }
   refresh();
-  return { at: Date.now(), done: "Key entered.", fingerprint: result.fingerprint };
+  return { at: Date.now(), done: "Key entered." };
 }
 
 export async function confirmKeyAction(_previous: FormState, form: FormData): Promise<FormState> {

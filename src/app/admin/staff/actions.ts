@@ -125,7 +125,9 @@ export async function grantCommitteeAction(form: FormData): Promise<void> {
   const staff = await requireStaff("SUPER_ADMIN");
   const c = await target(form, staff.userId);
   const memberId = form.get("record") === "none" ? null : field(form, "memberId", 40);
-  if (memberId === "") redirect(`/staff/${encodeURIComponent(c.userId)}?refused=needs_member_link`);
+  // An id from the picker, or nothing was picked: anything else never reaches the database.
+  if (memberId !== null && !/^[0-9a-f-]{36}$/.test(memberId))
+    redirect(`/staff/${encodeURIComponent(c.userId)}?refused=needs_member_link`);
   await answer(
     c.userId,
     "granted",

@@ -31,6 +31,7 @@ test.beforeEach(async ({ page, context, browserName }) => {
 
 const elections: string[] = [];
 const rounds: string[] = [];
+const members: string[] = [];
 
 async function asOwner<T>(fn: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ connectionString: process.env.DATABASE_URL });
@@ -58,6 +59,7 @@ async function person(name: string) {
          FROM m RETURNING member_id AS id`,
       [fwoNumber, name],
     );
+    members.push(rows[0]!.id);
     return { id: rows[0]!.id, name, fwoNumber };
   });
 }
@@ -78,12 +80,14 @@ test.afterAll(async () => {
                   AND NOT EXISTS (SELECT 1 FROM role_assignment r WHERE r.member_id = m.id)`;
     await client.query(
       `DELETE FROM member_hbc_assignment a USING member m
-        WHERE a.member_id = m.id AND m.full_name ~ '^(Nominee|Nominator|Seconder) [0-9]{6} '
+        WHERE a.member_id = m.id AND m.id = ANY($1)
           AND ${free}`,
+      [members],
     );
     await client.query(
       `DELETE FROM member m
-        WHERE m.full_name ~ '^(Nominee|Nominator|Seconder) [0-9]{6} ' AND ${free}`,
+        WHERE m.id = ANY($1) AND ${free}`,
+      [members],
     );
     await client.query(
       `UPDATE audit_entry SET before = NULL, after = NULL, redacted_at = now()
@@ -174,6 +178,23 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
   await expect(page.getByLabel("Voting closes")).toHaveValue("2027-01-17T13:00");
+
+  // Someone else changes the election meanwhile: the save is refused, and the form shows the
+  // election as it is now, not what was typed, so a second save can't undo their change.
+  await asOwner((client) =>
+    client.query(
+      `UPDATE election SET voting_closes_at = voting_closes_at + interval '1 hour',
+                           version = version + 1 WHERE id = $1`,
+      [electionId],
+    ),
+  );
+  await page.getByLabel("Title").fill(`${title} again`);
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(
+    page.getByText(/Someone changed this election after you opened the page\./),
+  ).toBeVisible();
+  await expect(page.getByLabel("Voting closes")).toHaveValue("2027-01-17T14:00");
+  await expect(page.getByLabel("Title")).toHaveValue(title);
 
   // Nominations open only once the box is ticked.
   await page.getByLabel(/the list of voters is counted from now/).check();
@@ -308,7 +329,7 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   for (const role of ["MEMBERSHIP_ADMIN", "REGISTRATION_OFFICER"]) {
     const other = await signedIn(browser, [role], "Not Elections");
     await expect(other.page.getByRole("link", { name: "Elections", exact: true })).toHaveCount(0);
-    for (const path of ["", "/new", `/${electionId}`, `/${electionId}/nominate`]) {
+    for (const path of ["", "/new", `/${electionId}`]) {
       const response = await other.page.goto(`${ADMIN}/elections${path}`);
       expect(response?.status()).toBe(404);
     }

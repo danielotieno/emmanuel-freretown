@@ -35,10 +35,9 @@ describe("elections server actions (CLAUDE.md rules 1 and 2, #204)", () => {
 
   it("refuses the key to anyone but the committee before reading it (ADR 0004 §5)", () => {
     const body = source.slice(source.indexOf("export async function setKeyAction"));
-    expect(body.indexOf('mayDo(actor.grants, "keysAndBallots")')).toBeGreaterThan(0);
-    expect(body.indexOf('mayDo(actor.grants, "keysAndBallots")')).toBeLessThan(
-      body.indexOf("if (!publicKey)"),
-    );
+    const check = body.indexOf('mayDo(actor.grants, "keysAndBallots")');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(body.indexOf("readPublicKey("));
   });
 
   it("logs outcomes and counts, never search terms, names or the key (rule 2)", () => {
