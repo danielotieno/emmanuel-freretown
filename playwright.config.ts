@@ -65,7 +65,7 @@ export default defineConfig({
     },
   ],
   // A production build, so page weight is measured as members will receive it. CI builds it in an
-  // earlier step, while the browsers install, and sets E2E_PREBUILT (#196).
+  // earlier step and sets E2E_PREBUILT (#196).
   webServer: {
     command: `${process.env.E2E_PREBUILT ? "" : "pnpm build && "}pnpm start --port ${PORT}`,
     url: `http://localhost:${PORT}`,

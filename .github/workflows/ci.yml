@@ -56,21 +56,30 @@ jobs:
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Playwright's own image already holds the browsers and the system packages they need, so this
+    # job no longer installs them from the runner's Ubuntu mirror, which slowed to minutes a package
+    # on 3 and 4 December (#212). Pinned by tag and digest. The tag must match @playwright/test in
+    # pnpm-lock.yaml, which the first step after install checks: when Playwright is upgraded, set
+    # the new tag and its digest here (the digest is the Docker-Content-Digest header of
+    # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+    container:
+      image: &playwright-image mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
     services:
       postgres:
         # The registration journey (#16) stores registrations, so it needs a migrated database.
+        # The job runs in a container, so the database is reached by its service name.
         image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: ack_e2e
-        ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/ack_e2e
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/ack_e2e
+      PLAYWRIGHT_IMAGE: *playwright-image
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -79,22 +88,16 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The browsers are kept between runs, per Playwright version (#196); the system packages they
-      # need are installed every time, as the runner starts clean.
-      - name: Playwright version
-        id: playwright
-        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - name: Build the app while the browsers install
+      - name: The image matches the Playwright version in the lockfile
         run: |
-          pnpm build > build.log 2>&1 &
-          build=$!
-          pnpm exec playwright install --with-deps chromium webkit
-          wait "$build" || { cat build.log; exit 1; }
-          tail -n 25 build.log
+          version="$(pnpm exec playwright --version | awk '{print $2}')"
+          tag="${PLAYWRIGHT_IMAGE%%@*}"
+          if [ "$tag" != "mcr.microsoft.com/playwright:v${version}-noble" ]; then
+            echo "::error::The job runs in ${tag}, but the lockfile has Playwright ${version}. Set the e2e job's image to v${version}-noble and its digest."
+            exit 1
+          fi
+          echo "Playwright ${version} in ${tag}"
+      - run: pnpm build
       - name: Migrate the e2e database and connect the app as its login
         run: |
           pnpm db:migrate
