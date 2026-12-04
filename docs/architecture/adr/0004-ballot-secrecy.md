@@ -262,7 +262,7 @@ One week after the final result (the last re-run's; at a pilot, after the paper 
   - shuffling on close, taking the election row `FOR UPDATE` first;
   - the drift check extended to rewrite rules, publications, event triggers and the list of schemas;
   - the export;
-  - the offline tool (`tools/ballot-keys/`), generating the passphrase, with its own tag and its hash recorded in the committee's minutes. Its inlined HPKE code is built from `src/modules/elections`, or a unit test checks it is the same code and that the CSP's script hash matches;
+  - the offline tool (`tools/ballot-keys/`; split into #227 on 4 December 2026, so it can be tagged before keys are generated), generating the passphrase, with its own tag and its hash recorded in the committee's minutes. Its inlined HPKE code is built from `src/modules/elections`, or a unit test checks it is the same code and that the CSP's script hash matches;
   - entering online totals with a second committee member;
   - key destruction recorded;
   - `backup.yml`'s `--exclude-table-data=ballot_cast`;
