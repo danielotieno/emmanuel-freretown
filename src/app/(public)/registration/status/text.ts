@@ -31,6 +31,8 @@ export function statusText(locale: Locale) {
     memberTitle: m.status_member_title({}, o),
     contactTitle: m.status_contact_title({}, o),
     notFound: m.status_not_found({}, o),
+    foundBanner: m.status_found_banner({}, o),
+    notFoundBanner: m.status_not_found_banner({}, o),
     registerLink: m.status_register_link({}, o),
     nameLabel: m.status_name_label({}, o),
     hbcLabel: m.status_hbc_label({}, o),
