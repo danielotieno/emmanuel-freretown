@@ -626,52 +626,37 @@ async function electorateSize(db: DbOrTx, electionId: string): Promise<Electorat
 
 /**
  * The electorate as the committee sees it on the election's page: frozen once nominations
- * close; while they are open, who the freeze would take now (D22, D54, D71), from the same
- * function the freeze uses; nothing before. With it, which candidates are in it, so the
- * committee can see before closing what would refuse the close (invariant 6, EL007).
+ * close; while they are open, how many the freeze would take now (D22, D54, D71), from the same
+ * function the freeze uses, and which candidates are in it, so the committee sees before
+ * closing who would refuse the close (invariant 6, EL007); nothing before. After the freeze
+ * every accepted candidate is in it, so candidates aren't marked then.
  */
 async function electorateFor(
   db: DbOrTx,
   row: typeof election.$inferSelect,
-): Promise<{ electorate: ElectionDetail["electorate"]; eligibleCandidates: Set<string> }> {
-  if (row.status === "DRAFT") return { electorate: null, eligibleCandidates: new Set() };
-  if (row.status === "NOMINATIONS_OPEN") {
-    const [counts] = await safeQuery(() =>
-      db.execute<{ eligible: number; online: number }>(
-        sql`SELECT count(*)::int AS eligible,
-                   (count(*) FILTER (WHERE x.remote_allowed))::int AS online
-              FROM public.electorate_members(${row.id}::uuid) x`,
-      ),
-    ).then((r) => r.rows);
-    // One call of the function, joined to the election's candidates.
-    const { rows } = await safeQuery(() =>
-      db.execute<{ member_id: string }>(
-        sql`SELECT DISTINCT x.member_id
-              FROM public.electorate_members(${row.id}::uuid) x
-              JOIN public.candidate c ON c.member_id = x.member_id AND c.election_id = ${row.id}::uuid`,
-      ),
-    );
+): Promise<{ electorate: ElectionDetail["electorate"]; eligibleCandidates: Set<string> | null }> {
+  if (row.status === "DRAFT") return { electorate: null, eligibleCandidates: null };
+  if (row.status !== "NOMINATIONS_OPEN") {
     return {
-      electorate: { frozen: false, ...size(counts?.eligible ?? 0, counts?.online ?? 0) },
-      eligibleCandidates: new Set(rows.map((r) => r.member_id)),
+      electorate: { frozen: true, ...(await electorateSize(db, row.id)) },
+      eligibleCandidates: null,
     };
   }
-  const rows = await safeQuery(() =>
-    db
-      .select({ memberId: electorateEntry.memberId })
-      .from(electorateEntry)
-      .innerJoin(
-        candidate,
-        and(
-          eq(candidate.memberId, electorateEntry.memberId),
-          eq(candidate.electionId, electorateEntry.electionId),
-        ),
-      )
-      .where(eq(electorateEntry.electionId, row.id)),
+  // One call of the function gives the counts and the candidates in it.
+  const { rows } = await safeQuery(() =>
+    db.execute<{ eligible: number; online: number; candidates: string[] }>(
+      sql`SELECT count(*)::int AS eligible,
+                 (count(*) FILTER (WHERE x.remote_allowed))::int AS online,
+                 coalesce(array_agg(x.member_id::text) FILTER (WHERE x.member_id IN (
+                   SELECT c.member_id FROM public.candidate c
+                    WHERE c.election_id = ${row.id}::uuid)), '{}') AS candidates
+            FROM public.electorate_members(${row.id}::uuid) x`,
+    ),
   );
+  const counts = rows[0];
   return {
-    electorate: { frozen: true, ...(await electorateSize(db, row.id)) },
-    eligibleCandidates: new Set(rows.map((r) => r.memberId)),
+    electorate: { frozen: false, ...size(counts?.eligible ?? 0, counts?.online ?? 0) },
+    eligibleCandidates: new Set(counts?.candidates ?? []),
   };
 }
 
@@ -707,7 +692,7 @@ export interface ElectionDetail extends ElectionSummary {
       name: string | null;
       source: "PRE" | "FLOOR";
       status: (typeof candidate.$inferSelect)["status"];
-      /** In the electorate (or would be, while nominations are open); null while DRAFT. */
+      /** Would be in the electorate: only while nominations are open, null otherwise. */
       inElectorate: boolean | null;
     }[];
   }[];
@@ -794,7 +779,7 @@ export async function getElection(
           .filter((c) => c.positionId === p.id)
           .map(({ positionId: _, ...c }) => ({
             ...c,
-            inElectorate: electorate ? eligibleCandidates.has(c.memberId) : null,
+            inElectorate: eligibleCandidates ? eligibleCandidates.has(c.memberId) : null,
           })),
       })),
     },

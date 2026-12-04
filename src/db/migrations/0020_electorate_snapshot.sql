@@ -1,4 +1,4 @@
--- The electorate snapshot (#33): exactly as in docs/architecture/database-design.md §7.2 and §7.3.
+-- The electorate snapshot (#33): exactly as in docs/architecture/database-design.md §7.6.
 -- Who is eligible follows D22, D54 and D71; the snapshot is frozen when nominations close
 -- (invariant 5), and nominations can't close unless every accepted candidate is in it
 -- (invariant 6, EL007).
@@ -11,8 +11,8 @@
 --   D62): a declared membership never votes, and one declared later can't count;
 -- * PARISH: every such member, whatever their HBC.
 -- remote_allowed: the member has a personal phone (E1). Nothing before nominations open.
--- Runs with the caller's rights: the module reads it to show the committee who is eligible
--- before the freeze, and freeze_electorate() writes the snapshot from it.
+-- Runs with the caller's rights: the module reads it to show the committee how many are eligible,
+-- and which candidates, before the freeze; freeze_electorate() writes the snapshot from it.
 CREATE FUNCTION public.electorate_members(p_election_id uuid)
 RETURNS TABLE (member_id uuid, remote_allowed boolean)
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -73,8 +73,6 @@ CREATE TRIGGER election_freeze_electorate
 
 -- ---------------------------------------------------------------- privileges (§7.3)
 -- Read only: written by freeze_electorate(), removed by #121's job as the owner (D51).
-REVOKE ALL ON electorate_entry FROM app_runtime, readonly_ops;
---> statement-breakpoint
 GRANT SELECT ON electorate_entry TO app_runtime, readonly_ops;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION public.electorate_members(uuid), public.freeze_electorate() FROM PUBLIC;

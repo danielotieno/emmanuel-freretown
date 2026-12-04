@@ -725,7 +725,9 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
       const declaredLate = await aMember(tx);
       const leftDuringNominations = await aMember(tx);
       const otherHbcConfirmed = await aMember(tx, "Test Member", { hbc: "Zion Freretown" });
+      const confirmedDuringNominations = await aMember(tx);
       await roster(confirmed, "CONFIRMED");
+      await roster(confirmedDuringNominations, "DECLARED");
       await roster(declared, "DECLARED");
       await roster(declaredLate, "CONFIRMED", sql`now() + interval '1 hour'`);
       await roster(leftDuringNominations, "CONFIRMED", undefined, sql`now() + interval '1 hour'`);
@@ -740,10 +742,16 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
         }),
       );
       ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      // The leader's signed list comes back while nominations are open: the confirmation
+      // updates the declared period in place, so it still stands from before they opened (§7.6).
+      await tx.execute(sql`
+        UPDATE department_membership
+           SET state = 'CONFIRMED', confirmed_by_user_id = 'test-committee-32', confirmed_at = now()
+         WHERE member_id = ${confirmedDuringNominations} AND valid_to IS NULL`);
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
 
       expect([...(await electorate(tx, electionId)).keys()].sort()).toEqual(
-        [confirmed, leftDuringNominations, otherHbcConfirmed].sort(),
+        [confirmed, leftDuringNominations, otherHbcConfirmed, confirmedDuringNominations].sort(),
       );
     });
   });
@@ -834,6 +842,11 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
       const closed = ok(await getElection(tx, COMMITTEE, electionId)).election;
       expect(closed.electorate).toMatchObject({ frozen: true });
+      // Every accepted candidate is in it now (invariant 6): candidates aren't marked.
+      expect(closed.positions.flatMap((p) => p.candidates.map((c) => c.inElectorate))).toEqual([
+        null,
+        null,
+      ]);
     });
   });
 
@@ -859,6 +872,10 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
         sql`DELETE FROM electorate_entry WHERE election_id = ${electionId}`,
       ]) {
         expect(await sqlState(tx, () => tx.execute(statement))).toBe("42501");
+        await asOwner(tx, async () => {
+          await tx.execute(sql`SET LOCAL ROLE readonly_ops`);
+          expect(await sqlState(tx, () => tx.execute(statement))).toBe("42501");
+        });
       }
       expect(await electorate(tx, electionId)).toEqual(before);
     });

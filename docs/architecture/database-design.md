@@ -825,11 +825,72 @@ CREATE TABLE electorate_entry (
   CONSTRAINT electorate_entry_pkey PRIMARY KEY (election_id, member_id)
 );
 CREATE INDEX electorate_entry_member_idx ON electorate_entry (member_id);
+
+CREATE FUNCTION public.electorate_members(p_election_id uuid)
+RETURNS TABLE (member_id uuid, remote_allowed boolean)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT m.id, m.phone_e164 IS NOT NULL
+    FROM public.election e
+    JOIN public.member m
+      ON m.created_at < e.nominations_opened_at
+     AND m.status IN ('ACTIVE', 'INACTIVE')
+   WHERE e.id = p_election_id
+     AND e.nominations_opened_at IS NOT NULL
+     AND CASE e.scope_type
+           WHEN 'PARISH' THEN true
+           WHEN 'HBC' THEN EXISTS (
+             SELECT 1 FROM public.member_hbc_assignment a
+              WHERE a.member_id = m.id AND a.hbc_id = e.hbc_id
+                AND a.valid_from <= e.nominations_opened_at
+                AND (a.valid_to IS NULL OR a.valid_to > e.nominations_opened_at))
+           WHEN 'DEPARTMENT' THEN EXISTS (
+             SELECT 1 FROM public.department_membership d
+              WHERE d.member_id = m.id AND d.department_id = e.department_id
+                AND d.state = 'CONFIRMED'
+                AND d.valid_from <= e.nominations_opened_at
+                AND (d.valid_to IS NULL OR d.valid_to > e.nominations_opened_at))
+           ELSE false
+         END
+$$;
+
+-- ---------------------------------------------------------------- the freeze
+-- When an election moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement:
+-- writes electorate_entry from electorate_members(), then refuses (EL007), undoing the close,
+-- if an ACCEPTED candidate is not in it. election_guard has already refused a close while a
+-- nomination is undecided (EL004). The status moves one step forward only, so this runs once
+-- per election; app_runtime may only read electorate_entry, so the snapshot never changes after.
+CREATE FUNCTION public.freeze_electorate()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  INSERT INTO public.electorate_entry (election_id, member_id, remote_allowed)
+  SELECT NEW.id, x.member_id, x.remote_allowed FROM public.electorate_members(NEW.id) x;
+
+  IF EXISTS (SELECT 1 FROM public.candidate c
+              WHERE c.election_id = NEW.id AND c.status = 'ACCEPTED'
+                AND NOT EXISTS (SELECT 1 FROM public.electorate_entry ee
+                                 WHERE ee.election_id = NEW.id AND ee.member_id = c.member_id)) THEN
+    RAISE EXCEPTION 'every accepted candidate must be in the electorate' USING ERRCODE = 'EL007';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER election_freeze_electorate
+  AFTER UPDATE OF status ON public.election
+  FOR EACH ROW
+  WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')
+  EXECUTE FUNCTION public.freeze_electorate();
+
+-- ---------------------------------------------------------------- privileges (§7.3)
+-- Read only: written by freeze_electorate(), removed by #121's job as the owner (D51).
+GRANT SELECT ON electorate_entry TO app_runtime, readonly_ops;
+REVOKE ALL ON FUNCTION public.electorate_members(uuid), public.freeze_electorate() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readonly_ops;
 ```
 
 | Rule | Where |
 |---|---|
-| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee who is eligible while nominations are open |
+| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open. A confirmation (#171) updates the member's open DECLARED period in place (`state`, `confirmed_by_user_id`, `confirmed_at`) and never starts a new period: a period begun after nominations opened can't count, so a confirmation entered during nominations, as D62's list check is, would otherwise drop the member | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee how many are eligible, and which candidates, while nominations are open |
 | When the status moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement, the electorate is written from `electorate_members`; then, if an ACCEPTED candidate is not in it, the close is refused and undone (invariant 6, `EL007`). A candidate marked `DECEASED` or `TRANSFERRED_OUT` while nominations are open must be withdrawn first (D71) | `election_freeze_electorate`, an `AFTER UPDATE OF status` trigger, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')`, running `freeze_electorate()` (`SECURITY DEFINER`) |
 | Written once: the status moves one step forward only, so the trigger fires once per election. Never changed after: `app_runtime` and `readonly_ops` may only read it. A member marked `DECEASED` or `TRANSFERRED_OUT` after the freeze stays in it (D71); #34 and #35 refuse their vote | Grants below |
 | The close's audit entry records the electorate's size: eligible, online (`remote_allowed`) and manual counts, never who | Elections module, `advanceElection` |
@@ -841,4 +902,4 @@ REVOKE ALL ON FUNCTION public.electorate_members(uuid), public.freeze_electorate
 GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readonly_ops;
 ```
 
-The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after, and marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries. Who is in it is not listed there: the printed list for the list check comes with #139 (D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.
+The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after. While nominations are open it also marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries; after the freeze every accepted candidate is in it (invariant 6). Who is in it is not listed there: the printed list for the list check comes with #139 (D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.
