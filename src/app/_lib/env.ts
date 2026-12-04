@@ -2,6 +2,7 @@ import "server-only";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { headers } from "next/headers";
 import { publicHostname } from "@/lib/hosts";
+import { readPublicKey } from "@/modules/elections";
 import { smsProviderFromEnv, type JobQueue, type SmsProvider } from "@/modules/notifications";
 import { isDeployed } from "./deployed";
 
@@ -78,4 +79,28 @@ export async function webOtpHost(): Promise<string | undefined> {
 export async function clientIp(): Promise<string> {
   const h = await headers();
   return h.get("cf-connecting-ip") ?? h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+}
+
+/**
+ * The election public keys pinned in this Worker's release (ADR 0004 §1): `ELECTION_PUBLIC_KEYS`,
+ * a var in `wrangler.jsonc` of the environment that runs the vote, never a secret or a dashboard
+ * setting, so the key is part of the tagged commit and of the deployed version. An object from
+ * election id to the key's 65 bytes in hex (or base64); `.dev.vars` may give it as JSON text.
+ * The key for `electionId`, or null when none is pinned or it isn't a P-256 key.
+ */
+export function pinnedElectionKey(
+  env: Record<string, unknown>,
+  electionId: string,
+): Uint8Array | null {
+  let pins = env.ELECTION_PUBLIC_KEYS;
+  if (typeof pins === "string") {
+    try {
+      pins = JSON.parse(pins);
+    } catch {
+      return null;
+    }
+  }
+  if (!pins || typeof pins !== "object" || !Object.hasOwn(pins, electionId)) return null;
+  const value = (pins as Record<string, unknown>)[electionId];
+  return typeof value === "string" ? readPublicKey(value) : null;
 }

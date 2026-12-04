@@ -1,0 +1,2 @@
+ALTER TABLE "phone_challenge" DROP CONSTRAINT "phone_challenge_purpose_check";--> statement-breakpoint
+ALTER TABLE "phone_challenge" ADD CONSTRAINT "phone_challenge_purpose_check" CHECK ("phone_challenge"."purpose" IN ('REGISTRATION','STATUS_CHECK','VOTE'));

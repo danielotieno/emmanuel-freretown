@@ -13,7 +13,7 @@ export const phoneChallenge = pgTable(
   {
     id: id(),
     phoneE164: text("phone_e164").notNull(),
-    purpose: text("purpose", { enum: ["REGISTRATION", "STATUS_CHECK"] }).notNull(),
+    purpose: text("purpose", { enum: ["REGISTRATION", "STATUS_CHECK", "VOTE"] }).notNull(),
     codeHash: text("code_hash").notNull(),
     attempts: integer("attempts").notNull().default(0),
     expiresAt: tz("expires_at").notNull(),
@@ -24,7 +24,10 @@ export const phoneChallenge = pgTable(
   },
   (t) => [
     check("phone_challenge_phone_e164_check", sql`${t.phoneE164} ~ ${PHONE_E164_PATTERN}`),
-    check("phone_challenge_purpose_check", sql`${t.purpose} IN ('REGISTRATION','STATUS_CHECK')`),
+    check(
+      "phone_challenge_purpose_check",
+      sql`${t.purpose} IN ('REGISTRATION','STATUS_CHECK','VOTE')`,
+    ),
     check("phone_challenge_attempts_check", sql`${t.attempts} BETWEEN 0 AND 5`),
     check("phone_challenge_token_check", sql`(${t.verifiedAt} IS NULL) = (${t.tokenHash} IS NULL)`),
     check(

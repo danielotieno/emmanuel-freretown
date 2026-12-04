@@ -162,6 +162,20 @@
       "when": 1796368487900,
       "tag": "0022_check_in_and_paper_tally_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796376373011,
+      "tag": "0023_vote_code_purpose",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796376379691,
+      "tag": "0024_online_vote_rules",
+      "breakpoints": true
     }
   ]
 }

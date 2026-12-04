@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { contentSecurityPolicy, usesTurnstile } from "./csp";
 
 describe("usesTurnstile", () => {
-  it.each(["/registration", "/registration/status"])("is true on %s", (path) => {
+  it.each(["/registration", "/registration/status", "/vote"])("is true on %s", (path) => {
     expect(usesTurnstile(path)).toBe(true);
   });
 
-  it.each(["/", "/vote", "/registrations", "/admin/registration", "/api/webhooks/sms-delivery"])(
+  it.each(["/", "/votes", "/registrations", "/admin/registration", "/api/webhooks/sms-delivery"])(
     "is false on %s",
     (path) => {
       expect(usesTurnstile(path)).toBe(false);
@@ -16,7 +16,15 @@ describe("usesTurnstile", () => {
   it("is true on the staff host's officer desk only (#18)", () => {
     expect(usesTurnstile("/desk", true)).toBe(true);
     expect(usesTurnstile("/desk/", true)).toBe(true);
-    for (const path of ["/", "/sign-in", "/enrol", "/desks", "/registration", "/admin/desk"]) {
+    for (const path of [
+      "/",
+      "/sign-in",
+      "/enrol",
+      "/desks",
+      "/registration",
+      "/vote",
+      "/admin/desk",
+    ]) {
       expect(usesTurnstile(path, true), path).toBe(false);
     }
     // The desk path means nothing on the public site.

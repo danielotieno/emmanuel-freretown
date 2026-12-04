@@ -18,7 +18,8 @@ export const OTP_MAX_ATTEMPTS = 5;
  */
 export const TOKEN_VALID_SECONDS = 15 * 60;
 
-export type OtpPurpose = "REGISTRATION" | "STATUS_CHECK";
+/** VOTE: one code per sitting on /vote (D57, #34), checked by `checkVoteSitting`. */
+export type OtpPurpose = "REGISTRATION" | "STATUS_CHECK" | "VOTE";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -399,4 +400,36 @@ export async function checkDeskSms(
   if (!human) return { ok: false, reason: "turnstile" };
   const limits = await checkStaffSmsLimits(db, request, deps.rateLimitSecret);
   return limits.allowed ? { ok: true } : { ok: false, reason: limits.reason };
+}
+
+/**
+ * For /vote (D57, #34): one phone code per sitting. True while the VOTE token the code bought is
+ * valid for this phone: within 15 minutes of the code being verified, as any token. Unlike the
+ * other redemptions it spends nothing, so the member can vote in each open election in turn
+ * with the one code; once the sitting is over they ask for a new code. Call it in the
+ * transaction that reads the member's elections or records their vote.
+ */
+export async function checkVoteSitting(
+  tx: DbOrTx,
+  sitting: { token: string; phoneE164: string },
+  otpSecret: string,
+): Promise<boolean> {
+  if (!sitting.token || sitting.token.length > 128) return false;
+  const hash = await tokenHash(otpSecret, sitting.token);
+  const rows = await safeQuery(() =>
+    tx
+      .select({ id: phoneChallenge.id })
+      .from(phoneChallenge)
+      .where(
+        and(
+          eq(phoneChallenge.tokenHash, hash),
+          eq(phoneChallenge.phoneE164, sitting.phoneE164),
+          eq(phoneChallenge.purpose, "VOTE"),
+          isNull(phoneChallenge.consumedAt),
+          sql`${phoneChallenge.verifiedAt} > now() - make_interval(secs => ${TOKEN_VALID_SECONDS})`,
+        ),
+      )
+      .limit(1),
+  );
+  return rows.length === 1;
 }
