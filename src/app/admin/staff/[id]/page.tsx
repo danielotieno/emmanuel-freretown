@@ -14,6 +14,7 @@ import {
   revokeSessionsAction,
 } from "../actions";
 import { DONE_MESSAGES, REFUSAL_MESSAGES } from "../messages";
+import { GrantCommitteeForm } from "./grant-committee-form";
 import { ResetPasswordForm } from "./reset-password-form";
 import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
@@ -97,8 +98,8 @@ export default async function StaffAccountPage({
                   {ROLE_NAMES[role]}
                   {!held && <span> · Not held</span>}
                 </span>
-                {/* Election Committee Member is granted with a member link (D62), from the
-                    elections pages; here it can only be revoked. */}
+                {/* Election Committee Member is granted with a member link (D62), below the
+                    list, and never to yourself (D59). */}
                 {(!held || !own) && (held || role !== "ELECTION_COMMITTEE_MEMBER") && (
                   <form action={held ? revokeRoleAction : grantRoleAction}>
                     <input type="hidden" name="userId" value={account.id} />
@@ -116,6 +117,23 @@ export default async function StaffAccountPage({
             );
           })}
         </ul>
+        {!account.roles.includes("ELECTION_COMMITTEE_MEMBER") &&
+          (own ? (
+            <p className="mt-3 text-small text-ink-muted">
+              Another Super Administrator grants you Election Committee Member: nobody grants it to
+              themselves.
+            </p>
+          ) : (
+            <div className="in-card mt-3 rounded-2xl border border-line bg-paper text-card">
+              <Confirm summary="Grant Election Committee Member">
+                <p>
+                  A committee member can&rsquo;t be a candidate, so the grant names their own member
+                  record, or says they have none.
+                </p>
+                <GrantCommitteeForm userId={account.id} />
+              </Confirm>
+            </div>
+          ))}
       </section>
 
       <section aria-labelledby="access-heading" className="mt-12">

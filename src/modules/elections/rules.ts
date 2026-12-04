@@ -94,6 +94,28 @@ export function isP256PublicKey(key: Uint8Array): boolean {
 }
 
 /**
+ * A public key as pasted into the portal: the 65 bytes in hex (130 digits; spaces, colons and
+ * line breaks don't matter) or in base64, either alphabet. Null unless it is a P-256 point.
+ */
+export function readPublicKey(input: string): Uint8Array | null {
+  const text = input.replace(/[\s:]+/g, "");
+  let bytes: Uint8Array;
+  if (/^[0-9a-fA-F]{130}$/.test(text)) {
+    bytes = Uint8Array.from(text.match(/../g)!, (pair) => parseInt(pair, 16));
+  } else if (/^[A-Za-z0-9+/_-]{87}=?$/.test(text)) {
+    try {
+      const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/").replace(/=$/, ""));
+      bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+  return isP256PublicKey(bytes) ? bytes : null;
+}
+
+/**
  * A fingerprint as the portal shows it and the keyholders' tool does: the first 16 bytes of the
  * key's SHA-256, in hex, in groups of four characters (ADR 0004 §1).
  */

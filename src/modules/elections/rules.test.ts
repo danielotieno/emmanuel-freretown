@@ -12,6 +12,7 @@ import {
   nextStatus,
   POSITION_TEMPLATES,
   readFingerprint,
+  readPublicKey,
   type ElectionWork,
 } from "./rules";
 
@@ -126,5 +127,31 @@ describe("public keys and fingerprints (ADR 0004 §1)", () => {
     expect(readFingerprint(fingerprint.toUpperCase())).toBe(fingerprint.replace(/ /g, ""));
     expect(readFingerprint("abcd")).toBeNull();
     expect(readFingerprint("g".repeat(32))).toBeNull();
+  });
+});
+
+describe("readPublicKey (ADR 0004 §1, #204)", () => {
+  const key = Uint8Array.from([4, ...Array.from({ length: 64 }, (_, i) => i + 1)]);
+  const hex = [...key].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const base64 = btoa(String.fromCharCode(...key));
+
+  it("reads the 65 bytes from hex, whatever the case, spaces, colons or line breaks", () => {
+    expect(readPublicKey(hex)).toEqual(key);
+    expect(readPublicKey(hex.toUpperCase().replace(/(.{8})/g, "$1 \n"))).toEqual(key);
+    expect(readPublicKey(hex.replace(/(..)(?!$)/g, "$1:"))).toEqual(key);
+  });
+
+  it("reads them from base64, in either alphabet, padded or not", () => {
+    expect(readPublicKey(base64)).toEqual(key);
+    expect(readPublicKey(base64.replace(/=$/, ""))).toEqual(key);
+    expect(readPublicKey(base64.replace(/\+/g, "-").replace(/\//g, "_"))).toEqual(key);
+  });
+
+  it("refuses anything that isn't an uncompressed P-256 point", () => {
+    expect(readPublicKey("")).toBeNull();
+    expect(readPublicKey("not a key")).toBeNull();
+    expect(readPublicKey(hex.slice(2))).toBeNull();
+    expect(readPublicKey(`02${hex.slice(2)}`)).toBeNull();
+    expect(readPublicKey(`${hex}00`)).toBeNull();
   });
 });

@@ -9,8 +9,10 @@ export {
   confirmKeyFingerprint,
   createElection,
   createRound,
+  findMembers,
   getElection,
   listElections,
+  listRounds,
   nominate,
   setPublicKey,
   updateElection,
@@ -23,6 +25,7 @@ export {
   type ElectionResult,
   type ElectionSummary,
   type ElectorateSize,
+  type MemberChoice,
   type Nomination,
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
@@ -42,11 +45,13 @@ export {
 } from "./election-day";
 export {
   contestedPositions,
+  detailsEditable,
   ELECTION_STATUSES,
   formatFingerprint,
   mayDo,
   POSITION_TEMPLATES,
   readFingerprint,
+  readPublicKey,
   type ElectionScope,
   type ElectionStatus,
   type ElectionWork,

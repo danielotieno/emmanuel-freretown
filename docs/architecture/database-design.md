@@ -799,7 +799,7 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 
 | Work | Role |
 |---|---|
-| Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting | Election Committee Member or Super Administrator |
+| Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting; find a member to pick as candidate, nominator, seconder or a committee member's own record, by FWO number or name, never by phone and with no phone returned (#204; each search is recorded with its count, D31) | Election Committee Member or Super Administrator |
 | Enter the public key; record the fingerprint confirmation; count and export ballots; enter online totals (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
 | Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
 | Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |

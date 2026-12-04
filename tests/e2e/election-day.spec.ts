@@ -13,8 +13,8 @@ import {
 // Election day on the staff portal (#35, D38, D72): an Election Committee Member checks members
 // in at a pilot, and after voting closes one enters the paper totals and another confirms them.
 // A Super Administrator can't open any of it. Synthetic staff, members and election only, set
-// up and removed with the owner's credentials (the elections screens for setting one up are
-// #204's).
+// up and removed with the owner's credentials (the screens for setting one up have their own
+// journey, elections.spec.ts).
 //
 // Chromium only, like the other staff journeys: admin.localhost resolves in Chromium alone.
 
@@ -196,7 +196,7 @@ test("a committee member checks members in; two enter and confirm the paper tota
   await search("Nobody Of That Name");
   await expect(page.getByText(/No one in this election's list matches\./)).toBeVisible();
 
-  // Voting closes (the committee's own screens for it are #204's).
+  // Voting closes (the committee's own screens for it are covered in elections.spec.ts).
   await asOwner((client) =>
     client.query(`UPDATE election SET status = 'VOTING_CLOSED' WHERE id = $1`, [day.electionId]),
   );

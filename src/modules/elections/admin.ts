@@ -1,15 +1,18 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { safeQuery, SafeDatabaseError, type DbOrTx, type Transaction } from "../../db";
 import {
   candidate,
   election,
   electionRound,
   electorateEntry,
+  hbc,
   member,
+  memberHbcAssignment,
   position,
 } from "../../db/schema";
 import type { RoleGrant } from "../access";
 import * as audit from "../audit";
+import { readFwoNumber } from "../membership";
 import {
   checkTitle,
   detailsEditable,
@@ -733,6 +736,101 @@ function summary(row: typeof election.$inferSelect): ElectionSummary {
     fingerprint: row.publicKeyFingerprint ? formatFingerprint(row.publicKeyFingerprint) : null,
     keyConfirmed: row.keyConfirmedAt !== null,
     version: row.version,
+  };
+}
+
+/** Every round, newest first, for the list and for choosing one. A list: not recorded (D31). */
+export async function listRounds(
+  db: DbOrTx,
+  actor: ElectionActor,
+): Promise<ElectionResult<{ rounds: { id: string; title: string }[] }>> {
+  if (!mayDo(actor.grants, "administer")) return { ok: false, reason: "forbidden" };
+  const rounds = await safeQuery(() =>
+    db
+      .select({ id: electionRound.id, title: electionRound.title })
+      .from(electionRound)
+      .orderBy(sql`${electionRound.createdAt} DESC`, asc(electionRound.title)),
+  );
+  return { ok: true, rounds };
+}
+
+const MEMBER_SEARCH_LIMIT = 20;
+
+/** A member as the nomination and committee pickers show them: never a phone number. */
+export interface MemberChoice {
+  memberId: string;
+  fullName: string;
+  fwoNumber: string;
+  hbcName: string;
+}
+
+/**
+ * Finds members to pick as a candidate, nominator or seconder, or as the member record of a new
+ * Election Committee Member (D62): by FWO number (leading zeros don't count, D61) or part of
+ * the name. Never by phone, and no phone is returned. Whether the member may stand is the
+ * database's to refuse (§7.2). Records `member.search` with the number of results, never the
+ * terms (D31); the terms must never reach a URL or a log (rule 2).
+ */
+export async function findMembers(
+  db: DbOrTx,
+  actor: ElectionActor,
+  input: { query: string },
+): Promise<ElectionResult<{ members: MemberChoice[]; total: number }>> {
+  if (!mayDo(actor.grants, "administer")) return { ok: false, reason: "forbidden" };
+  const query = input.query.trim().replace(/\s+/g, " ");
+  const digitsOnly = /^[0-9]+$/.test(query);
+  const length = [...query].length;
+  if (length < (digitsOnly ? 1 : 2) || length > 120) return { ok: false, reason: "invalid" };
+
+  const matches: SQL[] = [];
+  const fwoNumber = readFwoNumber(query);
+  if (fwoNumber !== null) matches.push(eq(member.fwoNumber, fwoNumber));
+  if (/\p{L}/u.test(query)) {
+    const escaped = query.replace(/[\\%_]/g, (c) => `\\${c}`);
+    matches.push(ilike(member.fullName, `%${escaped}%`));
+  }
+  // A record whose name D45 has removed can't be picked.
+  const where = and(isNotNull(member.fullName), matches.length ? or(...matches) : sql`false`);
+  const openPeriod = and(
+    eq(memberHbcAssignment.memberId, member.id),
+    isNull(memberHbcAssignment.validTo),
+  );
+  const [rows, [totals]] = await Promise.all([
+    safeQuery(() =>
+      db
+        .select({
+          memberId: member.id,
+          fullName: member.fullName,
+          fwoNumber: member.fwoNumber,
+          hbcName: hbc.name,
+        })
+        .from(member)
+        .innerJoin(memberHbcAssignment, openPeriod)
+        .innerJoin(hbc, eq(hbc.id, memberHbcAssignment.hbcId))
+        .where(where)
+        .orderBy(asc(member.fullName), asc(member.id))
+        .limit(MEMBER_SEARCH_LIMIT),
+    ),
+    safeQuery(() =>
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(member)
+        .innerJoin(memberHbcAssignment, openPeriod)
+        .where(where),
+    ),
+  ]);
+  const total = totals?.n ?? 0;
+  await audit.recordAccess(db, {
+    actor: staff(actor),
+    kind: "search",
+    entityType: "member",
+    results: total,
+    requestId: actor.requestId,
+  });
+  return {
+    ok: true,
+    total,
+    members: rows.map((r) => ({ ...r, fullName: r.fullName ?? "" })),
   };
 }
 
