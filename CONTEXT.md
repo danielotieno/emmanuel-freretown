@@ -53,7 +53,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 
 | Term | Meaning |
 |---|---|
-| **Election** | One contest for one HBC, department or the parish. HBC elections are for that HBC's members, department elections for that department's confirmed roster, the parish (PCC) election for every approved, active member (D54) |
+| **Election** | One contest for one HBC, department or the parish. HBC elections are for that HBC's members, department elections for that department's confirmed roster, the parish (PCC) election for every approved, active member (D54). "Active" here means `ACTIVE` or `INACTIVE`: not deceased or transferred out (D71) |
 | **Election round** | The HBC, department and PCC elections of one cycle, e.g. the January 2027 elections. Candidacy is limited per round (D56). A pilot belongs to no round |
 | **Position** | A seat being filled, e.g. Chairperson. HBC elections fill Chairperson, Vice Chairperson, Secretary, Assistant Secretary, Treasurer; department elections Chairperson, Vice Chairperson, Secretary, Treasurer; the PCC election Parish Secretary, Parish Treasurer, People's Warden (D55) |
 | **Candidate** | A member nominated for one position. One candidacy at a time per election round; free to stand again after losing or withdrawing, not after being elected (D56) |
