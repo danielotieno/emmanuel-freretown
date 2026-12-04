@@ -1,7 +1,13 @@
 import { and, asc, count, eq, gt, isNull, ne } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
-import { isUniqueViolation, safeQuery, type DbOrTx, type Transaction } from "../../db";
+import {
+  isUniqueViolation,
+  safeQuery,
+  SafeDatabaseError,
+  type DbOrTx,
+  type Transaction,
+} from "../../db";
 import { roleAssignment } from "../../db/schema/access";
 import {
   account,
@@ -11,7 +17,7 @@ import {
 } from "../../db/schema/auth";
 import * as audit from "../audit";
 import { randomString } from "./random";
-import { STAFF_ROLES, type StaffRole } from "./roles";
+import { PLAIN_ROLES, STAFF_ROLES, type PlainRole, type StaffRole } from "./roles";
 
 /**
  * Staff account management by Super Administrators (FR-10, #91): create a staff user with a
@@ -44,7 +50,11 @@ export type StaffChangeRefusal =
   /** Super Administrators don't change their own account here (D59). */
   | "self"
   /** The only active Super Administrator keeps the role (D59). */
-  | "last_super_admin";
+  | "last_super_admin"
+  /** Election Committee Member is granted only with a member link (D62). */
+  | "needs_member_link"
+  /** The member has a live candidacy, and a committee member can't be a candidate (D62). */
+  | "candidate";
 
 export type StaffChangeResult = { ok: true } | { ok: false; reason: StaffChangeRefusal };
 
@@ -89,11 +99,12 @@ export function temporaryPassword(): string {
 export function checkNewStaffUser(
   input: NewStaffUser,
 ):
-  | { ok: true; value: { name: string; email: string; roles: StaffRole[] } }
+  | { ok: true; value: { name: string; email: string; roles: PlainRole[] } }
   | { ok: false; errors: Partial<Record<keyof NewStaffUser, StaffInputError>> } {
   const name = input.name.normalize("NFC").trim().replace(/\s+/g, " ");
   const email = input.email.trim().toLowerCase();
-  const roles = STAFF_ROLES.filter((r) => input.roles.includes(r));
+  // Election Committee Member needs a member link (D62), so it is never granted at creation.
+  const roles = PLAIN_ROLES.filter((r) => input.roles.includes(r));
   const errors: Partial<Record<keyof NewStaffUser, StaffInputError>> = {};
   if (!name) errors.name = "required";
   else if (/[\p{Cc}\p{Cf}]/u.test(name)) errors.name = "invalid";
@@ -284,11 +295,15 @@ export async function endSessions(tx: Transaction, userId: string, keep?: string
   return ended.length;
 }
 
-/** Grants a role, GLOBAL. Refused as unchanged if they hold it already. */
+/**
+ * Grants a role, GLOBAL. Refused as unchanged if they hold it already. Election Committee
+ * Member is refused here (`needs_member_link`): it is granted with `grantElectionCommitteeMember`.
+ */
 export async function grantRole(
   db: DbOrTx,
   c: Change & { role: StaffRole },
 ): Promise<StaffChangeResult> {
+  if (c.role === "ELECTION_COMMITTEE_MEMBER") return { ok: false, reason: "needs_member_link" };
   try {
     return await change(db, c, (tx) => insertGrant(tx, c.userId, c.role, c.actor, c.requestId), {
       // Granting yourself a role is allowed: a Super Administrator may also staff the desk.
@@ -297,6 +312,57 @@ export async function grantRole(
   } catch (error) {
     // role_assignment_active_uq: one active grant per user, role and scope.
     if (isUniqueViolation(error)) return { ok: false, reason: "unchanged" };
+    throw error;
+  }
+}
+
+/**
+ * Grants Election Committee Member (D62), naming the person's member record (`memberId`) or
+ * recording that they have none (`memberId: null`). The database then refuses a candidacy for
+ * that member while the grant is active, and refuses the grant to a member with a nominated,
+ * accepted or tied candidacy (`candidate`). Refused as unchanged if they hold the role already.
+ */
+export async function grantElectionCommitteeMember(
+  db: DbOrTx,
+  c: Change & { memberId: string | null },
+): Promise<StaffChangeResult> {
+  try {
+    return await change(
+      db,
+      c,
+      async (tx) => {
+        await safeQuery(() =>
+          tx.insert(roleAssignment).values({
+            userId: c.userId,
+            role: "ELECTION_COMMITTEE_MEMBER",
+            grantedByUserId: c.actor.userId,
+            memberId: c.memberId,
+            noMemberRecord: c.memberId === null,
+          }),
+        );
+        await audit.write(
+          tx,
+          entry(c, "grant_role", {
+            after: {
+              role: "ELECTION_COMMITTEE_MEMBER",
+              scope: "GLOBAL",
+              memberId: c.memberId,
+            },
+          }),
+        );
+      },
+      // Never to yourself (D59): a Super Administrator granting themselves this role would
+      // reach the key and ballots ADR 0004 §5 keeps from the technical lead.
+    );
+  } catch (error) {
+    if (isUniqueViolation(error)) return { ok: false, reason: "unchanged" };
+    // role_assignment_guard (D62), or a member id that doesn't exist.
+    if (error instanceof SafeDatabaseError && error.sqlState === "EL002") {
+      return { ok: false, reason: "candidate" };
+    }
+    if (error instanceof SafeDatabaseError && error.sqlState === "23503") {
+      return { ok: false, reason: "not_found" };
+    }
     throw error;
   }
 }

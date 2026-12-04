@@ -189,8 +189,10 @@ export async function staffUser(
     await tx.execute(sql`INSERT INTO account (id, account_id, provider_id, user_id, password, updated_at)
                          VALUES (${`acct-${id}`}, ${id}, 'credential', ${id}, ${hash}, now())`);
     for (const role of roles) {
-      await tx.execute(sql`INSERT INTO role_assignment (user_id, role, granted_by_user_id)
-                           VALUES (${id}, ${role}, ${id})`);
+      // Election Committee Member names a member record or records there is none (D62).
+      const noMemberRecord = role === "ELECTION_COMMITTEE_MEMBER";
+      await tx.execute(sql`INSERT INTO role_assignment (user_id, role, granted_by_user_id, no_member_record)
+                           VALUES (${id}, ${role}, ${id}, ${noMemberRecord})`);
     }
   });
   return { email, id };

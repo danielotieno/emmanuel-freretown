@@ -118,6 +118,7 @@ A change is done when:
 | `pnpm db:app-login` | Create or rotate the app's login (`ack_app`, member of `app_runtime`); the app never connects as the owner |
 | `pnpm staff:bootstrap --email x --name y` | Create the first Super Administrator with owner credentials; asks for the password, refuses if one exists (`environments.md` §8) |
 | `pnpm testing:remove-registration --reference REG-XXXXX` | Remove one test registration, and any member approved from it, with owner credentials (D66, `environments.md` §9). Never for a real member's record |
+| `pnpm testing:seed-elections` | Seed two synthetic demo pilot elections (Jerusalem, Zion Freretown) ready for the committee's key, with owner credentials; `--opens`/`--closes` set the window, `--remove` takes them out again. Refuses a database that looks like production; never run it there |
 | `pnpm db:backup-login` / `pnpm db:drift` | Read-only backup login (`ack_backup`) / compare a live schema with the migrations (`DRIFT_EXPECTED_URL`, `DRIFT_ACTUAL_URL`) |
 | `pnpm preview` / `pnpm smoke:worker` | Run the built Worker locally in workerd / smoke-test it (after an OpenNext build). The smoke test also fires the daily cron, so `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` must point at a migrated database as the app's login |
 | `pnpm deploy:staging` / `pnpm deploy:production` | Build and deploy to a named Cloudflare environment by hand. Normally the Deploy workflow does it, building first and migrating before the upload (see ADR 0002 amendment) |

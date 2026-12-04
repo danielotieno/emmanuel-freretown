@@ -4,6 +4,7 @@
  */
 export {
   createStaffUser,
+  grantElectionCommitteeMember,
   grantRole,
   listStaff,
   resetPassword,

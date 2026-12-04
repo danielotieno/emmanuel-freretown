@@ -120,6 +120,20 @@
       "when": 1795854928981,
       "tag": "0016_fwo_check_no_leading_zeros",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796326496934,
+      "tag": "0017_elections",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796326506564,
+      "tag": "0018_elections_rules",
+      "breakpoints": true
     }
   ]
 }

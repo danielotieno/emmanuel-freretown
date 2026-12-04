@@ -458,6 +458,42 @@ describe("privilege coverage", () => {
     "staff_rate_limit",
   ]);
   const CREDENTIALS = new Set(["account", "session", "verification", "two_factor"]);
+  // ADR 0004 §2: neither the application nor readonly_ops can read or write ballots. The cast
+  // box is written only through cast_ballot(), and ballots read only through count_ballots()
+  // and export_ballots(). The deliberate exception to readonly_ops reading every table.
+  const BALLOTS = new Set(["ballot", "ballot_cast"]);
+
+  async function runtimeUpdateColumns(table: string): Promise<string[]> {
+    const { rows } = await db.query<{ column: string }>(
+      `SELECT a.attname AS column
+         FROM pg_attribute a
+        WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
+          AND has_column_privilege('app_runtime', a.attrelid, a.attnum, 'UPDATE')
+        ORDER BY 1`,
+      [`public.${table}`],
+    );
+    return rows.map((r) => r.column);
+  }
+
+  it("lets app_runtime change only the election columns its work changes (#32)", async () => {
+    // Not the transition times or ballots_shuffled_at: election_guard and shuffle_ballots()
+    // set those. Not round, scope or creator: they never change.
+    expect(await runtimeUpdateColumns("election")).toEqual([
+      "key_confirmed_at",
+      "key_confirmed_by_user_id",
+      "online_voting",
+      "public_key",
+      "status",
+      "title",
+      "updated_at",
+      "version",
+      "voting_closes_at",
+      "voting_opens_at",
+    ]);
+    expect(await runtimeUpdateColumns("candidate")).toEqual(["status", "updated_at", "version"]);
+    expect(await runtimeUpdateColumns("position")).toEqual([]);
+    expect(await runtimeUpdateColumns("office_holder")).toEqual([]);
+  });
 
   it("lets app_runtime change only the member columns its work changes (D45, #26)", async () => {
     const { rows } = await db.query<{ column: string }>(`
@@ -496,7 +532,10 @@ describe("privilege coverage", () => {
        ORDER BY 1`);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect({ table: row.table, select: row.select }).toEqual({ table: row.table, select: true });
+      expect({ table: row.table, select: row.select }).toEqual({
+        table: row.table,
+        select: !BALLOTS.has(row.table),
+      });
       expect({ table: row.table, update: row.update }).toEqual({
         table: row.table,
         update: RUNTIME_UPDATE.has(row.table),
@@ -507,7 +546,7 @@ describe("privilege coverage", () => {
       });
       expect({ table: row.table, ops: row.ops_select }).toEqual({
         table: row.table,
-        ops: !CREDENTIALS.has(row.table),
+        ops: !CREDENTIALS.has(row.table) && !BALLOTS.has(row.table),
       });
     }
   });

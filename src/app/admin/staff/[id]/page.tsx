@@ -97,7 +97,9 @@ export default async function StaffAccountPage({
                   {ROLE_NAMES[role]}
                   {!held && <span> · Not held</span>}
                 </span>
-                {(!held || !own) && (
+                {/* Election Committee Member is granted with a member link (D62), from the
+                    elections pages; here it can only be revoked. */}
+                {(!held || !own) && (held || role !== "ELECTION_COMMITTEE_MEMBER") && (
                   <form action={held ? revokeRoleAction : grantRoleAction}>
                     <input type="hidden" name="userId" value={account.id} />
                     <input type="hidden" name="role" value={role} />

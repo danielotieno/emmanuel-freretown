@@ -305,6 +305,7 @@ Resolved: Q13 → D45, Q1 → D11, Q2 → D12, Q3 → D13 / BR-14, Q4 → D14, Q
 | Q17 | Members who decline storage outside Kenya (BR-15) stay on paper. How do they get into an election's electorate (D18)? | Committee |
 | Q27 | What must the pilot show for online voting to be used officially in January: for example, electronic and paper results agree, no member voted twice, and OTP worked for most voters? Needed before 13 December. | Committee |
 | Q29 | Who receives a complaint about an election result (D53), who records it as open in the system, and by when, so the automatic removal (D51, D52) is held in time? For example, a complaint made in person on day 5 must be recorded before the next day's removal job. Needed before the pilot's result (D37). | Committee |
+| Q33 | Who may nominate and second a candidate: any approved member, only a member of that election's electorate, or someone else? May one member nominate for several positions? The system records a nominator and a seconder as member records and checks nothing more until this is answered (#32). Needed before nominations open for the pilot. | Committee |
 
 ## 12. Sizing notes
 
