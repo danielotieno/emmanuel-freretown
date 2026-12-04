@@ -148,6 +148,20 @@
       "when": 1796365489561,
       "tag": "0020_electorate_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796368487282,
+      "tag": "0021_check_in_and_paper_tally",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796368487900,
+      "tag": "0022_check_in_and_paper_tally_rules",
+      "breakpoints": true
     }
   ]
 }

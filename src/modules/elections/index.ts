@@ -27,6 +27,20 @@ export {
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
 export {
+  checkIn,
+  confirmPaperTally,
+  enterPaperTally,
+  findVoters,
+  getElectionDay,
+  getPaperTally,
+  listElectionDay,
+  type ElectionDaySummary,
+  type PaperTallyPosition,
+  type PaperTotals,
+  type Turnout,
+  type Voter,
+} from "./election-day";
+export {
   contestedPositions,
   ELECTION_STATUSES,
   formatFingerprint,

@@ -68,6 +68,11 @@ export const ELECTION_WORK = {
    * Committee Member only. ADR 0004 §5 keeps the technical lead, a Super Administrator, out.
    */
   keysAndBallots: "ELECTION_COMMITTEE_MEMBER",
+  /**
+   * Election day: checking members in, and entering and confirming paper totals. Election
+   * Committee Member only; there is no separate officer role (D72).
+   */
+  electionDay: "ELECTION_COMMITTEE_MEMBER",
 } as const satisfies Record<string, RoleRequirement>;
 export type ElectionWork = keyof typeof ELECTION_WORK;
 

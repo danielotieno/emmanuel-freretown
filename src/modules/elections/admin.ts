@@ -67,7 +67,23 @@ export type ElectionRefusal =
   /** Voting needs its window, and online voting a confirmed key. */
   | "not_ready"
   /** Transitions after voting closes come with the results (#36). */
-  | "not_yet";
+  | "not_yet"
+  /** The member's record is no longer ACTIVE or INACTIVE (D71, EL008). */
+  | "cannot_vote"
+  /** The member voted online in this election, so gets no paper ballot (official elections). */
+  | "already_voted_online"
+  /** The member is already checked in for this election. */
+  | "already_checked_in"
+  /** An unopposed position has no tally (E3). */
+  | "unopposed"
+  /** The totals don't name exactly the position's accepted candidates. */
+  | "incomplete"
+  /** No paper totals are entered for the position yet. */
+  | "nothing_entered"
+  /** The paper totals are confirmed, so final. */
+  | "confirmed"
+  /** Whoever entered the paper totals can't confirm them (D72). */
+  | "same_officer";
 
 /** D56: the member already stands elsewhere in the round, and where. */
 export interface AlreadyStanding {
@@ -80,7 +96,7 @@ export interface AlreadyStanding {
 export type ElectionResult<T extends object = object> =
   ({ ok: true } & T) | { ok: false; reason: ElectionRefusal };
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly reason: ElectionRefusal) {
     super(reason);
   }
@@ -102,6 +118,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "nominations_pending";
     case "EL007":
       return "candidate_not_eligible";
+    case "EL008":
+      return "cannot_vote";
     case "EL005":
     case "EL006":
       return "wrong_status";
@@ -114,7 +132,7 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
   }
 }
 
-async function run<T extends object>(
+export async function run<T extends object>(
   db: DbOrTx,
   actor: ElectionActor,
   work: ElectionWork,
@@ -132,12 +150,12 @@ async function run<T extends object>(
   }
 }
 
-function staff(actor: ElectionActor): audit.StaffActor {
+export function staff(actor: ElectionActor): audit.StaffActor {
   return { type: "STAFF", userId: actor.userId };
 }
 
 /** Locks an election at the version the actor saw, or refuses. */
-async function lockElection(tx: Transaction, electionId: string, version?: number) {
+export async function lockElection(tx: Transaction, electionId: string, version?: number) {
   if (!UUID.test(electionId)) throw new Refused("not_found");
   const [row] = await safeQuery(() =>
     tx.select().from(election).where(eq(election.id, electionId)).for("no key update"),
