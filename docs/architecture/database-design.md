@@ -800,6 +800,7 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 |---|---|
 | Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting | Election Committee Member or Super Administrator |
 | Enter the public key; record the fingerprint confirmation; count and export ballots; enter online totals (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
+| Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
 | Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |
 
 A Super Administrator does not satisfy Election Committee Member, unlike Membership Administrator.
@@ -808,7 +809,7 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 
 - **`voter_participation` (#34, #35):** `election_id`, `member_id`, `channel` (`ONLINE`/`MANUAL`), `recorded_by_user_id` (MANUAL only), `voted_at`. `UNIQUE (election_id, member_id)` (invariant 2); foreign key to `electorate_entry`. A vote or check-in is refused for a member whose record is not `ACTIVE` or `INACTIVE` at that moment, though they stay in the electorate (D71).
 - **`pilot_paper_checkin` (#35, D38):** `(election_id, member_id)` primary key, `recorded_by_user_id`, `checked_in_at`. Only for a pilot election and a member whose participation is ONLINE. So a pilot's paper ballot after an online vote is recorded without weakening `voter_participation`'s one row per member for official elections.
-- **`paper_tally` and `online_tally` (#35, #36):** per position and candidate (or abstain), `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`.
+- **`paper_tally` and `online_tally` (#35, #36):** per position and candidate, abstain or, for `paper_tally` only, spoilt (D72), `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`.
 - **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
 - **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
 - **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51). #36 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again.

@@ -45,7 +45,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Registration Officer** | Captures assisted registrations; cannot approve |
 | **Membership Administrator** | Reviews and approves registrations; edits member records. Cannot approve a registration they captured |
 | **Super Administrator** | Manages staff accounts and roles. Not the Secretary or a Warden |
-| **Election Committee Member** | Release 2. Prints department and HBC lists for the leader or chairperson to sign, and enters roster confirmations and list checks (D62). Never a candidate in any election: the role is granted with the person's member record, or a note that they have none, so the system can refuse their candidacy. Handles the election's public key and ballots; a Super Administrator does not (ADR 0004 §5). HBC chairpersons, department leaders, Patrons and Matrons have no account |
+| **Election Committee Member** | Release 2. Prints department and HBC lists for the leader or chairperson to sign, and enters roster confirmations and list checks (D62). On election day, checks members in and enters or confirms paper totals (D72). Never a candidate in any election: the role is granted with the person's member record, or a note that they have none, so the system can refuse their candidacy. Handles the election's public key and ballots; a Super Administrator does not (ADR 0004 §5). HBC chairpersons, department leaders, Patrons and Matrons have no account |
 | **Chairperson for all HBCs** | One person over every HBC. Checks and signs an HBC's list when that HBC's own chairperson is standing (D62). No account |
 | **Patron / Matron** | A department's Patron or Matron. Signs the department's list when its leader is standing (D62). No account |
 
@@ -68,6 +68,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Online vote** | Cast from the member's own phone with FWO + phone OTP |
 | **Manual vote** | Cast on paper on election day by a member without a personal phone, after an officer checks them in |
 | **Check-in** | An officer recording that a member is voting manually. Blocks any online vote in their name, and is refused if they already voted online. The officer is an Election Committee Member (D72), and only a member in the election's electorate can be checked in |
+| **Spoilt ballot** | A paper ballot the officers set aside at the count under the paper rules. It counts for no one; the paper tally records how many per position (D72) |
 | **Abstain** | Leaving a position blank while voting on others |
 | **Unopposed** | The only candidate for a position; elected without a vote |
 | **Re-run** | A new vote for one position between only the candidates tied for first place |
