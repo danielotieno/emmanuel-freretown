@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SPn6Bf1GTs0nvz+XRHXo0xn9YJRBCmtqTIk4dGQjJeU='; style-src 'sha256-82q81pM8tOGlYTpSn0brDLVvmCp5CDC/NfOlNI2GBmQ='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WOvhxVkL5G1TaK+v7Sinsevlz2kBSJVz107poHAaYPg='; style-src 'sha256-enXa1fotoOPkqgG2E98Mp3P3YGwaoycsFdPCug1rgOo='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Ballot keys · ACK Emmanuel Freretown</title>
@@ -46,8 +46,10 @@ td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-
 tfoot th { border-top: 2px solid var(--ink); }
 #printed-key { display: none; }
 @media print {
+  #passphrase-box, #check-box { display: none; }
   body[data-print=key] main > *:not(#printed-key) { display: none; }
-  body[data-print=key] #printed-key { display: block; font-size: 10pt; }
+  body[data-print=key] #printed-key { display: block; font-size: 10pt;
+    white-space: pre-wrap; word-break: break-all; }
   body[data-print=tally] main > *:not(#tally-sheet) { display: none; }
   body[data-print=tally] #tally-sheet .actions { display: none; }
   button { display: none; }
@@ -56,7 +58,7 @@ tfoot th { border-top: 2px solid var(--ink); }
 <body>
 <main>
   <h1>Ballot keys</h1>
-  <p class="muted">For the election committee's keyholders (ADR 0004 §3). This page works with the network off, and sends nothing anywhere: it can't. Use it in a fresh browser profile on a laptop whose files aren't synced to a cloud, and save every file straight to the USB stick.</p>
+  <p class="muted">For the election committee's keyholders (ADR 0004 §3). This page works with the network off. It doesn't use the network, and its security policy refuses any load or fetch. Use it in a fresh browser profile on a laptop whose files aren't synced to a cloud, and save every file straight to the USB stick.</p>
 
   <section class="step" aria-labelledby="make-title">
     <h2 id="make-title">Make an election's key pair</h2>
@@ -135,7 +137,8 @@ modules["hpke"] = (() => {
  * HPKE (RFC 9180), base mode, for one suite only: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and
  * AES-128-GCM (ADR 0004 §1). Written directly on WebCrypto, which workerd, Node and every
  * browser provide, so it needs no dependency and no WebAssembly. The offline tool (#227) inlines
- * this same code, unminified, so keep it short and plain.
+ * this same code, unminified, so keep it short and plain. Any change here changes the tool's file
+ * and its SHA-256, which then needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  *
  * Tested against RFC 9180's Appendix A.3.1 vectors and cross-checked against `@hpke/core`, a
  * dev dependency only (hpke.test.ts).
@@ -289,7 +292,9 @@ modules["online-ballot"] = (() => {
  * It is encrypted with HPKE (hpke.ts) to the election's public key, with the election's id (its
  * lowercase text) as `info`, so a ballot can't be moved to another election, and no `aad`. What
  * goes into the cast box is the encapsulated key (65 bytes) followed by the ciphertext and its
- * tag: 65 + 512 + 16 = 593 bytes for every ballot. The offline tool (#227) reads the same format.
+ * tag: 65 + 512 + 16 = 593 bytes for every ballot. The offline tool (#227) reads the same format
+ * and inlines this file: any change to it changes the tool's file and its SHA-256, which then
+ * needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  */
 const { HPKE_ENC_LENGTH, openBase, sealBase } = modules["hpke"];
 const BALLOT_FORMAT_VERSION = 1;
@@ -375,11 +380,15 @@ modules["ballot-export"] = (() => {
  *   the private key before opening anything
  * - `positions`: the ballot's positions in its order, the contested ones (E3), each with its
  *   accepted candidates, so the tally can name them
+ * - `onlineParticipation`: how many members voted online (D57), which the tool compares with
+ *   the ballots
  * - `ballots`: each shuffled ciphertext in base64, in stored order (`export_ballots`)
  *
  * It names candidates and holds ballots, so it lives only on the keyholders' USB stick and is
  * destroyed with the tally's outputs (ADR 0004 §7). This file is inlined, unminified, in
- * `tools/ballot-keys/index.html`: keep it plain, with no imports.
+ * `tools/ballot-keys/index.html`: keep it plain, with no imports. Any change to it changes the
+ * tool's file and its SHA-256, which then needs a new tool tag and new minutes
+ * (tools/ballot-keys/README.md).
  */
 const BALLOT_EXPORT_FORMAT = "ack-ballot-export/1";
 const EXPORT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -412,6 +421,7 @@ function writeBallotExport(data) {
             title: p.title,
             candidates: p.candidates.map((c) => ({ id: c.id, name: c.name })),
         })),
+        onlineParticipation: data.onlineParticipation,
         ballots: data.ballots.map(toBase64),
     }, null, 1);
 }
@@ -464,6 +474,11 @@ function readBallotExport(json) {
         }
         return position;
     });
+    const onlineParticipation = data.onlineParticipation;
+    if (typeof onlineParticipation !== "number" || !Number.isSafeInteger(onlineParticipation))
+        fail();
+    if (onlineParticipation < 0)
+        fail();
     if (!Array.isArray(data.ballots))
         fail();
     const ballots = data.ballots.map((b) => {
@@ -476,6 +491,7 @@ function readBallotExport(json) {
         title: text(data.title),
         publicKey,
         positions,
+        onlineParticipation,
         ballots,
     };
 }
@@ -499,13 +515,17 @@ modules["ballot-keys"] = (() => {
  * key in a passphrase-encrypted file, and counting the shuffled ballots with it. WebCrypto only,
  * no database: this runs on a committee member's laptop with the network off, never on the
  * server. Inlined, unminified, with hpke.ts, online-ballot.ts and ballot-export.ts, in
- * `tools/ballot-keys/index.html`.
+ * `tools/ballot-keys/index.html`. Any change to it changes the tool's file and its SHA-256, which
+ * then needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  */
 const { fromBase64, fromHex, toBase64, toHex } = modules["ballot-export"];
 const { decryptBallot } = modules["online-ballot"];
 const KEY_FILE_FORMAT = "ack-ballot-key/1";
 /** PBKDF2-SHA256 iterations for the key file (ADR 0004 §3). */
 const KEY_FILE_ITERATIONS = 600_000;
+/** The iterations a key file may name: a file outside them isn't one this tool made. */
+const MIN_ITERATIONS = 100_000;
+const MAX_ITERATIONS = 10_000_000;
 /** Words in a passphrase: six from the EFF long wordlist, about 77 bits. */
 const PASSPHRASE_WORDS = 6;
 const WORDLIST_SIZE = 7776;
@@ -589,7 +609,8 @@ async function openKeyFile(json, passphrase) {
         file = JSON.parse(json);
         if (file.format !== KEY_FILE_FORMAT || file.kdf.name !== "PBKDF2")
             throw new Error();
-        if (!Number.isInteger(file.kdf.iterations) || file.kdf.iterations < 100_000)
+        const iterations = file.kdf.iterations;
+        if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS)
             throw new Error();
         publicKey = fromHex(file.publicKey);
         salt = fromBase64(file.kdf.salt);
@@ -651,6 +672,7 @@ async function tallyBallots(recipient, data) {
         electionId: data.electionId,
         title: data.title,
         ballots: data.ballots.length,
+        onlineParticipation: data.onlineParticipation,
         counted: 0,
         duplicates: 0,
         failedToOpen: 0,
@@ -695,6 +717,9 @@ async function tallyBallots(recipient, data) {
 /** The red flags the committee must look at before declaring an online result (ADR 0004 §3). */
 function redFlags(tally) {
     const flags = [];
+    if (tally.ballots !== tally.onlineParticipation) {
+        flags.push(`${tally.ballots} ballot(s) in the export, but ${tally.onlineParticipation} member(s) voted online`);
+    }
     if (tally.duplicates > 0)
         flags.push(`${tally.duplicates} ballot(s) identical to another`);
     if (tally.failedToOpen > 0)
@@ -710,8 +735,9 @@ return { KEY_FILE_FORMAT, KEY_FILE_ITERATIONS, PASSPHRASE_WORDS, WORDLIST_SIZE, 
 modules["app"] = (() => {
 /**
  * The offline ballot key tool's page (ADR 0004 §3, #227). Inlined by build.ts into index.html
- * after the code it uses, which is the elections module's own, unminified. Nothing here sends
- * anything: the page's Content-Security-Policy is `default-src 'none'`, so it couldn't.
+ * after the code it uses, which is the elections module's own, unminified. Nothing here reaches
+ * the network, and the page's Content-Security-Policy, `default-src 'none'`, refuses any load or
+ * fetch. Any change to this file changes the tool's SHA-256: a new tool tag and new minutes.
  */
 const { readBallotExport } = modules["ballot-export"];
 const { makeKeyFile, makePassphrase, openKeyFile, redFlags, tallyBallots, } = modules["ballot-keys"];
@@ -746,6 +772,10 @@ function printOnly(part) {
     document.body.dataset.print = part;
     window.print();
 }
+// A later print from the browser's own menu prints the page, never what was asked for last.
+window.addEventListener("afterprint", () => {
+    delete document.body.dataset.print;
+});
 function busy(button, working, label) {
     button.disabled = working;
     button.textContent = label;
@@ -789,6 +819,8 @@ el("check").addEventListener("click", async (event) => {
     busy(button, true, "Checking…");
     try {
         await openKeyFile(keyFileText, el("check-passphrase").value);
+        // Checked: the words don't stay on the screen.
+        el("check-passphrase").value = "";
         say("check-result", "Correct: the written passphrase opens the key file.");
     }
     catch (error) {
@@ -827,8 +859,8 @@ function cell(row, text, header = false) {
 function renderTally(tally) {
     say("tally-title", tally.title);
     say("tally-election", tally.electionId);
-    say("tally-summary", `${tally.ballots} ballots in the export; ${tally.counted} counted. ` +
-        `Compare ${tally.ballots} with online participation on the staff portal before declaring anything.`);
+    say("tally-summary", `${tally.ballots} ballots in the export, ${tally.counted} counted; ` +
+        `${tally.onlineParticipation} members voted online, as the staff portal recorded.`);
     const flags = redFlags(tally);
     const flagList = el("tally-flags");
     flagList.replaceChildren(...flags.map((text) => {

@@ -6,7 +6,7 @@
  * exports of the files before it.
  *
  * The page's Content-Security-Policy is `default-src 'none'`, allowing its one script and one
- * style by their SHA-256: it can't load or send anything.
+ * style by their SHA-256: it can't load or fetch anything, and its code never tries.
  *
  *   pnpm tool:ballot-keys          rewrite index.html
  *
@@ -126,8 +126,10 @@ td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-
 tfoot th { border-top: 2px solid var(--ink); }
 #printed-key { display: none; }
 @media print {
+  #passphrase-box, #check-box { display: none; }
   body[data-print=key] main > *:not(#printed-key) { display: none; }
-  body[data-print=key] #printed-key { display: block; font-size: 10pt; }
+  body[data-print=key] #printed-key { display: block; font-size: 10pt;
+    white-space: pre-wrap; word-break: break-all; }
   body[data-print=tally] main > *:not(#tally-sheet) { display: none; }
   body[data-print=tally] #tally-sheet .actions { display: none; }
   button { display: none; }
@@ -137,7 +139,7 @@ tfoot th { border-top: 2px solid var(--ink); }
 const BODY = `
 <main>
   <h1>Ballot keys</h1>
-  <p class="muted">For the election committee's keyholders (ADR 0004 §3). This page works with the network off, and sends nothing anywhere: it can't. Use it in a fresh browser profile on a laptop whose files aren't synced to a cloud, and save every file straight to the USB stick.</p>
+  <p class="muted">For the election committee's keyholders (ADR 0004 §3). This page works with the network off. It doesn't use the network, and its security policy refuses any load or fetch. Use it in a fresh browser profile on a laptop whose files aren't synced to a cloud, and save every file straight to the USB stick.</p>
 
   <section class="step" aria-labelledby="make-title">
     <h2 id="make-title">Make an election's key pair</h2>

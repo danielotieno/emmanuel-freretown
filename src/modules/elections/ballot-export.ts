@@ -8,11 +8,15 @@
  *   the private key before opening anything
  * - `positions`: the ballot's positions in its order, the contested ones (E3), each with its
  *   accepted candidates, so the tally can name them
+ * - `onlineParticipation`: how many members voted online (D57), which the tool compares with
+ *   the ballots
  * - `ballots`: each shuffled ciphertext in base64, in stored order (`export_ballots`)
  *
  * It names candidates and holds ballots, so it lives only on the keyholders' USB stick and is
  * destroyed with the tally's outputs (ADR 0004 §7). This file is inlined, unminified, in
- * `tools/ballot-keys/index.html`: keep it plain, with no imports.
+ * `tools/ballot-keys/index.html`: keep it plain, with no imports. Any change to it changes the
+ * tool's file and its SHA-256, which then needs a new tool tag and new minutes
+ * (tools/ballot-keys/README.md).
  */
 
 export const BALLOT_EXPORT_FORMAT = "ack-ballot-export/1";
@@ -33,6 +37,8 @@ export interface BallotExport {
   title: string;
   publicKey: Uint8Array;
   positions: ExportPosition[];
+  /** Members who voted online, from the staff portal's participation (D57). */
+  onlineParticipation: number;
   ballots: Uint8Array[];
 }
 
@@ -70,6 +76,7 @@ export function writeBallotExport(data: BallotExport): string {
         title: p.title,
         candidates: p.candidates.map((c) => ({ id: c.id, name: c.name })),
       })),
+      onlineParticipation: data.onlineParticipation,
       ballots: data.ballots.map(toBase64),
     },
     null,
@@ -120,6 +127,9 @@ export function readBallotExport(json: string): BallotExport {
     }
     return position;
   });
+  const onlineParticipation = data.onlineParticipation;
+  if (typeof onlineParticipation !== "number" || !Number.isSafeInteger(onlineParticipation)) fail();
+  if (onlineParticipation < 0) fail();
   if (!Array.isArray(data.ballots)) fail();
   const ballots = data.ballots.map((b: unknown) => {
     if (typeof b !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(b)) fail();
@@ -130,6 +140,7 @@ export function readBallotExport(json: string): BallotExport {
     title: text(data.title),
     publicKey,
     positions,
+    onlineParticipation,
     ballots,
   };
 }

@@ -72,6 +72,20 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
   await page.getByLabel("Type the six words from the paper").fill(passphrase.toUpperCase());
   await page.getByRole("button", { name: "Check the passphrase" }).click();
   await expect(page.locator("#check-result")).toHaveText(/^Correct/, { timeout: 30_000 });
+  // Checked, the words are cleared from the screen.
+  await expect(page.getByLabel("Type the six words from the paper")).toHaveValue("");
+
+  // The printed key file wraps inside the page: every character is on the paper.
+  await page.emulateMedia({ media: "print" });
+  await page.evaluate(() => (document.body.dataset.print = "key"));
+  const printed = page.locator("#printed-key");
+  await expect(printed).toBeVisible();
+  expect(await printed.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await printed.innerText()).toContain(publicKeyHex);
+  await page.evaluate(() => delete document.body.dataset.print);
+  // A print from the browser's menu never shows the passphrase boxes.
+  await expect(page.locator("#check-box")).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
 
   // Ballots sealed to that key, as /vote seals them, exported as the staff portal will.
   const publicKey = Uint8Array.from(publicKeyHex.match(/../g)!, (h) => parseInt(h, 16));
@@ -98,6 +112,7 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
           ],
         },
       ],
+      onlineParticipation: ballots.length,
       ballots: [...ballots, ballots[0]!],
     }),
   );
@@ -116,8 +131,11 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
     "Abstentions1",
     "Total5",
   ]);
-  // The copy is a red flag.
-  await expect(page.locator("#tally-flags")).toHaveText("1 ballot(s) identical to another");
+  // The copy is a red flag, and so is the one ballot more than online participation.
+  await expect(page.locator("#tally-flags li")).toHaveText([
+    "5 ballot(s) in the export, but 4 member(s) voted online",
+    "1 ballot(s) identical to another",
+  ]);
 
   await expect(page.locator("main")).toBeVisible();
   const axe = await new AxeBuilder({ page })

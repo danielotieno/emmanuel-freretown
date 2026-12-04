@@ -1,7 +1,8 @@
 /**
  * The offline ballot key tool's page (ADR 0004 §3, #227). Inlined by build.ts into index.html
- * after the code it uses, which is the elections module's own, unminified. Nothing here sends
- * anything: the page's Content-Security-Policy is `default-src 'none'`, so it couldn't.
+ * after the code it uses, which is the elections module's own, unminified. Nothing here reaches
+ * the network, and the page's Content-Security-Policy, `default-src 'none'`, refuses any load or
+ * fetch. Any change to this file changes the tool's SHA-256: a new tool tag and new minutes.
  */
 import { readBallotExport } from "../../src/modules/elections/ballot-export";
 import {
@@ -51,6 +52,11 @@ function printOnly(part: "key" | "tally") {
   window.print();
 }
 
+// A later print from the browser's own menu prints the page, never what was asked for last.
+window.addEventListener("afterprint", () => {
+  delete document.body.dataset.print;
+});
+
 function busy(button: HTMLButtonElement, working: boolean, label: string) {
   button.disabled = working;
   button.textContent = label;
@@ -99,6 +105,8 @@ el<HTMLButtonElement>("check").addEventListener("click", async (event) => {
   busy(button, true, "Checking…");
   try {
     await openKeyFile(keyFileText, el<HTMLTextAreaElement>("check-passphrase").value);
+    // Checked: the words don't stay on the screen.
+    el<HTMLTextAreaElement>("check-passphrase").value = "";
     say("check-result", "Correct: the written passphrase opens the key file.");
   } catch (error) {
     say("check-result", error instanceof Error ? error.message : String(error));
@@ -140,8 +148,8 @@ function renderTally(tally: Tally) {
   say("tally-election", tally.electionId);
   say(
     "tally-summary",
-    `${tally.ballots} ballots in the export; ${tally.counted} counted. ` +
-      `Compare ${tally.ballots} with online participation on the staff portal before declaring anything.`,
+    `${tally.ballots} ballots in the export, ${tally.counted} counted; ` +
+      `${tally.onlineParticipation} members voted online, as the staff portal recorded.`,
   );
   const flags = redFlags(tally);
   const flagList = el("tally-flags");

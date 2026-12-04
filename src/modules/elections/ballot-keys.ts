@@ -3,7 +3,8 @@
  * key in a passphrase-encrypted file, and counting the shuffled ballots with it. WebCrypto only,
  * no database: this runs on a committee member's laptop with the network off, never on the
  * server. Inlined, unminified, with hpke.ts, online-ballot.ts and ballot-export.ts, in
- * `tools/ballot-keys/index.html`.
+ * `tools/ballot-keys/index.html`. Any change to it changes the tool's file and its SHA-256, which
+ * then needs a new tool tag and new minutes (tools/ballot-keys/README.md).
  */
 import { fromBase64, fromHex, toBase64, toHex, type BallotExport } from "./ballot-export";
 import { decryptBallot } from "./online-ballot";
@@ -11,6 +12,9 @@ import { decryptBallot } from "./online-ballot";
 export const KEY_FILE_FORMAT = "ack-ballot-key/1";
 /** PBKDF2-SHA256 iterations for the key file (ADR 0004 §3). */
 export const KEY_FILE_ITERATIONS = 600_000;
+/** The iterations a key file may name: a file outside them isn't one this tool made. */
+const MIN_ITERATIONS = 100_000;
+const MAX_ITERATIONS = 10_000_000;
 /** Words in a passphrase: six from the EFF long wordlist, about 77 bits. */
 export const PASSPHRASE_WORDS = 6;
 export const WORDLIST_SIZE = 7776;
@@ -141,7 +145,9 @@ export async function openKeyFile(
   try {
     file = JSON.parse(json) as KeyFile;
     if (file.format !== KEY_FILE_FORMAT || file.kdf.name !== "PBKDF2") throw new Error();
-    if (!Number.isInteger(file.kdf.iterations) || file.kdf.iterations < 100_000) throw new Error();
+    const iterations = file.kdf.iterations;
+    if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS)
+      throw new Error();
     publicKey = fromHex(file.publicKey);
     salt = fromBase64(file.kdf.salt);
     iv = fromBase64(file.cipher.iv);
@@ -197,6 +203,8 @@ export interface Tally {
   title: string;
   /** Ballots in the export. */
   ballots: number;
+  /** Members who voted online, from the export: it must equal `ballots` (D57). */
+  onlineParticipation: number;
   /** Ballots that opened, belong to this election and answer exactly its positions. */
   counted: number;
   /** Ballots identical to an earlier one in the export: a copy, a red flag (ADR 0004 §3). */
@@ -234,6 +242,7 @@ export async function tallyBallots(
     electionId: data.electionId,
     title: data.title,
     ballots: data.ballots.length,
+    onlineParticipation: data.onlineParticipation,
     counted: 0,
     duplicates: 0,
     failedToOpen: 0,
@@ -279,6 +288,11 @@ export async function tallyBallots(
 /** The red flags the committee must look at before declaring an online result (ADR 0004 §3). */
 export function redFlags(tally: Tally): string[] {
   const flags: string[] = [];
+  if (tally.ballots !== tally.onlineParticipation) {
+    flags.push(
+      `${tally.ballots} ballot(s) in the export, but ${tally.onlineParticipation} member(s) voted online`,
+    );
+  }
   if (tally.duplicates > 0) flags.push(`${tally.duplicates} ballot(s) identical to another`);
   if (tally.failedToOpen > 0) flags.push(`${tally.failedToOpen} ballot(s) failed to open`);
   if (tally.notValid > 0)

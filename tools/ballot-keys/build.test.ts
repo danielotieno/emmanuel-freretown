@@ -9,9 +9,26 @@ import { buildBallotTool } from "./build";
 const committed = readFileSync("tools/ballot-keys/index.html", "utf8");
 const sha256 = (text: string) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
+/**
+ * The SHA-256 the committee records in its minutes (README.md). Any change to the inlined module
+ * files, app.ts or build.ts changes it. Change this only with a new tool tag (ballot-keys-vN) and
+ * the new hash in the minutes: the keyholders check the file they download against them.
+ */
+const RECORDED_SHA256 = "386ebb5784a2e791d2d9cbbbc89f2426e9c0329017f2bc32de665e89c9f8ea4a";
+
 describe("tools/ballot-keys/index.html", () => {
   it("is what build.ts makes from the module's code (run pnpm tool:ballot-keys)", () => {
     expect(committed).toBe(buildBallotTool());
+  });
+
+  it("is the file whose hash the committee records", () => {
+    const actual = createHash("sha256").update(committed).digest("hex");
+    expect(
+      actual,
+      "The tool's file changed, so its SHA-256 no longer matches the one the keyholders check. " +
+        "If the change is meant, tag a new tool version, give the committee the new hash for its " +
+        "minutes, and update RECORDED_SHA256.",
+    ).toBe(RECORDED_SHA256);
   });
 
   it("allows only its own script and style, by hash, and nothing else", () => {
@@ -38,7 +55,7 @@ describe("tools/ballot-keys/index.html", () => {
     }
     expect(script).toContain("function sealBase(");
     expect(script).not.toMatch(
-      /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|import\(/,
+      /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|import\(|\blocation\b|\bopen\(/,
     );
   });
 });

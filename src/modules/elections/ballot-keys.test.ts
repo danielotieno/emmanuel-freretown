@@ -111,6 +111,11 @@ describe("the key file (ADR 0004 §3)", () => {
     await expect(openKeyFile("not json", phrase)).rejects.toMatchObject({
       reason: "not_a_key_file",
     });
+    // Iterations it would never make: too few to protect it, or enough to hang the laptop.
+    for (const iterations of [99_999, 10_000_001, 1.5]) {
+      const odd = JSON.stringify({ ...file, kdf: { ...file.kdf, iterations } });
+      await expect(openKeyFile(odd, phrase)).rejects.toMatchObject({ reason: "not_a_key_file" });
+    }
   });
 });
 
@@ -132,6 +137,7 @@ describe("the tally (ADR 0004 §3)", () => {
       title: "Pilot test election",
       publicKey,
       positions: POSITIONS,
+      onlineParticipation: ballots.length,
       ballots,
     };
     // Through the file format, as the tool reads it.
@@ -200,6 +206,7 @@ describe("the tally (ADR 0004 §3)", () => {
     ]);
     const tally = await tallyBallots(recipient, {
       ...data,
+      onlineParticipation: 7,
       ballots: [
         ...data.ballots,
         data.ballots[0]!,
@@ -220,6 +227,16 @@ describe("the tally (ADR 0004 §3)", () => {
     expect(tally.positions[0]!.candidates.map((c) => c.votes)).toEqual([2, 1]);
     expect(redFlags(tally)).toHaveLength(3);
   });
+
+  it("flags ballots that aren't online participation (D57)", async () => {
+    const { recipient, data } = await election([
+      [AMANI, CHIKU],
+      [BAHATI, DALO],
+    ]);
+    const tally = await tallyBallots(recipient, { ...data, onlineParticipation: 3 });
+    expect(tally).toMatchObject({ ballots: 2, onlineParticipation: 3, counted: 2 });
+    expect(redFlags(tally)).toEqual(["2 ballot(s) in the export, but 3 member(s) voted online"]);
+  });
 });
 
 describe("the export file (ADR 0004 §2, #36 writes it)", () => {
@@ -233,6 +250,7 @@ describe("the export file (ADR 0004 §2, #36 writes it)", () => {
       title: "Pilot test election",
       publicKey,
       positions: POSITIONS,
+      onlineParticipation: 2,
       ballots: [new Uint8Array([1, 2, 3]), new Uint8Array(593)],
     };
     expect(readBallotExport(writeBallotExport(data))).toEqual(data);
@@ -244,6 +262,10 @@ describe("the export file (ADR 0004 §2, #36 writes it)", () => {
       { ...json, positions: [] },
       { ...json, positions: [POSITIONS[0], POSITIONS[0]] },
       { ...json, ballots: ["not base64!"] },
+      { ...json, onlineParticipation: undefined },
+      { ...json, onlineParticipation: -1 },
+      { ...json, onlineParticipation: 1.5 },
+      { ...json, onlineParticipation: "2" },
     ]) {
       expect(() => readBallotExport(JSON.stringify(broken))).toThrow(/ballot export/);
     }
