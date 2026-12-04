@@ -199,17 +199,9 @@ function Result({ text, outcome }: { text: StatusText; outcome: StatusOutcome })
     const member = outcome.status === "REGISTERED_MEMBER";
     return (
       <section aria-labelledby="step-heading" className="space-y-6">
-        <span
-          aria-hidden="true"
-          className={`grid size-14 place-items-center rounded-full text-paper ${
-            member ? "bg-success" : "bg-brand"
-          }`}
-        >
-          <CheckIcon size="size-7" />
-        </span>
-        <h2 id="step-heading" tabIndex={-1} className={QUESTION}>
+        <Banner tone="success" label={text.foundBanner}>
           {member ? text.memberTitle : text.receivedTitle}
-        </h2>
+        </Banner>
         <dl className="divide-y divide-line overflow-hidden rounded-2xl border border-line">
           <Row term={text.nameLabel}>{outcome.fullName}</Row>
           <Row term={text.hbcLabel}>{outcome.hbcName ?? text.hbcToBeSet}</Row>
@@ -225,15 +217,24 @@ function Result({ text, outcome }: { text: StatusText; outcome: StatusOutcome })
 
   return (
     <section aria-labelledby="step-heading" className="space-y-6">
-      <span
-        aria-hidden="true"
-        className="grid size-14 place-items-center rounded-full bg-mist text-[1.5rem] text-brand"
-      >
-        <AlertIcon />
-      </span>
-      <h2 id="step-heading" tabIndex={-1} className={QUESTION}>
-        {outcome.status === "CONTACT_OFFICE" ? text.contactTitle : text.notFound}
-      </h2>
+      {outcome.status === "NOT_FOUND" ? (
+        // Every non-match gets this one banner and message, whatever the reason (rule 3).
+        <Banner tone="error" label={text.notFoundBanner}>
+          {text.notFound}
+        </Banner>
+      ) : (
+        <>
+          <span
+            aria-hidden="true"
+            className="grid size-14 place-items-center rounded-full bg-mist text-[1.5rem] text-brand"
+          >
+            <AlertIcon />
+          </span>
+          <h2 id="step-heading" tabIndex={-1} className={QUESTION}>
+            {text.contactTitle}
+          </h2>
+        </>
+      )}
       <div className="flex flex-col gap-3 border-t border-line pt-6 sm:flex-row sm:items-center">
         {outcome.status === "NOT_FOUND" && (
           <a href="/registration" className={PRIMARY}>
@@ -244,6 +245,39 @@ function Result({ text, outcome }: { text: StatusText; outcome: StatusOutcome })
         {again}
       </div>
     </section>
+  );
+}
+
+/**
+ * The answer at a glance: solid green when the record is found, red when it is not. The short
+ * label and the message are one heading, so focus moving to it reads both aloud; colour is never
+ * the only signal (the icon and the words say it too). Only classes the public pages already
+ * ship, to stay inside the 200 KB first load (rule 10).
+ */
+function Banner(props: { tone: "success" | "error"; label: string; children: ReactNode }) {
+  const success = props.tone === "success";
+  return (
+    <div
+      className={`flex gap-3 rounded-xl p-4 ${
+        success ? "bg-success text-paper" : "border border-error/40 bg-error/5 text-error"
+      }`}
+    >
+      <span aria-hidden="true" className="mt-1 shrink-0">
+        {success ? <CheckIcon size="size-5" /> : <AlertIcon />}
+      </span>
+      <h2
+        id="step-heading"
+        tabIndex={-1}
+        // Headings set their own colour, so the banner's is set here: Paper on green, the label
+        // red and the message Ink on the red tint.
+        className={`outline-none ${success ? "text-paper" : "text-error"}`}
+      >
+        <span className="block font-sans text-card font-medium tracking-normal">{props.label}</span>
+        <span className={`mt-1 block text-subtitle ${success ? "" : "text-ink"}`}>
+          {props.children}
+        </span>
+      </h2>
+    </div>
   );
 }
 

@@ -99,8 +99,9 @@ export function RegistrationForm({ text, hbcs, departments, turnstileSiteKey }: 
       intro={text.intro}
       started={step !== "name"}
       help={{ title: text.helpTitle, body: text.helpBody }}
-      // Members already on the church's list check first instead of registering again (D47,
-      // D48). A plain link: a client-side navigation would keep this page's policy (CSP).
+      // Everyone registers on the new register (D70); only those who already completed it,
+      // online or with a church officer, check their status instead. A plain link: a
+      // client-side navigation would keep this page's policy (CSP).
       note={
         step === "name" && (
           <p>
@@ -399,9 +400,16 @@ function StepForm(props: {
           </SubmitButton>
         )}
         {step === "code" && (
-          <SubmitButton intent="new-code" className={SECONDARY}>
-            {text.newCode}
-          </SubmitButton>
+          <>
+            <SubmitButton intent="new-code" className={SECONDARY}>
+              {text.newCode}
+            </SubmitButton>
+            {/* A mistyped number never gets the SMS: let the member fix it without starting over. */}
+            <SubmitButton intent="change-phone" className={BACK}>
+              <ArrowIcon className="rotate-180" />
+              {text.changePhone}
+            </SubmitButton>
+          </>
         )}
       </div>
     </form>
