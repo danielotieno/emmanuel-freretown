@@ -67,7 +67,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Personal phone** | A phone number that belongs to one member only. No two active or inactive members share a number. A member may have none |
 | **Online vote** | Cast from the member's own phone with FWO + phone OTP |
 | **Manual vote** | Cast on paper on election day by a member without a personal phone, after an officer checks them in |
-| **Check-in** | An officer recording that a member is voting manually. Blocks any online vote in their name, and is refused if they already voted online |
+| **Check-in** | An officer recording that a member is voting manually. Blocks any online vote in their name, and is refused if they already voted online. The officer is an Election Committee Member (D72), and only a member in the election's electorate can be checked in |
 | **Abstain** | Leaving a position blank while voting on others |
 | **Unopposed** | The only candidate for a position; elected without a vote |
 | **Re-run** | A new vote for one position between only the candidates tied for first place |
