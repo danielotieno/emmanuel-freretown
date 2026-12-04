@@ -117,6 +117,20 @@ describe("the key file (ADR 0004 §3)", () => {
       await expect(openKeyFile(odd, phrase)).rejects.toMatchObject({ reason: "not_a_key_file" });
     }
   });
+
+  it("opens when typed back from paper, however its long lines wrapped", async () => {
+    const phrase = makePassphrase(WORDS);
+    const made = await makeKeyFile(phrase, FAST);
+    // Hex only: no look-alike letters to misread.
+    for (const value of [made.file.kdf.salt, made.file.cipher.iv, made.file.privateKey]) {
+      expect(value).toMatch(/^[0-9a-f]+$/);
+    }
+    // The printed copy, with its long values broken across lines and indented, as typed.
+    const typed = JSON.stringify(made.file, null, 1).replace(/[0-9a-f]{40}/g, "$&\n   ");
+    expect(typed).not.toBe(JSON.stringify(made.file, null, 1));
+    const opened = await openKeyFile(typed, phrase);
+    expect(opened.publicKey).toEqual(made.publicKey);
+  });
 });
 
 describe("the tally (ADR 0004 §3)", () => {
@@ -262,6 +276,7 @@ describe("the export file (ADR 0004 §2, #36 writes it)", () => {
       { ...json, positions: [] },
       { ...json, positions: [POSITIONS[0], POSITIONS[0]] },
       { ...json, ballots: ["not base64!"] },
+      { ...json, ballots: ["A"] },
       { ...json, onlineParticipation: undefined },
       { ...json, onlineParticipation: -1 },
       { ...json, onlineParticipation: 1.5 },

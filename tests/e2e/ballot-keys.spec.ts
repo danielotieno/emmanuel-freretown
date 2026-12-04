@@ -48,6 +48,7 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
   const publicKeyHex = (await page.locator("#public-key").innerText()).replace(/\s+/g, "");
   expect(publicKeyHex).toMatch(/^04[0-9a-f]{128}$/);
   await expect(page.locator("#fingerprint")).toHaveText(/^([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
+  const fingerprint = await page.locator("#fingerprint").innerText();
   const passphrase = await page.locator("#passphrase").innerText();
   expect(passphrase.split(" ")).toHaveLength(6);
 
@@ -66,11 +67,12 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
   await page.getByRole("button", { name: "I've written it down: hide it" }).click();
   await expect(page.locator("#passphrase-box")).toBeHidden();
   await expect(page.getByText(passphrase)).toHaveCount(0);
+  await page.getByLabel("The key file saved on the USB stick").setInputFiles(keyPath);
   await page.getByLabel("Type the six words from the paper").fill(`${passphrase} wrong`);
-  await page.getByRole("button", { name: "Check the passphrase" }).click();
+  await page.getByRole("button", { name: "Check the key file and passphrase" }).click();
   await expect(page.locator("#check-result")).toContainText("doesn't open", { timeout: 30_000 });
   await page.getByLabel("Type the six words from the paper").fill(passphrase.toUpperCase());
-  await page.getByRole("button", { name: "Check the passphrase" }).click();
+  await page.getByRole("button", { name: "Check the key file and passphrase" }).click();
   await expect(page.locator("#check-result")).toHaveText(/^Correct/, { timeout: 30_000 });
   // Checked, the words are cleared from the screen.
   await expect(page.getByLabel("Type the six words from the paper")).toHaveValue("");
@@ -117,12 +119,14 @@ test("makes a key pair, then counts ballots sealed to it, with nothing outside t
     }),
   );
 
-  await page.getByLabel("Key file").setInputFiles(keyPath);
+  await page.getByLabel("Key file", { exact: true }).setInputFiles(keyPath);
   await page.getByLabel("Ballot export from the staff portal").setInputFiles(exportPath);
   await page.getByLabel("Passphrase", { exact: true }).fill(passphrase);
   await page.getByRole("button", { name: "Count the ballots" }).click();
   await expect(page.locator("#tally")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("#tally-title")).toHaveText("E2E pilot election");
+  // The sheet names the key that opened the ballots, as the portal shows it.
+  await expect(page.locator("#tally-fingerprint")).toHaveText(fingerprint);
   const rows = page.locator("#tally-positions tr");
   await expect(rows).toHaveText([
     "CandidateVotes",

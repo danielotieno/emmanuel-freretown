@@ -132,8 +132,12 @@ export function readBallotExport(json: string): BallotExport {
   if (onlineParticipation < 0) fail();
   if (!Array.isArray(data.ballots)) fail();
   const ballots = data.ballots.map((b: unknown) => {
-    if (typeof b !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(b)) fail();
-    return fromBase64(b);
+    if (typeof b !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(b) || b.length % 4 !== 0) fail();
+    try {
+      return fromBase64(b);
+    } catch {
+      fail();
+    }
   });
   return {
     electionId: uuid(data.electionId),

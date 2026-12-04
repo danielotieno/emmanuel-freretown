@@ -165,10 +165,13 @@ const BODY = `
         <div class="actions"><button id="hide-passphrase" type="button">I've written it down: hide it</button></div>
       </div>
       <div id="check-box" hidden>
-        <h3>Check the written passphrase</h3>
+        <h3>Check the saved key file and the written passphrase</h3>
+        <p>Choose the key file from the USB stick, not the laptop: this checks that what was saved opens with what was written.</p>
+        <label for="check-key-file">The key file saved on the USB stick</label>
+        <input id="check-key-file" type="file" accept=".json,application/json">
         <label for="check-passphrase">Type the six words from the paper</label>
         <textarea id="check-passphrase" autocomplete="off" spellcheck="false"></textarea>
-        <div class="actions"><button id="check" type="button">Check the passphrase</button></div>
+        <div class="actions"><button id="check" type="button">Check the key file and passphrase</button></div>
         <p id="check-result" role="status"></p>
       </div>
     </div>
@@ -190,7 +193,7 @@ const BODY = `
   <section id="tally-sheet" aria-live="polite">
     <div id="tally" hidden>
       <h2 id="tally-title"></h2>
-      <p class="muted">Election <span id="tally-election"></span></p>
+      <p class="muted">Election <span id="tally-election"></span>, opened with the key whose fingerprint is <span id="tally-fingerprint"></span></p>
       <p id="tally-summary"></p>
       <div id="tally-flags-box" class="flags" hidden>
         <h3>Red flags: declare no online result yet</h3>

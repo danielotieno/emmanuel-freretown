@@ -4,8 +4,9 @@
  * the network, and the page's Content-Security-Policy, `default-src 'none'`, refuses any load or
  * fetch. Any change to this file changes the tool's SHA-256: a new tool tag and new minutes.
  */
-import { readBallotExport } from "../../src/modules/elections/ballot-export";
+import { readBallotExport, toHex } from "../../src/modules/elections/ballot-export";
 import {
+  keyFingerprint,
   makeKeyFile,
   makePassphrase,
   openKeyFile,
@@ -104,14 +105,20 @@ el<HTMLButtonElement>("check").addEventListener("click", async (event) => {
   say("check-result", "");
   busy(button, true, "Checking…");
   try {
-    await openKeyFile(keyFileText, el<HTMLTextAreaElement>("check-passphrase").value);
+    const saved = await readFile(el<HTMLInputElement>("check-key-file"));
+    const opened = await openKeyFile(saved, el<HTMLTextAreaElement>("check-passphrase").value);
+    if (toHex(opened.publicKey) !== JSON.parse(keyFileText).publicKey) {
+      throw new Error(
+        "This key file opens, but it is another key pair's. Choose the one just saved.",
+      );
+    }
     // Checked: the words don't stay on the screen.
     el<HTMLTextAreaElement>("check-passphrase").value = "";
-    say("check-result", "Correct: the written passphrase opens the key file.");
+    say("check-result", "Correct: the written passphrase opens the saved key file.");
   } catch (error) {
     say("check-result", error instanceof Error ? error.message : String(error));
   } finally {
-    busy(button, false, "Check the passphrase");
+    busy(button, false, "Check the key file and passphrase");
   }
 });
 
@@ -127,7 +134,7 @@ el<HTMLButtonElement>("count").addEventListener("click", async (event) => {
     const data = readBallotExport(await readFile(el<HTMLInputElement>("export-file")));
     const recipient = await openKeyFile(key, el<HTMLTextAreaElement>("tally-passphrase").value);
     el<HTMLTextAreaElement>("tally-passphrase").value = "";
-    renderTally(await tallyBallots(recipient, data));
+    renderTally(await tallyBallots(recipient, data), await keyFingerprint(recipient.publicKey));
   } catch (error) {
     say("count-error", error instanceof Error ? error.message : String(error));
   } finally {
@@ -143,9 +150,10 @@ function cell(row: HTMLTableRowElement, text: string | number, header = false) {
   row.appendChild(c);
 }
 
-function renderTally(tally: Tally) {
+function renderTally(tally: Tally, fingerprint: string) {
   say("tally-title", tally.title);
   say("tally-election", tally.electionId);
+  say("tally-fingerprint", fingerprint);
   say(
     "tally-summary",
     `${tally.ballots} ballots in the export, ${tally.counted} counted; ` +

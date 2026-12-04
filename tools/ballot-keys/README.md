@@ -4,7 +4,7 @@
 
 It is built, not written by hand: `build.ts` inlines the elections module's own code (`hpke.ts`, `online-ballot.ts`, `ballot-export.ts`, `ballot-keys.ts`), unminified, then `app.ts`, with the EFF long wordlist. After changing any of them, run `pnpm tool:ballot-keys`. A unit test checks that the committed `index.html` is exactly what the build makes, and that its CSP hashes match.
 
-**Any change to those files, `app.ts` or `build.ts` changes the tool's SHA-256**, even a comment, because the code is inlined as written. Another test pins the hash the committee recorded (`RECORDED_SHA256` in `build.test.ts`). A change therefore needs a new tag (`ballot-keys-v2`, and so on), the new hash given to the committee for its minutes, and the test's hash updated in the same pull request. Keys already made stay usable: the key file and export formats don't change with the tag unless their `format` does.
+**Any change to those files, `app.ts` or `build.ts` changes the tool's SHA-256**, even a comment, because the code is inlined as written. So can a TypeScript upgrade (it is pinned in `package.json`), because the build strips the types with TypeScript's own transpiler: check the hash test after bumping it. Another test pins the hash the committee recorded (`RECORDED_SHA256` in `build.test.ts`). A change therefore needs a new tag (`ballot-keys-v2`, and so on), the new hash given to the committee for its minutes, and the test's hash updated in the same pull request. Keys already made stay usable: the key file and export formats don't change with the tag unless their `format` does.
 
 ## Who uses it
 
@@ -21,7 +21,7 @@ The tool gets its own tag, `ballot-keys-v1`, before any keys are generated. The 
    curl -L -o index.html https://github.com/danielotieno/emmanuel-freretown/raw/ballot-keys-v1/tools/ballot-keys/index.html
    ```
 
-   A browser's "Save page as" can change the file, and then its hash won't match.
+   On Windows, type `curl.exe` rather than `curl`, which PowerShell takes for another command. A browser's "Save page as" can change the file, and then its hash won't match.
 
 2. Check its hash in a terminal:
 
@@ -49,10 +49,10 @@ While the election is in **Nominations closed**, once per election and once per 
 1. **Make a key pair.**
 2. The first keyholder **saves the key file** to their USB stick, and **prints** a copy for a sealed envelope. The file is encrypted: without the passphrase it opens nothing. **Label the file, the envelope and the paper with the election** (its title and the first group of the fingerprint): at the pilot there are two elections, and two keys.
 3. The second keyholder alone writes the **six-word passphrase** on paper, then presses **hide**. It is never shown again. The tool makes the passphrase; it never accepts one a person chose.
-4. Type the written words into **Check the written passphrase**. It must say _Correct_.
+4. In **Check the saved key file and the written passphrase**, choose the key file from the USB stick, not the laptop, and type the written words. It must say _Correct_: that proves what was saved opens with what was written.
 5. A committee member pastes the **public key** into the election's page on the staff portal. The keyholders compare the fingerprint the portal shows with the tool's, character by character, and confirm it there (`election.confirm_key_fingerprint`).
 
-If the USB stick is lost or fails, the key file can be typed back from the printed copy. Type it into a plain text editor exactly as printed, save it as a `.json` file, and choose it in **Count the ballots**. The tool refuses a file with a typing mistake rather than opening the wrong key. A typing mistake can look like a wrong passphrase, so after a refusal check the typing first, character by character.
+If the USB stick is lost or fails, the key file can be typed back from the printed copy. Type it into a plain text editor, save it as a `.json` file, and choose it in **Count the ballots**. Its long values are lowercase hex (digits and `a`–`f` only) and run onto the next line on paper: where a line breaks doesn't matter, nor do spaces. The tool refuses a file with a typing mistake rather than opening the wrong key. A typing mistake can look like a wrong passphrase, so after a refusal check the typing first, character by character.
 
 ## Counting the ballots
 

@@ -56,7 +56,11 @@ export async function keyFingerprint(publicKey: Uint8Array): Promise<string> {
   return toHex(digest.slice(0, 16)).replace(/(.{4})(?!$)/g, "$1 ");
 }
 
-/** The saved key file: the private key, encrypted with the passphrase. */
+/**
+ * The saved key file: the private key, encrypted with the passphrase. Every byte value is in
+ * lowercase hex, which has no look-alike letters on paper, and whitespace is ignored when it is
+ * read, so the printed copy can be typed back however its lines wrapped.
+ */
 export interface KeyFile {
   format: string;
   publicKey: string;
@@ -112,9 +116,9 @@ export async function makeKeyFile(
     format: KEY_FILE_FORMAT,
     publicKey: toHex(publicKey),
     fingerprint,
-    kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toBase64(salt) },
-    cipher: { name: "AES-GCM", iv: toBase64(iv) },
-    privateKey: toBase64(new Uint8Array(sealed)),
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+    cipher: { name: "AES-GCM", iv: toHex(iv) },
+    privateKey: toHex(new Uint8Array(sealed)),
   };
   await openKeyFile(JSON.stringify(file), passphrase);
   return { file, publicKey, fingerprint };
@@ -143,16 +147,17 @@ export async function openKeyFile(
   let iv: Uint8Array;
   let sealed: Uint8Array;
   try {
-    file = JSON.parse(json) as KeyFile;
+    // No field read here holds whitespace: a line break typed from the paper copy doesn't matter.
+    file = JSON.parse(json.replace(/\s+/g, "")) as KeyFile;
     if (file.format !== KEY_FILE_FORMAT || file.kdf.name !== "PBKDF2") throw new Error();
     const iterations = file.kdf.iterations;
     if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS)
       throw new Error();
     publicKey = fromHex(file.publicKey);
-    salt = fromBase64(file.kdf.salt);
-    iv = fromBase64(file.cipher.iv);
-    sealed = fromBase64(file.privateKey);
-    if (publicKey.length !== 65 || iv.length !== 12) throw new Error();
+    salt = fromHex(file.kdf.salt);
+    iv = fromHex(file.cipher.iv);
+    sealed = fromHex(file.privateKey);
+    if (publicKey.length !== 65 || salt.length !== 16 || iv.length !== 12) throw new Error();
   } catch {
     throw new KeyFileError("not_a_key_file");
   }

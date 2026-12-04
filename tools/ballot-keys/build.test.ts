@@ -14,7 +14,7 @@ const sha256 = (text: string) => `'sha256-${createHash("sha256").update(text).di
  * files, app.ts or build.ts changes it. Change this only with a new tool tag (ballot-keys-vN) and
  * the new hash in the minutes: the keyholders check the file they download against them.
  */
-const RECORDED_SHA256 = "386ebb5784a2e791d2d9cbbbc89f2426e9c0329017f2bc32de665e89c9f8ea4a";
+const RECORDED_SHA256 = "6280d3ded7e511af9cb34cc61ede54bbcb41e99612682aaad287fde9a545511a";
 
 describe("tools/ballot-keys/index.html", () => {
   it("is what build.ts makes from the module's code (run pnpm tool:ballot-keys)", () => {
