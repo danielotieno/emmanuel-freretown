@@ -47,16 +47,17 @@ async function pilotWithVotingOpen() {
   const tag = randomDigits(6);
   return asOwner(async (client) => {
     await client.query("BEGIN");
-    const person = async (name: string, n: number) => {
+    // A phone at the freeze lets a member vote online (E1): only the online voter has one.
+    const person = async (name: string, n: number, phone: string | null = null) => {
       const fwoNumber = `8${tag}${n}`;
       const { rows } = await client.query<{ id: string }>(
         `WITH m AS (
-           INSERT INTO member (fwo_number, full_name, language, created_at)
-           VALUES ($1, $2, 'en', now() - interval '1 day') RETURNING id)
+           INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+           VALUES ($1, $2, $3, 'en', now() - interval '1 day') RETURNING id)
          INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
          SELECT m.id, (SELECT id FROM hbc WHERE name = 'Jerusalem'), now() - interval '1 day'
            FROM m RETURNING member_id AS id`,
-        [fwoNumber, name],
+        [fwoNumber, name, phone],
       );
       members.push(rows[0]!.id);
       return { id: rows[0]!.id, name, fwoNumber };
@@ -64,7 +65,7 @@ async function pilotWithVotingOpen() {
     const first = await person(`Election Candidate ${tag} Achieng`, 1);
     const second = await person(`Election Candidate ${tag} Baraka`, 2);
     const voter = await person(`Election Voter ${tag} Chao`, 3);
-    const online = await person(`Election Voter ${tag} Dalila`, 4);
+    const online = await person(`Election Voter ${tag} Dalila`, 4, `+25479${tag}4`);
 
     const title = `E2E pilot ${tag}`;
     const created = await client.query<{ id: string }>(
@@ -130,6 +131,9 @@ test.afterAll(async () => {
       await client.query(`DELETE FROM ${table} WHERE election_id = ANY($1)`, [elections]);
     }
     await client.query("DELETE FROM election WHERE id = ANY($1)", [elections]);
+    // Another spec's election, frozen while these members existed, lists them in its electorate
+    // too (specs run in parallel on the same HBC): take them out of it first.
+    await client.query("DELETE FROM electorate_entry WHERE member_id = ANY($1)", [members]);
     await client.query("DELETE FROM member_hbc_assignment WHERE member_id = ANY($1)", [members]);
     await client.query("DELETE FROM member WHERE id = ANY($1)", [members]);
     await client.query(

@@ -30,7 +30,19 @@
   "triggers": { "crons": ["0 1 * * *"] },
   // APP_ENVIRONMENT: "local" here, "staging" or "production" below. Staging and production keep
   // test mode, the Turnstile test key and the local Access bypass off (src/app/_lib/deployed.ts).
-  "vars": { "APP_ENVIRONMENT": "local" },
+  "vars": {
+    "APP_ENVIRONMENT": "local",
+    // ADR 0004 §1: the election public keys this release encrypts to, by election id. Here, only
+    // the synthetic key of the Playwright voting journey (tests/e2e/vote.spec.ts), one election
+    // per viewport; its private key is in that test, and it is nobody's real key. For a local
+    // demo, set ELECTION_PUBLIC_KEYS as JSON text in .dev.vars instead.
+    "ELECTION_PUBLIC_KEYS": {
+      "e2e00000-0000-4000-8000-000000000001": "04ebad87f744f00863951b8ad7a06ab418702ee4df4864a9091bd2486352feac154c3462fce10444071bc7a159aaea7c7a5e3f307e155d76cd16fccf40d2cece17",
+      "e2e00000-0000-4000-8000-000000000002": "04ebad87f744f00863951b8ad7a06ab418702ee4df4864a9091bd2486352feac154c3462fce10444071bc7a159aaea7c7a5e3f307e155d76cd16fccf40d2cece17",
+      "e2e00000-0000-4000-8000-000000000003": "04ebad87f744f00863951b8ad7a06ab418702ee4df4864a9091bd2486352feac154c3462fce10444071bc7a159aaea7c7a5e3f307e155d76cd16fccf40d2cece17",
+      "e2e00000-0000-4000-8000-000000000004": "04ebad87f744f00863951b8ad7a06ab418702ee4df4864a9091bd2486352feac154c3462fce10444071bc7a159aaea7c7a5e3f307e155d76cd16fccf40d2cece17",
+    },
+  },
   // The job queue (retries, e.g. SMS in #14). Bindings aren't inherited, so each environment
   // names its own queue; create them once with `wrangler queues create` (environments.md §7).
   "queues": {
@@ -67,6 +79,10 @@
         "OTP_SMS_FILL_LINE": "1",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGSxdHaXpQTNGov4",
         "CF_ACCESS_TEAM_DOMAIN": "ack-emmanuel.cloudflareaccess.com",
+        // ADR 0004 §1: each open election's public key, by election id, committed here before the
+        // voting release is tagged, never set in the dashboard or as a secret. /vote refuses to
+        // encrypt to a key that isn't this one. Empty until the committee enters a key.
+        "ELECTION_PUBLIC_KEYS": {},
       },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "ack-jobs-staging" }],
@@ -97,6 +113,10 @@
         "APP_ENVIRONMENT": "production",
         "CF_ACCESS_TEAM_DOMAIN": "ack-emmanuel.cloudflareaccess.com",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGSw6xC2FNX6wX0k",
+        // ADR 0004 §1: each open election's public key, by election id, committed here before the
+        // voting release is tagged, never set in the dashboard or as a secret. /vote refuses to
+        // encrypt to a key that isn't this one. Empty until the committee enters a key.
+        "ELECTION_PUBLIC_KEYS": {},
       },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "ack-jobs-production" }],

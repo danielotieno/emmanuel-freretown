@@ -10,6 +10,7 @@ import {
   isP256PublicKey,
   mayDo,
   nextStatus,
+  pinnedKeyFor,
   POSITION_TEMPLATES,
   readFingerprint,
   readPublicKey,
@@ -127,6 +128,34 @@ describe("public keys and fingerprints (ADR 0004 §1)", () => {
     expect(readFingerprint(fingerprint.toUpperCase())).toBe(fingerprint.replace(/ /g, ""));
     expect(readFingerprint("abcd")).toBeNull();
     expect(readFingerprint("g".repeat(32))).toBeNull();
+  });
+});
+
+describe("pinnedKeyFor (ADR 0004 §1, #34)", () => {
+  // The synthetic key pinned for the e2e elections in wrangler.jsonc: nobody's real key.
+  const hex =
+    "04ebad87f744f00863951b8ad7a06ab418702ee4df4864a9091bd2486352feac154c3462fce10444071bc7a159aaea7c7a5e3f307e155d76cd16fccf40d2cece17";
+  const id = "e2e00000-0000-4000-8000-000000000001";
+  const other = "e2e00000-0000-4000-8000-000000000002";
+
+  it("reads the key pinned for the election, as wrangler.jsonc's object or as JSON text", () => {
+    expect(pinnedKeyFor({ [id]: hex }, id)).toEqual(readPublicKey(hex));
+    expect(pinnedKeyFor(JSON.stringify({ [id]: hex }), id)).toEqual(readPublicKey(hex));
+  });
+
+  it("has none for an election that isn't pinned, or when nothing is", () => {
+    expect(pinnedKeyFor({ [id]: hex }, other)).toBeNull();
+    expect(pinnedKeyFor({}, id)).toBeNull();
+    expect(pinnedKeyFor(undefined, id)).toBeNull();
+    expect(pinnedKeyFor("", id)).toBeNull();
+    expect(pinnedKeyFor("not json", id)).toBeNull();
+    // An inherited property is not a pin.
+    expect(pinnedKeyFor({}, "constructor")).toBeNull();
+  });
+
+  it("refuses a pin that isn't a P-256 public key", () => {
+    expect(pinnedKeyFor({ [id]: hex.slice(0, 128) }, id)).toBeNull();
+    expect(pinnedKeyFor({ [id]: 42 }, id)).toBeNull();
   });
 });
 

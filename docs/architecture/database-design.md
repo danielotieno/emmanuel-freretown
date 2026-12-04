@@ -203,7 +203,7 @@ CREATE INDEX registration_decision_reg_idx ON registration_decision (registratio
 CREATE TABLE phone_challenge (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   phone_e164   text NOT NULL CHECK (phone_e164 ~ '^\+254[17][0-9]{8}$'),
-  purpose      text NOT NULL CHECK (purpose IN ('REGISTRATION','STATUS_CHECK')),
+  purpose      text NOT NULL CHECK (purpose IN ('REGISTRATION','STATUS_CHECK','VOTE')),  -- VOTE: #34
   code_hash    text NOT NULL,
   attempts     integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
   expires_at   timestamptz NOT NULL,
@@ -566,7 +566,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`). §7.5 sketches what #34 and #36 add; each of those issues settles its table here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`). §7.5 sketches what #36 adds; it settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -712,6 +712,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | `EL006` | Ballots aren't shuffled yet, or already are (`shuffle_ballots`, `count_ballots`, `export_ballots`) |
 | `EL007` | Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, `freeze_electorate`, §7.6) |
 | `EL008` | The member can no longer vote: their record is not `ACTIVE` or `INACTIVE` (D71; `voter_participation_guard`, `pilot_paper_checkin_guard`, §7.7) |
+| `EL009` | The member votes in person: they had no personal phone when the electorate was frozen (E1; `voter_participation_guard`, §7.8) |
 
 | Rule | Where |
 |---|---|
@@ -809,7 +810,7 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 ### 7.5 Tables the next issues add (sketch, settled by each issue here first)
 
 - **`online_tally` (#36):** per position and candidate or abstain, `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`, as `paper_tally` (§7.7) without a spoilt line.
-- **The online vote (#34):** inserts its `voter_participation` row (`ONLINE`, §7.7) first, then calls `cast_ballot`, in one transaction (invariant 1, ADR 0004 §2).
+- **The online vote (#34):** settled in §7.8.
 - **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
 - **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
 - **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51). #36 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again.
@@ -980,3 +981,34 @@ GRANT SELECT ON voter_participation, pilot_paper_checkin, paper_tally TO readonl
 ```
 
 The check-in (`checkIn`) inserts the `MANUAL` participation with `ON CONFLICT DO NOTHING`. That waits for an online vote being recorded for the same member, then inserts nothing, and the module reads what is there: at an official election the check-in is refused (`already_voted_online`); at a pilot it records the paper ballot in `pilot_paper_checkin` and tells the officer. A second check-in is `already_checked_in`. The voter search (`findVoters`) reads only the election's electorate, by FWO number or name, and returns names and FWO numbers with each member's state, never a phone number. The full trigger bodies are in migration `0022`.
+
+### 7.8 Online voting (#34)
+
+`/vote` (D27, D57, ADR 0004). No new table: an online vote is a `voter_participation` row (`ONLINE`, §7.7), a ballot in the cast box through `cast_ballot` (§7.2) and an audit entry, in one transaction (invariant 1).
+
+```sql
+-- One phone code per sitting (D57): the code's purpose.
+ALTER TABLE phone_challenge DROP CONSTRAINT phone_challenge_purpose_check,
+  ADD CONSTRAINT phone_challenge_purpose_check
+    CHECK (purpose IN ('REGISTRATION','STATUS_CHECK','VOTE'));
+
+-- voter_participation_guard (§7.7) gains, for an ONLINE row, after its other checks:
+--   IF NEW.channel = 'ONLINE' AND EXISTS (SELECT 1 FROM public.electorate_entry ee
+--        WHERE ee.election_id = NEW.election_id AND ee.member_id = NEW.member_id
+--          AND NOT ee.remote_allowed) THEN RAISE ... USING ERRCODE = 'EL009';
+-- (A member not in the electorate is still refused by the foreign key, §7.7.) Migration 0024.
+```
+
+| Rule | Where |
+|---|---|
+| A sitting starts with one code sent to the phone typed with the FWO number (Turnstile and the rate limits of FR-2, rule 8). The code's token isn't spent by a vote: it is the sitting, good for 15 minutes from the code being verified (`TOKEN_VALID_SECONDS`, #15), for that phone only. After that the member asks for a new code (D57: "stop and return later with a new code") | Verification module, `checkVoteSitting`; `phone_challenge.purpose = 'VOTE'` |
+| The voter is the member whose FWO number and phone are both those typed (D27; a phone is one member's, D20), whose record is `ACTIVE` or `INACTIVE` (D71). Any non-match, and a member with nothing open to vote in, get the same answer (rule 3) | Elections module, `findVoterElections`, `castOnlineVote` |
+| Listed: every election in `VOTING_OPEN` with online voting on, inside its window, whose electorate holds the member with `remote_allowed` (E1), with at least one contested position (E3); each marked voted or not, whichever channel. No counts (D57) | `findVoterElections` |
+| Only a member who had a personal phone at the freeze votes online; the rest vote in person (E1) | `voter_participation_guard`, `EL009`; the module checks first, so the member sees it plainly |
+| A ballot answers every contested position (E3) in the election, with an accepted candidate of that position or an abstention, and nothing else | `castOnlineVote` |
+| Encrypted in the server action, to the election's public key, which must equal the key pinned for that election in the Worker's `ELECTION_PUBLIC_KEYS` var (ADR 0004 §1). If it differs, nothing is written and an operator alert goes out (`reportError`) | `castOnlineVote`; `pinnedKeyFor` (elections module), read by `pinnedElectionKey` in `src/app/_lib/env.ts` |
+| In one transaction: the participation first, so the primary key refuses a second vote or a vote after a check-in (invariant 2); then `cast_ballot`, which refuses after close (`EL005`); then the audit entry. A refusal undoes all three | `castOnlineVote` |
+| The ballot's format: `online-ballot.ts` (election id, then each contested position's id and the candidate chosen or an abstention, padded to 512 bytes; 593 bytes encrypted) | Elections module; the offline tool reads the same (#36) |
+| Audit: `election.vote`, the PUBLIC actor, on the election, with the member and the channel only, never the ballot, its ciphertext or a choice (ADR 0004 §2) | `castOnlineVote` |
+| Nothing about a choice, the ciphertext or the cast row in logs, alerts or responses: logs carry the outcome only | `/vote` server action |
+

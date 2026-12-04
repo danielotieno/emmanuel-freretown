@@ -30,6 +30,20 @@ export {
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
 export {
+  ABSTAIN,
+  castOnlineVote,
+  findVoterElections,
+  listVotingSchedule,
+  type BallotCandidate,
+  type BallotPosition,
+  type OnlineVoteRefusal,
+  type OnlineVoteResult,
+  type ScheduledElection,
+  type VoterElection,
+  type VoterElectionsResult,
+  type VoterSitting,
+} from "./online-vote";
+export {
   checkIn,
   confirmPaperTally,
   enterPaperTally,
@@ -51,6 +65,7 @@ export {
   mayDo,
   POSITION_TEMPLATES,
   readFingerprint,
+  pinnedKeyFor,
   readPublicKey,
   type ElectionScope,
   type ElectionStatus,
