@@ -1,6 +1,13 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { safeQuery, SafeDatabaseError, type DbOrTx, type Transaction } from "../../db";
-import { candidate, election, electionRound, member, position } from "../../db/schema";
+import {
+  candidate,
+  election,
+  electionRound,
+  electorateEntry,
+  member,
+  position,
+} from "../../db/schema";
 import type { RoleGrant } from "../access";
 import * as audit from "../audit";
 import {
@@ -53,6 +60,8 @@ export type ElectionRefusal =
   | "already_nominated"
   /** Nominations can't close while a nomination is neither accepted nor withdrawn (EL004). */
   | "nominations_pending"
+  /** Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, EL007). */
+  | "candidate_not_eligible"
   /** The fingerprint typed doesn't match the key entered. */
   | "fingerprint_mismatch"
   /** Voting needs its window, and online voting a confirmed key. */
@@ -91,6 +100,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "already_elected";
     case "EL004":
       return "nominations_pending";
+    case "EL007":
+      return "candidate_not_eligible";
     case "EL005":
     case "EL006":
       return "wrong_status";
@@ -293,7 +304,7 @@ export async function advanceElection(
   db: DbOrTx,
   actor: ElectionActor,
   input: { electionId: string; version: number; to: ElectionStatus },
-): Promise<ElectionResult<{ ballotsShuffled?: number }>> {
+): Promise<ElectionResult<{ ballotsShuffled?: number; electorate?: ElectorateSize }>> {
   if (!Object.hasOwn(TRANSITIONS, input.to)) {
     return mayDo(actor.grants, "administer")
       ? { ok: false, reason: "not_yet" }
@@ -317,13 +328,16 @@ export async function advanceElection(
       }
       throw error;
     }
+    // Closing nominations froze the electorate in the same statement (election_freeze_electorate):
+    // its size goes in the audit entry, a count only.
+    const electorate = to === "NOMINATIONS_CLOSED" ? await electorateSize(tx, current.id) : null;
     await audit.write(tx, {
       actor: staff(actor),
       action: `election.${TRANSITIONS[to]}`,
       entityType: "election",
       entityId: current.id,
       before: { status: current.status },
-      after: { status: to },
+      after: electorate ? { status: to, electorate: { ...electorate } } : { status: to },
       requestId: actor.requestId,
     });
     if (to === "VOTING_CLOSED" && current.onlineVoting) {
@@ -334,7 +348,7 @@ export async function advanceElection(
       );
       return { ballotsShuffled: rows[0]!.n };
     }
-    return {};
+    return electorate ? { electorate } : {};
   });
 }
 
@@ -583,6 +597,84 @@ export function withdrawCandidacy(db: DbOrTx, actor: ElectionActor, candidateId:
   return changeCandidacy(db, actor, candidateId, "WITHDRAWN", "withdraw");
 }
 
+// ---------------------------------------------------------------- the electorate (#33)
+
+/** How many may vote: in all, online (a personal phone, E1) and manually. Counts only. */
+export interface ElectorateSize {
+  eligible: number;
+  online: number;
+  manual: number;
+}
+
+function size(eligible: number, online: number): ElectorateSize {
+  return { eligible, online, manual: eligible - online };
+}
+
+/** The frozen electorate's size (after nominations close). */
+async function electorateSize(db: DbOrTx, electionId: string): Promise<ElectorateSize> {
+  const [row] = await safeQuery(() =>
+    db
+      .select({
+        eligible: sql<number>`count(*)::int`,
+        online: sql<number>`(count(*) FILTER (WHERE ${electorateEntry.remoteAllowed}))::int`,
+      })
+      .from(electorateEntry)
+      .where(eq(electorateEntry.electionId, electionId)),
+  );
+  return size(row?.eligible ?? 0, row?.online ?? 0);
+}
+
+/**
+ * The electorate as the committee sees it on the election's page: frozen once nominations
+ * close; while they are open, who the freeze would take now (D22, D54, D71), from the same
+ * function the freeze uses; nothing before. With it, which candidates are in it, so the
+ * committee can see before closing what would refuse the close (invariant 6, EL007).
+ */
+async function electorateFor(
+  db: DbOrTx,
+  row: typeof election.$inferSelect,
+): Promise<{ electorate: ElectionDetail["electorate"]; eligibleCandidates: Set<string> }> {
+  if (row.status === "DRAFT") return { electorate: null, eligibleCandidates: new Set() };
+  if (row.status === "NOMINATIONS_OPEN") {
+    const [counts] = await safeQuery(() =>
+      db.execute<{ eligible: number; online: number }>(
+        sql`SELECT count(*)::int AS eligible,
+                   (count(*) FILTER (WHERE x.remote_allowed))::int AS online
+              FROM public.electorate_members(${row.id}::uuid) x`,
+      ),
+    ).then((r) => r.rows);
+    // One call of the function, joined to the election's candidates.
+    const { rows } = await safeQuery(() =>
+      db.execute<{ member_id: string }>(
+        sql`SELECT DISTINCT x.member_id
+              FROM public.electorate_members(${row.id}::uuid) x
+              JOIN public.candidate c ON c.member_id = x.member_id AND c.election_id = ${row.id}::uuid`,
+      ),
+    );
+    return {
+      electorate: { frozen: false, ...size(counts?.eligible ?? 0, counts?.online ?? 0) },
+      eligibleCandidates: new Set(rows.map((r) => r.member_id)),
+    };
+  }
+  const rows = await safeQuery(() =>
+    db
+      .select({ memberId: electorateEntry.memberId })
+      .from(electorateEntry)
+      .innerJoin(
+        candidate,
+        and(
+          eq(candidate.memberId, electorateEntry.memberId),
+          eq(candidate.electionId, electorateEntry.electionId),
+        ),
+      )
+      .where(eq(electorateEntry.electionId, row.id)),
+  );
+  return {
+    electorate: { frozen: true, ...(await electorateSize(db, row.id)) },
+    eligibleCandidates: new Set(rows.map((r) => r.memberId)),
+  };
+}
+
 // ---------------------------------------------------------------- reading
 
 export interface ElectionSummary {
@@ -604,6 +696,8 @@ export interface ElectionSummary {
 }
 
 export interface ElectionDetail extends ElectionSummary {
+  /** Null while DRAFT; a preview while nominations are open; frozen once they close (#33). */
+  electorate: (ElectorateSize & { frozen: boolean }) | null;
   positions: {
     id: string;
     title: string;
@@ -613,6 +707,8 @@ export interface ElectionDetail extends ElectionSummary {
       name: string | null;
       source: "PRE" | "FLOOR";
       status: (typeof candidate.$inferSelect)["status"];
+      /** In the electorate (or would be, while nominations are open); null while DRAFT. */
+      inElectorate: boolean | null;
     }[];
   }[];
 }
@@ -686,15 +782,20 @@ export async function getElection(
       .where(eq(candidate.electionId, electionId))
       .orderBy(asc(candidate.createdAt)),
   );
+  const { electorate, eligibleCandidates } = await electorateFor(db, row);
   return {
     ok: true,
     election: {
       ...summary(row),
+      electorate,
       positions: positions.map((p) => ({
         ...p,
         candidates: candidates
           .filter((c) => c.positionId === p.id)
-          .map(({ positionId: _, ...c }) => c),
+          .map(({ positionId: _, ...c }) => ({
+            ...c,
+            inElectorate: electorate ? eligibleCandidates.has(c.memberId) : null,
+          })),
       })),
     },
   };

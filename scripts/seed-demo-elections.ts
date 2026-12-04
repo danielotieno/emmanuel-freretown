@@ -19,7 +19,7 @@
  *   DATABASE_URL=… pnpm testing:seed-elections --remove
  *
  * `--remove` deletes the demo elections and everything in them (positions, candidates, cast and
- * shuffled ballots, office holders) and the demo members, so the demo can be run again. Their
+ * shuffled ballots, office holders, electorates) and the demo members, so the demo can be run again. Their
  * audit entries stay with their values blanked, and one new entry records each run, as
  * `testing:remove-registration` does. It runs as the owner because the application may delete
  * none of these rows, by design.
@@ -102,13 +102,13 @@ export async function seedDemoElections(client: ClientBase, window: Window): Pro
     for (let n = 1; n <= MEMBERS_PER_HBC; n++) {
       const fwo = String(hbc.fwoBase + n);
       const { rows } = await client.query<{ id: string }>(
-        `INSERT INTO member (fwo_number, full_name, phone_e164, language)
-         VALUES ($1, $2, $3, 'en') RETURNING id`,
+        `INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+         VALUES ($1, $2, $3, 'en', now() - interval '1 day') RETURNING id`,
         [fwo, `Demo Member ${hbc.name} ${String(n).padStart(2, "0")}`, `+254700${fwo}`],
       );
       const memberId = rows[0]!.id;
-      // Members since yesterday: the electorate counts membership as at the moment nominations
-      // open (D54), which in this transaction is now().
+      // Members since yesterday: the electorate takes members approved before nominations open
+      // (D22), in their HBC as at that moment (D54), which in this transaction is now().
       await client.query(
         `INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
          VALUES ($1, $2, now() - interval '1 day')`,
@@ -198,7 +198,14 @@ export async function removeDemoElections(client: ClientBase): Promise<Removed> 
   );
   const candidateIds = candidateRows.map((c) => c.id);
 
-  for (const table of ["ballot_cast", "ballot", "office_holder", "candidate", "position"]) {
+  for (const table of [
+    "ballot_cast",
+    "ballot",
+    "office_holder",
+    "electorate_entry",
+    "candidate",
+    "position",
+  ]) {
     await client.query(`DELETE FROM ${table} WHERE election_id = ANY($1)`, [electionIds]);
   }
   await client.query("DELETE FROM election WHERE id = ANY($1)", [electionIds]);

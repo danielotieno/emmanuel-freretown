@@ -566,7 +566,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`). §7.5 sketches the tables #33–#36 add; each of those issues settles its table here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`). §7.5 sketches the tables #34–#36 add; each of those issues settles its table here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -710,6 +710,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | `EL004` | Nominations can't close while a nomination is neither accepted nor withdrawn |
 | `EL005` | The election isn't open for online votes (`cast_ballot`) |
 | `EL006` | Ballots aren't shuffled yet, or already are (`shuffle_ballots`, `count_ballots`, `export_ballots`) |
+| `EL007` | Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, `freeze_electorate`, §7.6) |
 
 | Rule | Where |
 |---|---|
@@ -733,7 +734,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | Online ballots go only into the cast box, under the election row's lock, while VOTING_OPEN, online voting is on and `clock_timestamp()` is inside the window | `cast_ballot` (ADR 0004 §2), `EL005` |
 | Ballots move to `ballot` once, in random order with new ids, after voting closes; the cast box is truncated when empty | `shuffle_ballots`, `EL006` |
 | Ballots are counted and exported only after shuffling; each export is audited | `count_ballots`, `export_ballots`, `EL006` |
-| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations`, `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves, with the request id. Named here for later issues (ADR 0004): `election.vote`, the online vote's entry, recording election, member and channel only, never the ballot (#34); `election.destroy_key`, the committee's record that the keyholders destroyed the key (#36) | Elections module, in the same transaction |
+| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations` (with the frozen electorate's size: eligible, online and manual counts, §7.6), `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves, with the request id. Named here for later issues (ADR 0004): `election.vote`, the online vote's entry, recording election, member and channel only, never the ballot (#34); `election.destroy_key`, the committee's record that the keyholders destroyed the key (#36) | Elections module, in the same transaction |
 
 ```sql
 CREATE FUNCTION public.cast_ballot(p_election_id uuid, p_ciphertext bytea)
@@ -805,10 +806,39 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 
 ### 7.5 Tables the next issues add (sketch, settled by each issue here first)
 
-- **`electorate_entry` (#33):** `(election_id, member_id)` primary key, `remote_allowed` (E1). Written once, when nominations close, from membership as at `nominations_opened_at` (D22, D54, Q25). Nominations can't close unless every ACCEPTED candidate is in it (invariant 6). Removed by #121 (D51).
-- **`voter_participation` (#34, #35):** `election_id`, `member_id`, `channel` (`ONLINE`/`MANUAL`), `recorded_by_user_id` (MANUAL only), `voted_at`. `UNIQUE (election_id, member_id)` (invariant 2); foreign key to `electorate_entry`.
+- **`voter_participation` (#34, #35):** `election_id`, `member_id`, `channel` (`ONLINE`/`MANUAL`), `recorded_by_user_id` (MANUAL only), `voted_at`. `UNIQUE (election_id, member_id)` (invariant 2); foreign key to `electorate_entry`. A vote or check-in is refused for a member whose record is not `ACTIVE` or `INACTIVE` at that moment, though they stay in the electorate (D71).
 - **`pilot_paper_checkin` (#35, D38):** `(election_id, member_id)` primary key, `recorded_by_user_id`, `checked_in_at`. Only for a pilot election and a member whose participation is ONLINE. So a pilot's paper ballot after an online vote is recorded without weakening `voter_participation`'s one row per member for official elections.
 - **`paper_tally` and `online_tally` (#35, #36):** per position and candidate (or abstain), `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`.
 - **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
 - **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
-- **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51).
+- **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51). #36 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again.
+
+### 7.6 The electorate (#33)
+
+Who may vote in an election is frozen when its nominations close (invariant 5), from membership as it stood when they opened (D22, D54, Q25) and member status at the freeze (D71). The app only reads it.
+
+```sql
+CREATE TABLE electorate_entry (
+  election_id     uuid NOT NULL REFERENCES election(id),
+  member_id       uuid NOT NULL REFERENCES member(id),
+  remote_allowed  boolean NOT NULL,           -- E1: a personal phone at the freeze, so may vote online
+  CONSTRAINT electorate_entry_pkey PRIMARY KEY (election_id, member_id)
+);
+CREATE INDEX electorate_entry_member_idx ON electorate_entry (member_id);
+```
+
+| Rule | Where |
+|---|---|
+| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee who is eligible while nominations are open |
+| When the status moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement, the electorate is written from `electorate_members`; then, if an ACCEPTED candidate is not in it, the close is refused and undone (invariant 6, `EL007`). A candidate marked `DECEASED` or `TRANSFERRED_OUT` while nominations are open must be withdrawn first (D71) | `election_freeze_electorate`, an `AFTER UPDATE OF status` trigger, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')`, running `freeze_electorate()` (`SECURITY DEFINER`) |
+| Written once: the status moves one step forward only, so the trigger fires once per election. Never changed after: `app_runtime` and `readonly_ops` may only read it. A member marked `DECEASED` or `TRANSFERRED_OUT` after the freeze stays in it (D71); #34 and #35 refuse their vote | Grants below |
+| The close's audit entry records the electorate's size: eligible, online (`remote_allowed`) and manual counts, never who | Elections module, `advanceElection` |
+| Removed one week after the final result, as the owner (D51) | #121 |
+
+```sql
+GRANT SELECT ON electorate_entry TO app_runtime, readonly_ops;   -- nothing else, to either
+REVOKE ALL ON FUNCTION public.electorate_members(uuid), public.freeze_electorate() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readonly_ops;
+```
+
+The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after, and marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries. Who is in it is not listed there: the printed list for the list check comes with #139 (D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.

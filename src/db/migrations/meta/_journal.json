@@ -134,6 +134,20 @@
       "when": 1796326506564,
       "tag": "0018_elections_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796365488372,
+      "tag": "0019_electorate_entry",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796365489561,
+      "tag": "0020_electorate_snapshot",
+      "breakpoints": true
     }
   ]
 }
