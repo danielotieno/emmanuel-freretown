@@ -466,7 +466,7 @@ async function settleOutcomes(
  * when the re-run's own parent is a re-run that tied. `candidate_guard` allows each change only
  * with that evidence; each is audited as `candidate.settle_by_rerun`.
  */
-export async function settleByRerun(
+async function settleByRerun(
   tx: Transaction,
   actor: ElectionActor,
   from: { electionId: string; memberId: string; status: "ELECTED" | "NOT_ELECTED" | "WITHDRAWN" },
@@ -850,7 +850,6 @@ export interface ElectionSummary {
   keyConfirmed: boolean;
   /** A re-run decides one tied position of its parent (D77). */
   kind: "REGULAR" | "RERUN";
-  parentElectionId: string | null;
   version: number;
 }
 
@@ -901,7 +900,6 @@ export function summary(row: typeof election.$inferSelect): ElectionSummary {
     fingerprint: row.publicKeyFingerprint ? formatFingerprint(row.publicKeyFingerprint) : null,
     keyConfirmed: row.keyConfirmedAt !== null,
     kind: row.kind,
-    parentElectionId: row.parentElectionId,
     version: row.version,
   };
 }

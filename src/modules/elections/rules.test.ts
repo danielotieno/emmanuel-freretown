@@ -18,6 +18,7 @@ import {
   readPublicKey,
   removalDueAt,
   removalPlan,
+  rerunTitle,
   sameWinner,
   type ElectionWork,
   type RemovalState,
@@ -335,5 +336,15 @@ describe("removalPlan (D51–D53, D77, database-design.md §7.10, §7.13)", () =
       kind: "due",
       steps: ["nominations"],
     });
+  });
+});
+
+describe("rerunTitle (D77)", () => {
+  it("names the original and the position, within 120 characters", () => {
+    expect(rerunTitle("Jerusalem HBC", "Chairperson")).toBe("Jerusalem HBC: Chairperson re-run");
+    const long = rerunTitle("x".repeat(120), "Chairperson");
+    expect([...long]).toHaveLength(120);
+    expect(long).toMatch(/…: Chairperson re-run$/);
+    expect(checkTitle(long)).toBe(long);
   });
 });

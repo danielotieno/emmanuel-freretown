@@ -11,7 +11,7 @@ import {
   type ElectionActor,
   type ElectionResult,
 } from "./admin";
-import { checkTitle } from "./rules";
+import { checkTitle, rerunTitle } from "./rules";
 
 /**
  * Re-runs (#228, E3, D77, database-design.md §7.13). A tie for first place at an official
@@ -20,21 +20,6 @@ import { checkTitle } from "./rules";
  * The database enforces each of these whatever the caller does; its outcome is carried back to
  * the original's tied candidates by `settleByRerun` (admin.ts).
  */
-
-/** The suggested title: the original's, then the position. At most 120 characters. */
-export function rerunTitle(parentTitle: string, positionTitle: string): string {
-  const suffix = `: ${positionTitle} re-run`;
-  const room = 120 - [...suffix].length;
-  const parent = [...parentTitle];
-  const head =
-    parent.length > room
-      ? `${parent
-          .slice(0, room - 1)
-          .join("")
-          .trimEnd()}…`
-      : parentTitle;
-  return `${head}${suffix}`;
-}
 
 /**
  * Creates the re-run for a tied position of an official election whose results are declared
@@ -47,7 +32,7 @@ export function rerunTitle(parentTitle: string, positionTitle: string): string {
 export async function createRerun(
   db: DbOrTx,
   actor: ElectionActor,
-  input: { electionId: string; positionId: string; title?: string },
+  input: { electionId: string; positionId: string },
 ): Promise<ElectionResult<{ electionId: string }>> {
   try {
     return await run(db, actor, "administer", async (tx) => {
@@ -71,7 +56,7 @@ export async function createRerun(
           .orderBy(asc(candidate.createdAt), asc(candidate.id)),
       );
       if (candidates.length < 2) throw new Refused("wrong_status");
-      const title = checkTitle(input.title ?? rerunTitle(parent.title, tied.title));
+      const title = checkTitle(rerunTitle(parent.title, tied.title));
       if (!title) throw new Refused("invalid");
 
       const [row] = await safeQuery(() =>

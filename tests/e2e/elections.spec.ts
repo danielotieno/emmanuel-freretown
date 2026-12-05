@@ -484,13 +484,15 @@ test("the committee creates the re-run for an official election's tie", async ({
   await expect(page.getByRole("heading", { level: 1, name: rerunTitle })).toBeVisible();
   await expect(page.getByRole("link", { name: tie.title })).toBeVisible();
   elections.push(page.url().split("/elections/")[1]!.split("?")[0]!);
-  // Only the tied candidates stand: no nominations, no list check of its own.
+  // Only the tied candidates stand: no nominations.
   for (const name of [tie.a.name, tie.b.name]) {
     await expect(page.getByRole("button", { name: `Withdraw ${name}` })).toBeVisible();
   }
   await expect(page.getByRole("button", { name: /Withdraw/ })).toHaveCount(2);
   await expect(page.getByRole("link", { name: /Enter a nomination/ })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Safeguards" })).toHaveCount(0);
+  // Its integrity report covers the time since the original's list was fixed; no list check.
+  await expect(page.getByRole("link", { name: /Integrity report/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /List check/ })).toHaveCount(0);
   await expectNoAxeViolations(page);
 
   // The original links to it, and creates no second one.

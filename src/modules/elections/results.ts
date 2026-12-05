@@ -272,6 +272,11 @@ export interface ElectionResults {
     nominationsRemovedAt: Date | null;
     /** The open complaint, which holds the removal until it is settled (D74). */
     complaint: { id: string; openedAt: Date } | null;
+    /**
+     * Another election of the family, its original or a re-run, with a complaint open: that
+     * holds this one's removal too (D77). Null when none.
+     */
+    heldBy: { electionId: string; title: string } | null;
     /** What the daily removal does with the election now. */
     plan: RemovalPlan;
   } | null;
@@ -352,12 +357,23 @@ async function removalOf(
         FROM public.election_final_result(${row.id}::uuid) f`),
   );
   const { final_ms, settled, complaint_open, now_ms } = rows[0]!;
+  const { rows: held } = complaint_open
+    ? await safeQuery(() =>
+        db.execute<{ id: string; title: string }>(sql`
+          SELECT e.id, e.title FROM public.election_complaint c
+            JOIN public.election e ON e.id = c.election_id
+           WHERE c.settled_at IS NULL AND c.election_id <> ${row.id}::uuid
+             AND c.election_id IN (SELECT public.election_family(${row.id}::uuid))
+           ORDER BY c.opened_at LIMIT 1`),
+      )
+    : { rows: [] };
   const finalResultAt = settled && final_ms !== null ? new Date(Number(final_ms)) : null;
   return {
     finalResultAt,
     recordsRemovedAt: row.recordsRemovedAt,
     nominationsRemovedAt: row.nominationsRemovedAt,
     complaint: complaint ?? null,
+    heldBy: held[0] ? { electionId: held[0].id, title: held[0].title } : null,
     plan: removalPlan(
       {
         finalResultAt: finalResultAt ?? row.resultsDeclaredAt!,

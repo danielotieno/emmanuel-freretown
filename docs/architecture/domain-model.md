@@ -186,7 +186,7 @@ A re-run is modelled as a new Election (`kind = RERUN`, `parent_election_id` set
 How it runs (D77, #228, `database-design.md` §7.13):
 
 - The election committee creates the re-run once the parent's results are declared, from the tied position. It is an election of its own in the parent's round and scope, opened at once with only the tied candidates entered as accepted; no one else can be nominated. One re-run per tie, and never at a pilot (D75).
-- Its electorate is the parent's frozen electorate, member for member, so it has no list check and no integrity report of its own (D58): the parent's apply.
+- Its electorate is the parent's frozen electorate, member for member, so it has no list check of its own (D58): the parent's applies. Its integrity report covers the time from the parent's freeze to its own, so a phone change after the parent's voting still shows before the re-run votes.
 - Until the committee closes its nominations, a tied candidate may withdraw. Their candidacy in the parent ends then as not elected. One candidate left alone is elected unopposed (E3).
 - Each re-run has its own key pair, and its voting can't open on the day it is created (ADR 0004 §1, EL016).
 - Its declared result settles the parent's tied candidates: the winner is elected there, the others not elected, each with an audit entry. If it ties again, a re-run of the re-run follows, and its result is carried back up to the parent.

@@ -165,6 +165,21 @@ export function checkTitle(input: string): string | null {
   return length >= 2 && length <= 120 ? value : null;
 }
 
+/** A re-run's title (D77): the original's, then the position. At most 120 characters. */
+export function rerunTitle(parentTitle: string, positionTitle: string): string {
+  const suffix = `: ${positionTitle} re-run`;
+  const room = 120 - [...suffix].length;
+  const parent = [...parentTitle];
+  const head =
+    parent.length > room
+      ? `${parent
+          .slice(0, room - 1)
+          .join("")
+          .trimEnd()}…`
+      : parentTitle;
+  return `${head}${suffix}`;
+}
+
 /** ADR 0004 §1: a raw uncompressed P-256 point, 65 bytes starting 0x04. */
 export function isP256PublicKey(key: Uint8Array): boolean {
   return key.length === 65 && key[0] === 0x04;

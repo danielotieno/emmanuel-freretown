@@ -45,6 +45,10 @@ BEGIN
     NEW.nominations_closed_at := NULL;
     NEW.voting_closed_at := NULL;
     NEW.results_declared_at := NULL;
+    -- EL016 counts from the re-run's creation, so the database's clock sets it, not the caller.
+    IF NEW.kind = 'RERUN' THEN
+      NEW.created_at := now();
+    END IF;
     IF NEW.kind = 'RERUN' AND NEW.voting_opens_at IS NOT NULL
        AND (NEW.voting_opens_at AT TIME ZONE 'Africa/Nairobi')::date
            <= (NEW.created_at AT TIME ZONE 'Africa/Nairobi')::date THEN

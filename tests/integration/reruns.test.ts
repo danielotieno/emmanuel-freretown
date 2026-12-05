@@ -16,7 +16,6 @@ import {
   nominate,
   openComplaint,
   removeDueElectionRecords,
-  rerunTitle,
   updateElection,
   withdrawCandidacy,
   type ElectionActor,
@@ -127,8 +126,9 @@ async function audits(tx: Transaction, entityId: string) {
 }
 
 /**
- * Moves an election's creation, or its final result, back: only election_guard sets them, so the
- * test turns the guard off as the owner for one statement (rolled back with the test).
+ * Moves a re-run's creation, or an election's final result, back: election_guard sets both and
+ * refuses a change, so the test turns it off as the owner for one statement (rolled back with
+ * the test).
  */
 async function backdate(
   tx: Transaction,
@@ -286,7 +286,6 @@ describe("creating a re-run (E3, D77)", () => {
       const { election: rerun, position } = await rerunOf(tx, rerunId);
       expect(rerun).toMatchObject({
         kind: "RERUN",
-        parentElectionId: t.electionId,
         status: "NOMINATIONS_OPEN",
         roundId: t.roundId,
         scopeType: "HBC",
@@ -398,11 +397,14 @@ describe("creating a re-run (E3, D77)", () => {
       // for their tied position in the original.
       expect(await statuses(tx, rerunId)).toHaveLength(2);
 
-      // No list check or integrity report of its own: the original's apply (D58, D77).
-      expect(await getIntegrityReport(tx, OFFICER, rerunId)).toEqual({
-        ok: false,
-        reason: "wrong_status",
-      });
+      // No list check of its own: the original's applies (D58, D77). Its integrity report runs
+      // from the original's freeze, where the original's report ends, to its own.
+      const { rows: closed } = await tx.execute<{ at: Date }>(
+        sql`SELECT nominations_closed_at AS at FROM election WHERE id = ${t.electionId}`,
+      );
+      const { report } = ok(await getIntegrityReport(tx, OFFICER, rerunId));
+      expect(report.from).toEqual(new Date(closed[0]!.at));
+      expect(report.frozen).toBe(false);
       expect(
         await advanceElection(tx, OFFICER, {
           electionId: rerunId,
@@ -417,6 +419,39 @@ describe("creating a re-run (E3, D77)", () => {
             VALUES (${rerunId}, 'Test Signer', 'HBC_CHAIR', current_date, 'test-officer-228')`),
         ),
       ).not.toBeNull();
+    });
+  });
+
+  it("votes on the original's frozen list, not on who would count now (D51, D77)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const t = await tiedElection(tx);
+      // After the original's freeze: one member joins Jerusalem (approved before the re-run
+      // opens, so a fresh count would take them), and one of its voters transfers out (so a
+      // fresh count would drop them).
+      const late = await aMember(tx, "Test Late Joiner");
+      await asOwner(tx, () =>
+        tx.execute(sql`UPDATE member_hbc_assignment SET valid_to = now()
+                        WHERE member_id = ${t.members[5]!} AND valid_to IS NULL`),
+      );
+      const { electionId: rerunId } = ok(
+        await createRerun(tx, OFFICER, { electionId: t.electionId, positionId: t.positionId }),
+      );
+      expect((await rerunOf(tx, rerunId)).election.electorate).toMatchObject({ eligible: 8 });
+      ok(await advance(tx, rerunId, "NOMINATIONS_CLOSED"));
+      const entries = async (electionId: string) =>
+        (
+          await asOwner(tx, () =>
+            tx.execute<{ member_id: string; remote_allowed: boolean }>(
+              sql`SELECT member_id, remote_allowed FROM electorate_entry
+                   WHERE election_id = ${electionId} ORDER BY member_id`,
+            ),
+          )
+        ).rows;
+      const frozen = await entries(rerunId);
+      expect(frozen).toEqual(await entries(t.electionId));
+      expect(frozen.map((e) => e.member_id)).toContain(t.members[5]);
+      expect(frozen.map((e) => e.member_id)).not.toContain(late);
     });
   });
 
@@ -438,6 +473,28 @@ describe("creating a re-run (E3, D77)", () => {
         reason: "rerun_same_day",
       });
       ok(await window(new Date(Date.now() + 2 * 24 * ANHOUR)));
+    });
+  });
+});
+
+describe("a re-run's creation time (EL016)", () => {
+  it("is the database's, whatever the writer sends", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const t = await tiedElection(tx);
+      // Inserted directly, claiming to be two days old, with voting in five minutes.
+      expect(
+        await sqlState(tx, () =>
+          tx.execute(sql`
+            INSERT INTO election (round_id, title, scope_type, hbc_id, online_voting, kind,
+                                  parent_election_id, rerun_position_id, created_by_user_id,
+                                  created_at, voting_opens_at, voting_closes_at)
+            SELECT e.round_id, 'Test re-run', e.scope_type, e.hbc_id, false, 'RERUN', e.id,
+                   ${t.positionId}::uuid, 'test-officer-228', now() - interval '2 days',
+                   now() + interval '5 minutes', now() + interval '1 hour'
+              FROM election e WHERE e.id = ${t.electionId}`),
+        ),
+      ).toBe("EL016");
     });
   });
 });
@@ -614,10 +671,15 @@ describe("removal after a re-run's result (D51–D53, D77)", () => {
       ok(await openComplaint(tx, OFFICER, { electionId: rerunId }));
       await backdate(tx, rerunId, "results_declared_at", "8 days");
       expect(await removeDueElectionRecords(tx)).toMatchObject({ records: 0, held: 2 });
-      expect(ok(await getResults(tx, OFFICER, t.electionId)).removal!.plan).toEqual({
-        kind: "held",
-        steps: ["records"],
+      const removal = ok(await getResults(tx, OFFICER, t.electionId)).removal!;
+      expect(removal.plan).toEqual({ kind: "held", steps: ["records"] });
+      // The original's page names what holds it: its own complaint is none.
+      expect(removal.complaint).toBeNull();
+      expect(removal.heldBy).toEqual({
+        electionId: rerunId,
+        title: "Jerusalem HBC: Chairperson re-run",
       });
+      expect(ok(await getResults(tx, OFFICER, rerunId)).removal!.heldBy).toBeNull();
     });
   });
 
@@ -660,14 +722,5 @@ describe("who may create a re-run (§7.4)", () => {
       }
       ok(await createRerun(tx, SUPER, { electionId: t.electionId, positionId: t.positionId }));
     });
-  });
-});
-
-describe("rerunTitle", () => {
-  it("names the original and the position, within 120 characters", () => {
-    expect(rerunTitle("Jerusalem HBC", "Chairperson")).toBe("Jerusalem HBC: Chairperson re-run");
-    const long = rerunTitle("x".repeat(120), "Chairperson");
-    expect([...long]).toHaveLength(120);
-    expect(long).toMatch(/…: Chairperson re-run$/);
   });
 });

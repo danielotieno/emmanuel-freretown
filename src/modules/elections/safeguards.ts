@@ -310,7 +310,9 @@ export interface IntegrityReport {
 
 /**
  * The integrity report for one election (D58): from 30 days before its nominations opened until
- * its electorate was frozen (or now, while nominations are open), both ends included, counts only, never a member's
+ * its electorate was frozen (or now, while nominations are open), both ends included; for a
+ * re-run, from when its original's electorate was frozen, since it votes on that list and the
+ * original's report ends there (D77). Counts only, never a member's
  * name. "For that HBC, department or the parish" counts members with a period of that HBC, or a
  * membership of that department, at any time in the window; for the parish, every member.
  * Election Committee Members only, from nominations open until D51's removal.
@@ -326,8 +328,7 @@ export async function getIntegrityReport(
     db.select().from(election).where(eq(election.id, electionId)),
   );
   if (!row) return { ok: false, reason: "not_found" };
-  // A re-run has none of its own: its electorate is its parent's, whose report applies (D77).
-  if (!row.nominationsOpenedAt || row.recordsRemovedAt || row.kind === "RERUN")
+  if (!row.nominationsOpenedAt || row.recordsRemovedAt)
     return { ok: false, reason: "wrong_status" };
 
   const { rows } = await safeQuery(() =>
@@ -346,10 +347,14 @@ export async function getIntegrityReport(
       phone_requests: Record<string, number>;
     }>(sql`
       WITH w AS (
-        SELECT e.nominations_opened_at - interval '30 days' AS from_at,
+        -- A re-run's parent is declared, so its electorate was frozen (D77).
+        SELECT CASE WHEN e.kind = 'RERUN' THEN p.nominations_closed_at
+                    ELSE e.nominations_opened_at - interval '30 days' END AS from_at,
                coalesce(e.nominations_closed_at, now()) AS until_at,
                e.scope_type, e.hbc_id, e.department_id
-          FROM public.election e WHERE e.id = ${row.id}::uuid
+          FROM public.election e
+          LEFT JOIN public.election p ON p.id = e.parent_election_id
+         WHERE e.id = ${row.id}::uuid
       ), scoped AS (
         SELECT m.id, m.created_at, m.import_id, m.source_registration_id
           FROM public.member m, w

@@ -146,9 +146,8 @@ export default async function ElectionPage({
       : NEXT[e.status];
   const nominating = e.status === "NOMINATIONS_OPEN";
   const committee = mayDo(staff.grants, "keysAndBallots");
-  // A re-run's voters are the original's, fixed and checked at the original (D58, D77).
   const safeguards =
-    mayDo(staff.grants, "safeguards") && !rerun && e.status !== "DRAFT" && e.electorate !== null;
+    mayDo(staff.grants, "safeguards") && e.status !== "DRAFT" && e.electorate !== null;
 
   return (
     <StaffShell staff={staff} current="elections" width="prose">
@@ -367,7 +366,7 @@ export default async function ElectionPage({
           </h2>
           <p className="mt-1 text-ink-muted">
             {rerun
-              ? "The original election's list, as fixed when its nominations closed. Its list check and integrity report cover this re-run."
+              ? "The original election's list, as fixed when its nominations closed, checked by its list check. The integrity report covers the changes since then."
               : e.electorate.frozen
                 ? "The list is fixed."
                 : "As it would be if nominations closed now. It is fixed when they close."}
@@ -393,7 +392,7 @@ export default async function ElectionPage({
         </h2>
         <p className="mt-1 text-ink-muted">
           {rerun && nominating
-            ? "Only the candidates who tied stand, and no one else can be nominated. A candidate may withdraw before nominations close; if one is left, they are elected unopposed."
+            ? "Only the candidates who tied stand, and no one else can be nominated. A candidate may withdraw before nominations close; if one is left, they are elected unopposed. Either way, take the re-run through voting to its declaration, which is the final result; with one candidate or none, turn online voting off in its details, so it needs no key."
             : e.status === "DRAFT"
               ? "Set by who votes. Nominations are entered once they open."
               : nominating
@@ -756,6 +755,20 @@ function Removal(props: {
         <p className="mt-3 text-ink-muted">
           A position is tied, so nothing is removed until the re-run&apos;s result, which is the
           final one.
+        </p>
+      )}
+      {removal.heldBy && (
+        <p className="mt-4 flex gap-2">
+          <AlertIcon className="mt-1" />
+          <span>
+            A complaint is open about{" "}
+            <Link href={`/elections/${removal.heldBy.electionId}`} prefetch={false}>
+              {removal.heldBy.title}
+            </Link>
+            , {rerun ? "which this re-run belongs to" : "a re-run of this election"}. An election
+            and its re-runs are removed together, so nothing more about either is removed until that
+            complaint is settled, on its page.
+          </span>
         </p>
       )}
       {complaint ? (
