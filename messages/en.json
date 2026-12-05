@@ -478,7 +478,7 @@
   "give_other_service_title": "At a Sunday service",
   "give_other_service_body": "Offering baskets are passed at every service. Offering envelopes are available at the church.",
   "give_other_office_title": "At the church office",
-  "give_other_office_body": "On weekdays, in cash or by cheque.",
+  "give_other_office_body": "On weekdays, in cash or by cheque payable to {name}.",
   "give_other_questions": "Questions about giving? Call the church office on",
   "give_impact_title": "Where your gift goes",
   "give_impact_intro": "Every shilling serves the life and mission of the parish.",

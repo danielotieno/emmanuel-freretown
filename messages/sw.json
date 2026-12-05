@@ -321,7 +321,7 @@
   "give_other_service_title": "Katika ibada ya Jumapili",
   "give_other_service_body": "Vikapu vya sadaka hupitishwa katika kila ibada. Bahasha za sadaka zinapatikana kanisani.",
   "give_other_office_title": "Katika ofisi ya kanisa",
-  "give_other_office_body": "Siku za kazi, kwa pesa taslimu au kwa hundi.",
+  "give_other_office_body": "Siku za kazi, kwa pesa taslimu au kwa hundi ya {name}.",
   "give_other_questions": "Una maswali kuhusu kutoa? Piga simu ofisi ya kanisa kwa",
   "give_impact_title": "Toleo lako linakwenda wapi",
   "give_impact_intro": "Kila shilingi inahudumia maisha na utume wa parokia.",
