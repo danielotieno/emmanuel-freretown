@@ -15,6 +15,7 @@ import {
   getElection,
   listVotingSchedule,
   nominate,
+  onlineVotingState,
   setPublicKey,
   updateElection,
   type ElectionActor,
@@ -596,6 +597,52 @@ describe("the public schedule (routes: schedule when closed)", () => {
       expect(Object.keys(mine[0]!).sort()).toEqual(
         ["isPilot", "onlineVoting", "openNow", "title", "votingClosesAt", "votingOpensAt"].sort(),
       );
+    });
+  });
+
+  it("tells the homepage whether online voting is open, coming or neither (#226)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      // Integration tests run one file at a time and roll back, so no other election is here.
+      expect(await onlineVotingState(tx)).toBe("none");
+
+      // A paper-only election, even open, doesn't invite members to vote online.
+      await votingOpen(tx, { checkInOnly: true });
+      expect(await onlineVotingState(tx)).toBe("none");
+
+      // An online election on the schedule, with nominations open: coming.
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`SELECT id FROM hbc WHERE name = 'Jerusalem'`,
+      );
+      const { electionId } = ok(
+        await createElection(tx, OFFICER, {
+          roundId: null,
+          title: "Jerusalem HBC",
+          scope: { type: "HBC", hbcId: rows[0]!.id },
+        }),
+      );
+      ok(
+        await updateElection(tx, OFFICER, {
+          electionId,
+          version: 0,
+          details: {
+            onlineVoting: true,
+            votingOpensAt: new Date(Date.now() + 86_400_000),
+            votingClosesAt: new Date(Date.now() + 90_000_000),
+          },
+        }),
+      );
+      expect(await onlineVotingState(tx)).toBe("none"); // still a draft
+      ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+      expect(await onlineVotingState(tx)).toBe("coming");
+
+      // One open for online votes: open, whatever else is coming.
+      const open = await votingOpen(tx);
+      expect(await onlineVotingState(tx)).toBe("open");
+
+      // Once it closes, the coming one is what's left.
+      ok(await advance(tx, open.electionId, "VOTING_CLOSED"));
+      expect(await onlineVotingState(tx)).toBe("coming");
     });
   });
 });

@@ -451,3 +451,34 @@ export async function listVotingSchedule(db: DbOrTx): Promise<ScheduledElection[
     votingClosesAt: r.votingClosesAt!,
   }));
 }
+
+/** Whether online voting is open now, coming (on the public schedule, not yet open) or neither. */
+export type OnlineVotingState = "open" | "coming" | "none";
+
+/**
+ * Online voting's state for the homepage's way in to /vote (#226): "open" while any election is
+ * open for online votes, "coming" while one that will take online votes is on the public
+ * schedule (from nominations opening, as on /vote) but not open, else "none". Paper-only
+ * elections don't count: the homepage invites members to vote online. A state only: no titles,
+ * times or counts, so it is safe to cache for every visitor.
+ */
+export async function onlineVotingState(db: DbOrTx): Promise<OnlineVotingState> {
+  const [row] = await safeQuery(() =>
+    db
+      .select({
+        scheduled: sql<number>`count(*)::int`,
+        open: sql<boolean>`coalesce(bool_or(coalesce(${openNow}, false)), false)`,
+      })
+      .from(election)
+      .where(
+        and(
+          eq(election.onlineVoting, true),
+          inArray(election.status, ["NOMINATIONS_OPEN", "NOMINATIONS_CLOSED", "VOTING_OPEN"]),
+          sql`${election.votingOpensAt} IS NOT NULL`,
+          sql`${election.votingClosesAt} > now()`,
+        ),
+      ),
+  );
+  if (row?.open) return "open";
+  return row && row.scheduled > 0 ? "coming" : "none";
+}

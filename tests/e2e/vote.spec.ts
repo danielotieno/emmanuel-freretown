@@ -385,3 +385,25 @@ test("first load stays under 200 KB, isn't cached, and Turnstile waits for the c
   expect(turnstileOnFirstLoad).toBe(0);
   expect(response!.headers()["cache-control"]).toContain("no-store");
 });
+
+test("while voting is open, the homepage leads to /vote with a plain link (#226)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const band = page.getByRole("region", { name: en.home_vote_open_title });
+  await expect(band).toBeVisible();
+  await scan(page);
+  const link = band.getByRole("link", { name: en.vote_title });
+  await expect(link).toHaveAttribute("href", "/vote");
+  // A client-side navigation (<Link>) would fetch no new document and keep the homepage's
+  // policy, which blocks Turnstile: so require a document load that carries Turnstile's policy.
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().resourceType() === "document" && new URL(r.url()).pathname === "/vote",
+    ),
+    link.click(),
+  ]);
+  expect(response.headers()["content-security-policy"]).toContain(
+    "frame-src https://challenges.cloudflare.com",
+  );
+});

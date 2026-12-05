@@ -294,5 +294,10 @@
   "vote_err_choices": "Karatasi ya kura imebadilika tangu ulipoifungua. Tafadhali ipitie tena.",
   "vote_err_cannot": "Hatukuweza kurekodi kura yako. Tafadhali zungumza na msimamizi wa uchaguzi.",
   "vote_err_choose": "Chagua mgombea, au acha nafasi hii wazi.",
-  "vote_help_body": "Msimamizi wa uchaguzi au ofisi ya kanisa wanaweza kusaidia. Piga {phone}."
+  "vote_help_body": "Msimamizi wa uchaguzi au ofisi ya kanisa wanaweza kusaidia. Piga {phone}.",
+  "home_vote_open_title": "Upigaji kura mtandaoni uko wazi katika uchaguzi wa kanisa",
+  "home_vote_open_body": "Piga kura kwa simu yako mwenyewe ukitumia nambari yako ya FWO. Kama huna simu yako mwenyewe, unapiga kura ana kwa ana kwa karatasi.",
+  "home_vote_coming_title": "Chaguzi za kanisa zinakuja",
+  "home_vote_coming_body": "Washiriki walioidhinishwa wanaweza kupiga kura mtandaoni kwa simu yao wenyewe, au ana kwa ana kwa karatasi. Angalia chaguzi zijazo na lini upigaji kura unafunguliwa.",
+  "home_vote_coming_link": "Angalia tarehe"
 }
