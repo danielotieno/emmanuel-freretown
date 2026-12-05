@@ -23,7 +23,7 @@ import {
   updateElection,
   type ElectionActor,
 } from "../../src/modules/elections";
-import { connectTestDrizzle, rolledBack } from "./db";
+import { connectTestDrizzle, rolledBack, withOwner } from "./db";
 import { testDatabaseUrl } from "./env";
 
 // Election day (#35, database-design.md §7.7, D38, D71, D72) against real Postgres, as
@@ -54,14 +54,17 @@ let counter = 0;
 async function aMember(tx: Transaction, name = "Test Voter", hbc = "Jerusalem") {
   counter++;
   const n = String(counter).padStart(4, "0");
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    WITH m AS (
-      INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
-      VALUES (${`35${n}`}, ${name}, ${`+25470035${n}`}, 'en', now() - interval '1 day')
-      RETURNING id)
-    INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    SELECT m.id, (SELECT id FROM hbc WHERE name = ${hbc}), now() - interval '1 day' FROM m
-    RETURNING member_id AS id`);
+  // As the owner: app_runtime can't date an approval or a period back (#219).
+  const { rows } = await withOwner(tx, () =>
+    tx.execute<{ id: string }>(sql`
+      WITH m AS (
+        INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+        VALUES (${`35${n}`}, ${name}, ${`+25470035${n}`}, 'en', now() - interval '1 day')
+        RETURNING id)
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      SELECT m.id, (SELECT id FROM hbc WHERE name = ${hbc}), now() - interval '1 day' FROM m
+      RETURNING member_id AS id`),
+  );
   return rows[0]!.id;
 }
 

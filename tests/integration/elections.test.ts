@@ -21,7 +21,7 @@ import {
   withdrawCandidacy,
   type ElectionActor,
 } from "../../src/modules/elections";
-import { connectTestDrizzle, rolledBack } from "./db";
+import { connectTestDrizzle, rolledBack, withOwner } from "./db";
 import { testDatabaseUrl } from "./env";
 import { asOwner, staffUser } from "./staff";
 
@@ -62,15 +62,19 @@ async function aMember(
   counter++;
   const phone = options.phone === false ? null : `+25470032${String(counter).padStart(4, "0")}`;
   const createdAt = options.approved === "now" ? sql`now()` : sql`now() - interval '1 day'`;
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
-    VALUES (${`32${String(counter).padStart(4, "0")}`}, ${name}, ${phone}, 'en', ${createdAt})
-    RETURNING id`);
-  const id = rows[0]!.id;
-  await tx.execute(sql`
-    INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    VALUES (${id}, ${await hbcId(tx, options.hbc ?? "Jerusalem")}, now() - interval '1 day')`);
-  return id;
+  const hbc = await hbcId(tx, options.hbc ?? "Jerusalem");
+  // As the owner: app_runtime can't date an approval or a period back (#219).
+  return withOwner(tx, async () => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+      VALUES (${`32${String(counter).padStart(4, "0")}`}, ${name}, ${phone}, 'en', ${createdAt})
+      RETURNING id`);
+    const id = rows[0]!.id;
+    await tx.execute(sql`
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      VALUES (${id}, ${hbc}, now() - interval '1 day')`);
+    return id;
+  });
 }
 
 function ok<T extends { ok: boolean }>(result: T): Extract<T, { ok: true }> {
@@ -648,14 +652,20 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
     );
   }
 
-  /** Ends the member's HBC period an hour after now and starts one in `to`. */
+  /**
+   * Ends the member's HBC period an hour after now and starts one in `to`, as the owner: a
+   * transfer made after nominations open, which app_runtime can only date now (#219).
+   */
   async function transfer(tx: Transaction, memberId: string, to: string) {
-    await tx.execute(sql`
-      UPDATE member_hbc_assignment SET valid_to = now() + interval '1 hour'
-       WHERE member_id = ${memberId} AND valid_to IS NULL`);
-    await tx.execute(sql`
-      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-      VALUES (${memberId}, ${await hbcId(tx, to)}, now() + interval '1 hour')`);
+    const hbc = await hbcId(tx, to);
+    await withOwner(tx, async () => {
+      await tx.execute(sql`
+        UPDATE member_hbc_assignment SET valid_to = now() + interval '1 hour'
+         WHERE member_id = ${memberId} AND valid_to IS NULL`);
+      await tx.execute(sql`
+        INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+        VALUES (${memberId}, ${hbc}, now() + interval '1 hour')`);
+    });
   }
 
   it("freezes an HBC's members as at nominations open when nominations close, audited", async () => {

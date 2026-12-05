@@ -373,6 +373,7 @@ On a SUBMITTED registration of a new member whose current revision has no FWO nu
 | Rule | Where |
 |---|---|
 | Registrations start `SUBMITTED`; a final registration (APPROVED, REJECTED, WITHDRAWN) never changes status, `decided_at` or `member_id`; `decided_at` is the database clock; reference, channel and capturing officer never change (domain-model invariant 7) | `registration_guard` trigger (migration `0001_constraints.sql`) |
+| A member's `created_at` and every HBC and department period's start and end are the database clock's; a closed period never changes; a department period is confirmed once, in place (#219) | `member_guard`, `member_hbc_assignment_guard` and `department_membership_guard` triggers and column grants (migration `0027`, §4 "The electorate's inputs"); the owner is exempt |
 | Every member has at least one open HBC assignment | `createMember` (membership module), called by `approveRegistration`, creates it in the same transaction; integration test asserts no member without an open assignment |
 | The capturing officer cannot approve (BR-10) | `approveRegistration` (registration module), integration and Playwright tests |
 | HBC and department must be active on new registrations | Application validation: `checkUnitsForRegistration` in the organisation module, called inside the registration transaction |
@@ -387,7 +388,7 @@ On a SUBMITTED registration of a new member whose current revision has no FWO nu
 | `app_owner` | Migrations only (CI deploy step) | Owns all objects |
 | `ack_app` (login) | The application, through Hyperdrive, and local development | Member of `app_runtime` only; owns nothing; not superuser, no `CREATEROLE` or `CREATEDB`. Created or rotated with `pnpm db:app-login` (`docs/operations/environments.md`) |
 | `ack_backup` (login) | Nightly backup and weekly drift check (GitHub Actions) | Member of `pg_read_all_data` only: reads every table, including staff credentials so a restore is complete; writes nothing; owns nothing. Created or rotated with `pnpm db:backup-login` (`docs/operations/backups-and-rollback.md`) |
-| `app_runtime` | The application and background jobs | `SELECT, INSERT` on all tables; `UPDATE` on mutable tables only (including `sms_setting` and `sms_daily_usage`, migration 0005); no `UPDATE` or `DELETE` on `audit_entry`, `registration_revision`, `registration_decision`, `verification_evidence`, `member_import`; `DELETE` only on `phone_challenge`, `rate_limit_bucket`, `sms_outbox` and Better Auth's `session`, `verification`, `account`, `two_factor`, `staff_rate_limit` (expired sessions, second-factor resets and expired rate-limit rows); `INSERT` on `audit_entry` and `registration_decision` only for content columns, so the application cannot set `at` or `redacted_at`; `UPDATE` on `registration` only for review-workflow columns (not `reference`, `channel`, `captured_by_user_id`, `created_at`, `personal_data_redacted_at`); `UPDATE` on `member` only for `full_name`, `phone_e164`, `status`, `status_reason`, `language`, `updated_at` and `version` (migration 0012), so the application can't mark an existing member's details removed: only `redact_closed_member()` can. Its table-wide `INSERT` stays (Drizzle's `insert()` names every column), and the CHECKs keep any member row with `personal_data_redacted_at` closed, nameless and phoneless |
+| `app_runtime` | The application and background jobs | `SELECT, INSERT` on all tables; `UPDATE` on mutable tables only (including `sms_setting` and `sms_daily_usage`, migration 0005); no `UPDATE` or `DELETE` on `audit_entry`, `registration_revision`, `registration_decision`, `verification_evidence`, `member_import`; `DELETE` only on `phone_challenge`, `rate_limit_bucket`, `sms_outbox` and Better Auth's `session`, `verification`, `account`, `two_factor`, `staff_rate_limit` (expired sessions, second-factor resets and expired rate-limit rows); `INSERT` on `audit_entry` and `registration_decision` only for content columns, so the application cannot set `at` or `redacted_at`; `UPDATE` on `registration` only for review-workflow columns (not `reference`, `channel`, `captured_by_user_id`, `created_at`, `personal_data_redacted_at`); `UPDATE` on `member` only for `full_name`, `phone_e164`, `status`, `status_reason`, `language`, `updated_at` and `version` (migration 0012), so the application can't mark an existing member's details removed: only `redact_closed_member()` can. Its table-wide `INSERT` stays (Drizzle's `insert()` names every column), and the CHECKs keep any member row with `personal_data_redacted_at` closed, nameless and phoneless; `member_guard` refuses a `created_at` other than `now()`. `UPDATE` on `member_hbc_assignment` only for `valid_to`, and on `department_membership` only for `state`, `valid_to`, `confirmed_by_user_id` and `confirmed_at` (migration 0027), with guards that date periods by the database clock and keep closed ones fixed (§4, "The electorate's inputs") |
 | `readonly_ops` | Super Administrators for investigations | `SELECT` only, except staff credentials (`account`, `session`, `verification`, `two_factor`); every session is logged by the provider |
 
 ```sql
@@ -523,6 +524,115 @@ END $$;
 
 REVOKE ALL ON FUNCTION public.redact_closed_member(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.redact_closed_member(uuid) TO app_runtime;
+```
+
+**The electorate's inputs (#219).** The electorate is frozen from `member.created_at` (D22), the HBC periods and the department periods (D54, §7.6), so the application must not be able to choose those dates. For every role but the tables' owner, the database clock dates them, and a period, once closed, never changes:
+
+- a member's `created_at` is the insert's `now()`;
+- an HBC or department period starts at the insert's `now()`, open (`valid_to` NULL), and a department period starts DECLARED: a confirmation never starts a period (§7.6, D62);
+- a period is closed once, at the update's `now()`; it never reopens and its member, unit and start never change;
+- a department period is confirmed in place, DECLARED → CONFIRMED with `confirmed_at` the update's `now()`, only while it is open; a confirmation can't be undone or rewritten by the application.
+
+The paths that change these tables do exactly that: approval (`createMember`), the import (D47), a member edit that removes or adds a department, an HBC transfer (one `now()` closes the old period and starts the new), and the roster confirmation (#171). `app_runtime` keeps its table-wide `INSERT` (Drizzle's `insert()` names every column and sends `DEFAULT`, which is `now()`), so the triggers check the values; its `UPDATE` on the two period tables is narrowed to the columns those paths change. A guard refuses with `check_violation`; it never rewrites the value, so a code path that sends another date fails loudly. The owner is exempt (`pg_has_role(current_user, <table owner>, 'USAGE')`, true for the owner and a superuser): migrations, `redact_closed_member()` (which deletes a former member's department periods), and the scripts and test helpers run with owner credentials that date demo members' approval and periods back (`testing:seed-elections`, the end-to-end tests). #171's signer columns will need their own `UPDATE` grant and a line in `department_membership_guard`, in this section first.
+
+```sql
+REVOKE UPDATE ON member_hbc_assignment, department_membership FROM app_runtime;
+GRANT UPDATE (valid_to) ON member_hbc_assignment TO app_runtime;
+GRANT UPDATE (state, valid_to, confirmed_by_user_id, confirmed_at)
+  ON department_membership TO app_runtime;
+
+CREATE FUNCTION public.member_guard()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID),
+                 'USAGE') THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.created_at IS DISTINCT FROM now() THEN
+    RAISE EXCEPTION 'a member''s created_at is the database clock' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER member_guard
+  BEFORE INSERT ON public.member
+  FOR EACH ROW EXECUTE FUNCTION public.member_guard();
+
+CREATE FUNCTION public.member_hbc_assignment_guard()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID),
+                 'USAGE') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.valid_from IS DISTINCT FROM now() OR NEW.valid_to IS NOT NULL THEN
+      RAISE EXCEPTION 'an HBC period starts now, open' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.valid_to IS NOT NULL THEN
+    RAISE EXCEPTION 'HBC period % is closed', OLD.id USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.member_id IS DISTINCT FROM OLD.member_id
+     OR NEW.hbc_id IS DISTINCT FROM OLD.hbc_id
+     OR NEW.valid_from IS DISTINCT FROM OLD.valid_from THEN
+    RAISE EXCEPTION 'HBC period % can only be closed', OLD.id USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.valid_to IS DISTINCT FROM now() THEN
+    RAISE EXCEPTION 'an HBC period closes now' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER member_hbc_assignment_guard
+  BEFORE INSERT OR UPDATE ON public.member_hbc_assignment
+  FOR EACH ROW EXECUTE FUNCTION public.member_hbc_assignment_guard();
+
+CREATE FUNCTION public.department_membership_guard()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID),
+                 'USAGE') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.valid_from IS DISTINCT FROM now() OR NEW.valid_to IS NOT NULL
+       OR NEW.state <> 'DECLARED' THEN
+      RAISE EXCEPTION 'a department period starts now, open and declared'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.valid_to IS NOT NULL THEN
+    RAISE EXCEPTION 'department period % is closed', OLD.id USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.member_id IS DISTINCT FROM OLD.member_id
+     OR NEW.department_id IS DISTINCT FROM OLD.department_id
+     OR NEW.valid_from IS DISTINCT FROM OLD.valid_from THEN
+    RAISE EXCEPTION 'department period % can only be confirmed or closed', OLD.id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.valid_to IS NOT NULL AND NEW.valid_to IS DISTINCT FROM now() THEN
+    RAISE EXCEPTION 'a department period closes now' USING ERRCODE = 'check_violation';
+  END IF;
+  IF (NEW.state, NEW.confirmed_by_user_id, NEW.confirmed_at)
+       IS DISTINCT FROM (OLD.state, OLD.confirmed_by_user_id, OLD.confirmed_at)
+     AND NOT (OLD.state = 'DECLARED' AND NEW.state = 'CONFIRMED'
+              AND NEW.confirmed_at IS NOT DISTINCT FROM now()) THEN
+    RAISE EXCEPTION 'a department period is confirmed once, now' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER department_membership_guard
+  BEFORE INSERT OR UPDATE ON public.department_membership
+  FOR EACH ROW EXECUTE FUNCTION public.department_membership_guard();
 ```
 
 ## 5. Seed data (migration, idempotent)
@@ -894,7 +1004,7 @@ GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readon
 
 | Rule | Where |
 |---|---|
-| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open. A confirmation (#171) updates the member's open DECLARED period in place (`state`, `confirmed_by_user_id`, `confirmed_at`) and never starts a new period: a period begun after nominations opened can't count, so a confirmation entered during nominations, as D62's list check is, would otherwise drop the member | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee how many are eligible, and which candidates, while nominations are open |
+| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open. A confirmation (#171) updates the member's open DECLARED period in place (`state`, `confirmed_by_user_id`, `confirmed_at`) and never starts a new period: a period begun after nominations opened can't count, so a confirmation entered during nominations, as D62's list check is, would otherwise drop the member. The application can't backdate any of these inputs: `created_at` and every period's start and end are the database clock's, and a closed period never changes (#219, §4 "The electorate's inputs") | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee how many are eligible, and which candidates, while nominations are open |
 | When the status moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement, the electorate is written from `electorate_members`; then, if an ACCEPTED candidate is not in it, the close is refused and undone (invariant 6, `EL007`). A candidate marked `DECEASED` or `TRANSFERRED_OUT` while nominations are open must be withdrawn first (D71) | `election_freeze_electorate`, an `AFTER UPDATE OF status` trigger, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')`, running `freeze_electorate()` (`SECURITY DEFINER`) |
 | Written once: the status moves one step forward only, so the trigger fires once per election. Never changed after: `app_runtime` and `readonly_ops` may only read it. A member marked `DECEASED` or `TRANSFERRED_OUT` after the freeze stays in it (D71); #34 and #35 refuse their vote | Grants below |
 | The close's audit entry records the electorate's size: eligible, online (`remote_allowed`) and manual counts, never who | Elections module, `advanceElection` |

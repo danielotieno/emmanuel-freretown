@@ -25,7 +25,7 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { readBallotExport } from "../../src/modules/elections/ballot-export";
-import { connectTestDrizzle, rolledBack } from "./db";
+import { connectTestDrizzle, rolledBack, withOwner } from "./db";
 
 // Results (#36, database-design.md §7.9, ADR 0004 §3, §7, D38, D52, D53) against real Postgres,
 // as app_runtime. Every person is synthetic. FWO numbers start 36 and phones +25470036, so they
@@ -56,14 +56,17 @@ let counter = 0;
 async function aMember(tx: Transaction, name: string) {
   counter++;
   const n = String(counter).padStart(4, "0");
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    WITH m AS (
-      INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
-      VALUES (${`36${n}`}, ${name}, ${`+25470036${n}`}, 'en', now() - interval '1 day')
-      RETURNING id)
-    INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    SELECT m.id, (SELECT id FROM hbc WHERE name = 'Jerusalem'), now() - interval '1 day' FROM m
-    RETURNING member_id AS id`);
+  // As the owner: app_runtime can't date an approval or a period back (#219).
+  const { rows } = await withOwner(tx, () =>
+    tx.execute<{ id: string }>(sql`
+      WITH m AS (
+        INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+        VALUES (${`36${n}`}, ${name}, ${`+25470036${n}`}, 'en', now() - interval '1 day')
+        RETURNING id)
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      SELECT m.id, (SELECT id FROM hbc WHERE name = 'Jerusalem'), now() - interval '1 day' FROM m
+      RETURNING member_id AS id`),
+  );
   return rows[0]!.id;
 }
 
