@@ -20,6 +20,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
     ["/#ministries", m.home_ministries_title({}, o)],
     ["/#hbcs", m.home_hbc_title({}, o)],
     ["/#visit", m.home_visit_title({}, o)],
+    ["/give", m.nav_give({}, o)],
   ] as const;
   const members = [
     ["/registration", m.reg_title({}, o)],

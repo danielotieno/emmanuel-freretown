@@ -195,14 +195,16 @@ for (const [locale, messages] of [
       .getByRole("navigation", { name: messages.nav_label })
       .filter({ visible: true });
     const links = nav.getByRole("link");
-    await expect(links).toHaveCount(width < 900 ? 5 : 4);
+    await expect(links).toHaveCount(width < 900 ? 6 : 4);
     for (const link of await links.all()) {
       const box = (await link.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
-    const register = page.getByRole("link", { name: messages.nav_register, exact: true });
-    await expect(register).toBeInViewport({ ratio: 1 });
+    for (const name of [messages.nav_register, messages.nav_give]) {
+      const pill = page.getByRole("link", { name, exact: true }).filter({ visible: true });
+      await expect(pill).toBeInViewport({ ratio: 1 });
+    }
   });
 }
 

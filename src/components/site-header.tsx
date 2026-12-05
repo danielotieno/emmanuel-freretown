@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import crest from "./crest.webp";
+import { HeartIcon } from "@/components/icons";
 import { LanguageSwitch } from "@/components/language-switch";
 import { PendingLink } from "@/components/pending-link";
 import type { Locale } from "@/i18n/locale";
@@ -8,8 +9,8 @@ import { m } from "@/paraglide/messages";
 
 /**
  * The header on every public page: the parish lockup (crest and name, DESIGN.md §1), the main
- * navigation and the language switch. About is its own page (/about); the other links go to the
- * homepage's sections. The crest is the Diocese of Mombasa coat of arms, from a
+ * navigation, the Give pill and the language switch. About (/about) and Give (/give) are pages of
+ * their own; the other links go to the homepage's sections. The crest is the Diocese of Mombasa coat of arms, from a
  * scan, until the official file arrives (#87).
  *
  * The navigation is plain links with no JavaScript. On phones the links sit in a row under
@@ -20,25 +21,26 @@ export function SiteHeader({
   locale,
   onRegistration = false,
   onStatusCheck = false,
-  onAbout = false,
+  current: currentPage,
 }: {
   locale: Locale;
   /** On /registration the form's own button is the page's one solid pill, so Register is outlined. */
   onRegistration?: boolean;
   /** The status check (FR-7) has its own solid button too, so Register is outlined there as well. */
   onStatusCheck?: boolean;
-  /** On /about the About link is marked as the current page. */
-  onAbout?: boolean;
+  /** The page whose link in the header is marked as current. */
+  current?: "/about" | "/give";
 }) {
   const o = { locale };
   const current = onRegistration ? ("page" as const) : undefined;
   const outlined = onRegistration || onStatusCheck;
   const links = [
-    ["/about", m.nav_about({}, o), onAbout],
-    ["/#services", m.nav_services({}, o), false],
-    ["/#ministries", m.nav_ministries({}, o), false],
-    ["/#visit", m.nav_visit({}, o), false],
+    ["/about", m.nav_about({}, o)],
+    ["/#services", m.nav_services({}, o)],
+    ["/#ministries", m.nav_ministries({}, o)],
+    ["/#visit", m.nav_visit({}, o)],
   ] as const;
+  const give = <GiveLink label={m.nav_give({}, o)} current={currentPage === "/give"} />;
   return (
     <header className="mx-auto w-full max-w-content px-4 pt-4 sm:px-6 sm:pt-6 lg:px-10">
       <div className="flex items-center justify-between gap-4">
@@ -60,7 +62,13 @@ export function SiteHeader({
           </span>
         </Link>
         <div className="flex items-center gap-3">
-          <NavLinks label={m.nav_label({}, o)} links={links} className="hidden md:block" />
+          <NavLinks
+            label={m.nav_label({}, o)}
+            links={links}
+            current={currentPage}
+            className="hidden md:block"
+          />
+          <span className="hidden md:contents">{give}</span>
           {/* A plain link, not <Link>: Turnstile's CSP is set per page load (src/lib/csp.ts).
               The site's one solid blue pill: registering is what the site exists for (DESIGN.md §2),
               except on /registration itself, where the form's button takes that place. */}
@@ -78,8 +86,14 @@ export function SiteHeader({
           <LanguageSwitch locale={locale} />
         </div>
       </div>
-      <NavLinks label={m.nav_label({}, o)} links={links} className="mt-3 md:hidden">
-        <li className="sm:ml-auto">
+      <NavLinks
+        label={m.nav_label({}, o)}
+        links={links}
+        current={currentPage}
+        className="mt-3 md:hidden"
+      >
+        <li className="mx-1.5 sm:ml-auto">{give}</li>
+        <li>
           <PendingLink
             href="/registration"
             aria-current={current}
@@ -93,22 +107,45 @@ export function SiteHeader({
   );
 }
 
+/**
+ * Give: an ink pill with a heart, set apart from the section links so it is noticed. Not blue:
+ * Register holds the one blue pill (DESIGN.md §2). On /give itself it is outlined.
+ */
+function GiveLink({ label, current }: { label: string; current: boolean }) {
+  return (
+    <Link
+      href="/give"
+      prefetch={false}
+      aria-current={current ? "page" : undefined}
+      className={`inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98] ${
+        current
+          ? "border border-ink bg-paper text-ink hover:bg-cloud"
+          : "bg-ink text-paper hover:bg-night-soft"
+      }`}
+    >
+      <HeartIcon className="size-4" />
+      {label}
+    </Link>
+  );
+}
+
 /** The section links, used for both the phone row and the wide-screen bar. */
 function NavLinks(props: {
   label: string;
-  links: readonly (readonly [string, string, boolean])[];
+  links: readonly (readonly [string, string])[];
+  current?: string;
   className: string;
   children?: ReactNode;
 }) {
-  const { label, links, className, children } = props;
+  const { label, links, current, className, children } = props;
   return (
     <nav aria-label={label} className={className}>
       <ul className="-mx-1.5 flex flex-wrap items-center text-button font-normal sm:-mx-2 sm:gap-x-1 md:mx-0">
-        {links.map(([href, text, current]) => (
+        {links.map(([href, text]) => (
           <li key={href}>
             <a
               href={href}
-              aria-current={current ? "page" : undefined}
+              aria-current={href === current ? "page" : undefined}
               className="inline-flex min-h-11 items-center rounded-full px-1.5 text-ink-muted no-underline transition-colors hover:text-ink aria-[current=page]:text-ink sm:px-2 md:px-3 md:hover:bg-cloud"
             >
               {text}

@@ -9,6 +9,7 @@ import arches from "../images/arches-720.webp";
 import church1440 from "../images/church-1440.webp";
 import church640 from "../images/church-640.webp";
 import church960 from "../images/church-960.webp";
+import { BAND, SECTION, SHELL } from "../shell";
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -65,7 +66,7 @@ export default async function AboutPage() {
 
   return (
     <>
-      <SiteHeader locale={locale} onAbout />
+      <SiteHeader locale={locale} current="/about" />
       <main id="main">
         {/* The title and one paragraph, then the church itself. */}
         <section aria-labelledby="about-heading" className={`${SHELL} pt-10 sm:pt-14 lg:pt-20`}>
@@ -124,7 +125,7 @@ export default async function AboutPage() {
         </section>
 
         {/* The bell that named the place, on its own band */}
-        <section aria-labelledby="bell-heading" className={`${SHELL} pt-14 md:pt-24`}>
+        <section aria-labelledby="bell-heading" className={`${SHELL} ${BAND}`}>
           <div className="on-dark grid gap-10 rounded-[2rem] bg-night p-7 text-paper sm:p-12 lg:grid-cols-12 lg:gap-8 lg:p-16">
             <div className="lg:col-span-6">
               <BellIcon className="h-14 w-auto text-gold" />
@@ -213,7 +214,7 @@ export default async function AboutPage() {
         </section>
 
         {/* What we believe */}
-        <section aria-labelledby="believe-heading" className={`${SHELL} pt-14 md:pt-24`}>
+        <section aria-labelledby="believe-heading" className={`${SHELL} ${BAND}`}>
           <div className="grid gap-8 lg:grid-cols-12 lg:gap-8">
             <h2 id="believe-heading" className="max-w-[14ch] text-title lg:col-span-5">
               {m.about_believe_title({}, o)}
@@ -251,9 +252,3 @@ export default async function AboutPage() {
     </>
   );
 }
-
-/** The page's column: 16px gutters on phones, 24px from sm, 40px from lg (DESIGN.md §4). */
-const SHELL = "mx-auto w-full max-w-content px-4 sm:px-6 lg:px-10";
-
-/** The space above a section: 96px, 144px from md (DESIGN.md §10 rule 9). */
-const SECTION = "pt-24 md:pt-36";
