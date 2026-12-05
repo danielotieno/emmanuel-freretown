@@ -244,7 +244,7 @@ export interface RegistrationForReview {
   /** Checked now, not at submission: what would block approval today. */
   live: {
     fwoHeldByMember: boolean;
-    phoneHeldByMember: boolean;
+    phoneWaitingByMember: boolean;
     /** Other open registrations with this FWO (BR-03): reject or withdraw the duplicate. */
     fwoInOpenRegistrations: string[];
     /**
@@ -317,7 +317,7 @@ export async function openRegistrationForReview(
     earlier,
     earlierDepartments,
     fwoHeldByMember,
-    phoneHeldByMember,
+    phoneWaitingByMember,
     fwoInOpen,
     phoneInOpen,
   ] = await Promise.all([
@@ -439,7 +439,7 @@ export async function openRegistrationForReview(
     })),
     live: {
       fwoHeldByMember,
-      phoneHeldByMember,
+      phoneWaitingByMember,
       fwoInOpenRegistrations: fwoInOpen,
       phoneInOpenRegistrations: phoneInOpen,
     },

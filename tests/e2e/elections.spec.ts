@@ -266,7 +266,11 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   await expect(
     page.getByRole("heading", { level: 1, name: "List check: Zion Freretown" }),
   ).toBeVisible();
-  await expect(page.getByRole("cell", { name: achieng.name })).toBeVisible();
+  await expect(page.getByRole("cell", { name: achieng.name, exact: true })).toBeVisible();
+  // A screen reader hears whose box it is.
+  await expect(
+    page.getByRole("checkbox", { name: `${achieng.name}: doesn't belong` }),
+  ).not.toBeChecked();
   await expect(page.getByText(achieng.fwoNumber)).toHaveCount(0);
   await expectNoAxeViolations(page);
   await page.getByRole("button", { name: "Record the list check" }).click();

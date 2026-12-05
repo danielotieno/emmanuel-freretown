@@ -194,7 +194,7 @@ describe("a phone change outside an election (D58)", () => {
       const result = ok(
         await edit(tx, m.id, details({ fullName: "Test Phone Owner", phone: "0701399990" })),
       );
-      expect(result.phoneHeld).toBeUndefined();
+      expect(result.phoneWaiting).toBeUndefined();
       expect((await phoneOf(tx, m.id)).phone_e164).toBe("+254701399990");
       expect(await outbox(tx, result.smsId!)).toEqual({
         phone_e164: m.phone,
@@ -231,7 +231,7 @@ describe("a phone change during an election (D58)", () => {
       const held = ok(
         await edit(tx, m.id, details({ fullName: "Test Held Renamed", phone: "0701399992" })),
       );
-      expect(held).toEqual({ ok: true, phoneHeld: true });
+      expect(held).toEqual({ ok: true, phoneWaiting: true });
       expect(await phoneOf(tx, m.id)).toEqual({
         phone_e164: m.phone,
         full_name: "Test Held Renamed",
@@ -349,7 +349,7 @@ describe("a phone change during an election (D58)", () => {
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
       expect(
         await edit(tx, m.id, details({ fullName: "Test Frozen Voter", phone: "0701399996" })),
-      ).toEqual({ ok: true, phoneHeld: true });
+      ).toEqual({ ok: true, phoneWaiting: true });
     });
   });
 

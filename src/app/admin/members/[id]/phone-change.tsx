@@ -13,7 +13,6 @@ import {
  * when someone else asked for it, withdraw or reject it when you did. The actions check again.
  */
 export function PhoneChangeDecision(props: {
-  memberId: string;
   phoneChangeId: string;
   /** Whether the staff user looking asked for it. */
   mine: boolean;
@@ -23,7 +22,6 @@ export function PhoneChangeDecision(props: {
   const [withdrawn, withdraw] = useActionState(withdrawPhoneChangeAction, {});
   const hidden = (
     <>
-      <input type="hidden" name="memberId" value={props.memberId} />
       <input type="hidden" name="phoneChangeId" value={props.phoneChangeId} />
     </>
   );

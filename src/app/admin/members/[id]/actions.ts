@@ -153,10 +153,10 @@ async function answer(
     }
     return { error: REFUSALS[result.reason], values };
   }
-  log.info("member.changed", { change: done, phoneHeld: result.phoneHeld === true });
+  log.info("member.changed", { change: done, phoneWaiting: result.phoneWaiting === true });
   await sendAfter(result.smsId);
   // Back to the record, saying only what happened (rule 2).
-  redirect(`/members/${memberId}?done=${result.phoneHeld ? "phone_held" : done}`);
+  redirect(`/members/${memberId}?done=${result.phoneWaiting ? "phone_waiting" : done}`);
 }
 
 export async function editDetailsAction(
@@ -232,7 +232,6 @@ export interface PhoneChangeState {
 /** Turns a decision on a held phone change into the form's state, or goes back to the record. */
 async function decided(
   result: PhoneChangeResult,
-  memberId: string,
   done: "phone_approved" | "phone_rejected" | "phone_withdrawn",
 ): Promise<PhoneChangeState> {
   const log = await getLogger();
@@ -243,11 +242,11 @@ async function decided(
   }
   log.info("member.phone_change_decided", { decision: done, sms: result.smsId !== null });
   await sendAfter(result.smsId);
-  redirect(`/members/${result.memberId || memberId}?done=${done}`);
+  redirect(`/members/${result.memberId}?done=${done}`);
 }
 
 function phoneChangeOf(form: FormData) {
-  return { phoneChangeId: text(form, "phoneChangeId", 64), memberId: text(form, "memberId", 64) };
+  return text(form, "phoneChangeId", 64);
 }
 
 /**
@@ -260,14 +259,14 @@ export async function approvePhoneChangeAction(
   form: FormData,
 ): Promise<PhoneChangeState> {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
-  const { phoneChangeId, memberId } = phoneChangeOf(form);
+  const phoneChangeId = phoneChangeOf(form);
   const result = await approvePhoneChange(await getDb(), {
     phoneChangeId,
     actor: { type: "STAFF", userId: staff.userId },
     requestId: (await headers()).get("x-request-id") ?? undefined,
     rateLimitSecret: await rateLimitSecret(),
   });
-  return decided(result, memberId, "phone_approved");
+  return decided(result, "phone_approved");
 }
 
 export async function rejectPhoneChangeAction(
@@ -275,13 +274,13 @@ export async function rejectPhoneChangeAction(
   form: FormData,
 ): Promise<PhoneChangeState> {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
-  const { phoneChangeId, memberId } = phoneChangeOf(form);
+  const phoneChangeId = phoneChangeOf(form);
   const result = await rejectPhoneChange(await getDb(), {
     phoneChangeId,
     actor: { type: "STAFF", userId: staff.userId },
     requestId: (await headers()).get("x-request-id") ?? undefined,
   });
-  return decided(result, memberId, "phone_rejected");
+  return decided(result, "phone_rejected");
 }
 
 export async function withdrawPhoneChangeAction(
@@ -289,11 +288,11 @@ export async function withdrawPhoneChangeAction(
   form: FormData,
 ): Promise<PhoneChangeState> {
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
-  const { phoneChangeId, memberId } = phoneChangeOf(form);
+  const phoneChangeId = phoneChangeOf(form);
   const result = await withdrawPhoneChange(await getDb(), {
     phoneChangeId,
     actor: { type: "STAFF", userId: staff.userId },
     requestId: (await headers()).get("x-request-id") ?? undefined,
   });
-  return decided(result, memberId, "phone_withdrawn");
+  return decided(result, "phone_withdrawn");
 }

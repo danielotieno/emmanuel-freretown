@@ -32,7 +32,6 @@ export { countBallots, exportBallots } from "./ballots";
 export {
   getElectionList,
   getIntegrityReport,
-  hasListCheck,
   nairobiDay,
   recordListCheck,
   SIGNER_ROLES,

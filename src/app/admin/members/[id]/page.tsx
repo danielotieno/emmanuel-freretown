@@ -29,7 +29,7 @@ const DONE_MESSAGES: Record<string, string> = {
   details: "Details saved.",
   hbc: "Moved to the new HBC. The earlier HBC is kept in the history.",
   status: "Status changed.",
-  phone_held:
+  phone_waiting:
     "Saved. The new mobile number waits for another Membership Administrator or a Super Administrator to approve it, because an election that counts this member is under way (D58). Until then the member keeps the old number.",
   phone_approved: "Phone change approved. The old number gets an SMS saying it was changed (D58).",
   phone_rejected: "Phone change rejected. The member keeps their number.",
@@ -151,7 +151,6 @@ export default async function MemberPage({
           </dl>
           {!closed && (
             <PhoneChangeDecision
-              memberId={record.id}
               phoneChangeId={pending.id}
               mine={pending.requestedByUserId === staff.userId}
             />

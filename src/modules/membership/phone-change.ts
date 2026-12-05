@@ -172,7 +172,7 @@ interface Decision {
   requestId?: string;
 }
 
-/** Locks a PENDING request, then its member, in that order (as the edit's checks run). */
+/** Locks a request and refuses it unless it is still PENDING. */
 async function lockPending(tx: Transaction, phoneChangeId: string) {
   if (!UUID.test(phoneChangeId)) throw new Refused("not_found");
   const [request] = await tx
@@ -213,14 +213,23 @@ export async function approvePhoneChange(
   decision: Decision & SmsLimitSecret,
 ): Promise<PhoneChangeResult> {
   return decide(db, async (tx) => {
-    const request = await lockPending(tx, decision.phoneChangeId);
-    if (request.requestedByUserId === decision.actor.userId) throw new Refused("own_request");
+    // The member first, then the request: the order every path that holds both takes (an edit
+    // filing a request, a status change withdrawing one), so two of them never deadlock. A
+    // request's member never changes, so reading it before the lock is safe.
+    if (!UUID.test(decision.phoneChangeId)) throw new Refused("not_found");
+    const [target] = await tx
+      .select({ memberId: phoneChangeRequest.memberId })
+      .from(phoneChangeRequest)
+      .where(eq(phoneChangeRequest.id, decision.phoneChangeId));
+    if (!target) throw new Refused("not_found");
     const [locked] = await tx
       .select({ status: member.status, phoneE164: member.phoneE164, language: member.language })
       .from(member)
-      .where(eq(member.id, request.memberId))
+      .where(eq(member.id, target.memberId))
       .for("update");
     if (!locked) throw new Refused("not_found");
+    const request = await lockPending(tx, decision.phoneChangeId);
+    if (request.requestedByUserId === decision.actor.userId) throw new Refused("own_request");
     if (locked.status === "DECEASED" || locked.status === "TRANSFERRED_OUT") {
       throw new Refused("closed");
     }

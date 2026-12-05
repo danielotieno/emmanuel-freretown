@@ -77,7 +77,7 @@ export function ListCheckForm(props: {
                     value={row.memberId}
                     disabled={!entering}
                     defaultChecked={removed.has(row.memberId)}
-                    aria-label={`Row ${row.number}: doesn't belong`}
+                    aria-label={`${row.name ?? "A removed name"}: doesn't belong`}
                     className="size-5 accent-brand"
                   />
                 </td>

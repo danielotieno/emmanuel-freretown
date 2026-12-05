@@ -83,6 +83,7 @@ export async function removeTestRegistration(
   await client.query("DELETE FROM registration_revision_department WHERE registration_id = $1", [
     registrationId,
   ]);
+  await client.query("DELETE FROM phone_change_request WHERE member_id = ANY($1)", [memberIds]);
   await client.query("DELETE FROM department_membership WHERE member_id = ANY($1)", [memberIds]);
   await client.query("DELETE FROM member_hbc_assignment WHERE member_id = ANY($1)", [memberIds]);
   // The registration names its member and its current revision, and both name the

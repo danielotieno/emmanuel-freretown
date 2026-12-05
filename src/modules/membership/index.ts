@@ -22,7 +22,6 @@ export {
   openMember,
   searchMembers,
   transferMemberHbc,
-  type MemberChangeDone,
   type MemberChangeRefusal,
   type MemberChangeResult,
   type MemberDetailsFields,
@@ -38,7 +37,6 @@ export {
   rejectPhoneChange,
   withdrawPhoneChange,
   type PendingPhoneChange,
-  type PendingPhoneChangeItem,
   type PhoneChangeRefusal,
   type PhoneChangeResult,
 } from "./phone-change";

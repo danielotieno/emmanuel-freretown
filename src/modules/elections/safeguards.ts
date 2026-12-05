@@ -151,6 +151,13 @@ function checkSignerName(input: string): string | null {
   return length >= 2 && length <= 120 ? value : null;
 }
 
+/** A real day as YYYY-MM-DD: 2026-11-31 is not one, though `Date.parse` accepts it. */
+export function isCalendarDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
 /**
  * Records the list check (D58, D62), once, while nominations are open: who signed and as what,
  * the date they signed, and whoever they marked as not belonging, each of whom must be on the
@@ -194,10 +201,7 @@ export async function recordListCheck(
     const today = nairobiDay(new Date());
     const opened = nairobiDay(current.nominationsOpenedAt!);
     const signedOn =
-      /^\d{4}-\d{2}-\d{2}$/.test(input.signedOn) &&
-      !Number.isNaN(Date.parse(`${input.signedOn}T00:00:00Z`)) &&
-      input.signedOn >= opened &&
-      input.signedOn <= today
+      isCalendarDay(input.signedOn) && input.signedOn >= opened && input.signedOn <= today
         ? input.signedOn
         : null;
     const listed = new Set((await currentList(tx, current.id)).map((r) => r.memberId));

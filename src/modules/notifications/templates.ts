@@ -74,11 +74,6 @@ export function renderSms(template: SmsTemplate, params: unknown, locale: Locale
   return render(validateSmsParams(template, params), locale);
 }
 
-/** Whether a template carries the registration's reference (the rest carry nothing). */
-export function smsTemplateHasReference(template: SmsTemplate): boolean {
-  return TEMPLATES[template].params === referenceOnly;
-}
-
 /**
  * The text of an OTP SMS. OTP codes never go through the outbox: the outbox keeps its
  * parameters in the database, and codes are stored only as a hash (rule 8). With `webOtpHost`,

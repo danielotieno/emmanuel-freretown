@@ -432,7 +432,7 @@ export type MemberChangeRefusal =
 /** What a change did besides saving: a held phone change, or an SMS to send after the commit. */
 export interface MemberChangeDone {
   /** The phone change waits for a second staff user's approval (D58); the rest was saved. */
-  phoneHeld?: boolean;
+  phoneWaiting?: boolean;
   /** The old number's SMS (D58), queued in the change's transaction: send it with `sendNow`. */
   smsId?: string | null;
 }
@@ -442,7 +442,7 @@ export type MemberChangeResult<Field extends string> =
   | { ok: false; reason: Exclude<MemberChangeRefusal, "invalid"> }
   | { ok: false; reason: "invalid"; errors: Partial<Record<Field, MemberFieldError>> };
 
-export class Refused extends Error {
+class Refused extends Error {
   constructor(readonly reason: Exclude<MemberChangeRefusal, "invalid">) {
     super(reason);
   }
@@ -662,7 +662,7 @@ export async function editMemberDetails(
       }
 
       if (held) {
-        if (details.phoneE164 && (await phoneHeldByOther(tx, memberId, details.phoneE164))) {
+        if (details.phoneE164 && (await phoneWaitingByOther(tx, memberId, details.phoneE164))) {
           throw new Refused("phone_held");
         }
         const [request] = await tx
@@ -684,7 +684,7 @@ export async function editMemberDetails(
           after: { phoneE164: details.phoneE164, phoneChangeId: request!.id, reason },
           requestId: edit.requestId,
         });
-        return { phoneHeld: true };
+        return { phoneWaiting: true };
       }
 
       if (phoneChanges && locked.phoneE164) {
@@ -701,7 +701,7 @@ export async function editMemberDetails(
 }
 
 /** Whether another active or inactive member holds this phone (D20), checked before holding it. */
-async function phoneHeldByOther(tx: Transaction, memberId: string, phoneE164: string) {
+async function phoneWaitingByOther(tx: Transaction, memberId: string, phoneE164: string) {
   const [row] = await tx
     .select({ id: member.id })
     .from(member)

@@ -6,9 +6,19 @@ import {
   renderOtpSms,
   renderSms,
   SMS_TEMPLATES,
-  smsTemplateHasReference,
+  type SmsTemplate,
   validateSmsParams,
 } from "./templates";
+
+/** Whether a template takes the registration's reference: the rest take nothing. */
+function smsTemplateHasReference(template: SmsTemplate): boolean {
+  try {
+    validateSmsParams(template, { reference: "REG-7K3M9" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // One SMS part is 160 GSM-7 characters; anything longer is billed as two or more (and counts
 // more than once against nothing: the cap counts messages). Keep every template to one part,
