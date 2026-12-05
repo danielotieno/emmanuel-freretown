@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Integrity report · Staff" };
 /**
  * The integrity report for one election (#139, D58), for the committee before voting opens:
  * what changed in the register for this HBC, department or the parish from 30 days before
- * nominations opened until the freeze. Counts only, never a member's name; staff users by name.
+ * nominations opened until the freeze; for a re-run, from its original's freeze (D77). Counts only, never a member's name; staff users by name.
  * Election Committee Members only (D62).
  */
 export default async function IntegrityPage({ params }: { params: Promise<{ id: string }> }) {
@@ -63,8 +63,11 @@ export default async function IntegrityPage({ params }: { params: Promise<{ id: 
       {back}
       <h1 className="mt-4 text-title">Integrity report: {unit}</h1>
       <p className="mt-2 text-ink-muted">
-        {r.election.title}. From {formatDateTime(r.from)}, 30 days before nominations opened, to{" "}
-        {r.frozen ? `${formatDateTime(r.until)}, when the list of voters was fixed` : "now"}.
+        {r.election.title}. From {formatDateTime(r.from)},{" "}
+        {r.election.kind === "RERUN"
+          ? "when the original election's list of voters was fixed: this re-run votes on that list,"
+          : "30 days before nominations opened,"}{" "}
+        to {r.frozen ? `${formatDateTime(r.until)}, when the list of voters was fixed` : "now"}.
       </p>
       {!r.frozen && (
         <p className="mt-6 flex gap-3 rounded-xl bg-mist p-4">

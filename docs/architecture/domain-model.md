@@ -182,3 +182,13 @@ The earlier design (a libsodium sealed box, with the key entered at tally time) 
 If two or more candidates share the highest vote count for a position, a re-run is held for that position only, between only the tied candidates. Other candidates for that position drop out.
 
 A re-run is modelled as a new Election (`kind = RERUN`, `parent_election_id` set) containing that single position and the tied candidates. It reuses the parent's frozen electorate, so the same people are eligible and each can vote once more. Results of the other positions in the parent election stand. Re-runs repeat until a single winner emerges.
+
+How it runs (D77, #228, `database-design.md` §7.13):
+
+- The election committee creates the re-run once the parent's results are declared, from the tied position. It is an election of its own in the parent's round and scope, opened at once with only the tied candidates entered as accepted; no one else can be nominated. One re-run per tie, and never at a pilot (D75).
+- Its electorate is the parent's frozen electorate, member for member, so it has no list check of its own (D58): the parent's applies. Its integrity report covers the time from the parent's freeze to its own, so a phone change after the parent's voting still shows before the re-run votes.
+- Until the committee closes its nominations, a tied candidate may withdraw. Their candidacy in the parent ends then as not elected. One candidate left alone is elected unopposed (E3).
+- Each re-run has its own key pair, and its voting can't open on the day it is created (ADR 0004 §1, EL016).
+- Its declared result settles the parent's tied candidates: the winner is elected there, the others not elected, each with an audit entry. If it ties again, a re-run of the re-run follows, and its result is carried back up to the parent.
+- The office-holder record (D52) is written by the database when a candidate of a regular official election becomes elected, at the declaration or by a re-run, and keeps the member's name as it was then.
+- The final result that D51–D53 count from is the last re-run's. An election and its re-runs are removed together, and a complaint about any of them holds them all.

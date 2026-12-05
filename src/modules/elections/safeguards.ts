@@ -30,9 +30,12 @@ export const SIGNER_ROLES = {
 } as const;
 export type SignerRole = (typeof electionListCheck.$inferSelect)["signerRole"];
 
-/** Whether an election has a list check: HBC and department elections; not the parish (D58). */
-export function hasListCheck(scopeType: ElectionSummary["scopeType"]): boolean {
-  return scopeType === "HBC" || scopeType === "DEPARTMENT";
+/**
+ * Whether an election has a list check: HBC and department elections; not the parish (D58), and
+ * not a re-run, whose electorate is its parent's, already checked (D77).
+ */
+export function hasListCheck(e: Pick<ElectionSummary, "scopeType" | "kind">): boolean {
+  return e.kind === "REGULAR" && (e.scopeType === "HBC" || e.scopeType === "DEPARTMENT");
 }
 
 /** A calendar day in Nairobi, as `YYYY-MM-DD`. */
@@ -122,7 +125,7 @@ export async function getElectionList(
       tx.select().from(election).where(eq(election.id, electionId)),
     );
     if (!row) throw new Refused("not_found");
-    if (!hasListCheck(row.scopeType)) throw new Refused("wrong_status");
+    if (!hasListCheck(row)) throw new Refused("wrong_status");
     const rows = row.status === "NOMINATIONS_OPEN" ? await currentList(tx, row.id) : null;
     if (rows) {
       await audit.write(tx, {
@@ -184,7 +187,7 @@ export async function recordListCheck(
   let invalid: ListCheckField[] = [];
   const result = await run(db, actor, "safeguards", async (tx) => {
     const current = await lockElection(tx, input.electionId);
-    if (!hasListCheck(current.scopeType) || current.status !== "NOMINATIONS_OPEN") {
+    if (!hasListCheck(current) || current.status !== "NOMINATIONS_OPEN") {
       throw new Refused("wrong_status");
     }
     const [already] = await safeQuery(() =>
@@ -307,7 +310,9 @@ export interface IntegrityReport {
 
 /**
  * The integrity report for one election (D58): from 30 days before its nominations opened until
- * its electorate was frozen (or now, while nominations are open), both ends included, counts only, never a member's
+ * its electorate was frozen (or now, while nominations are open), both ends included; for a
+ * re-run, from when its original's electorate was frozen, since it votes on that list and the
+ * original's report ends there (D77). Counts only, never a member's
  * name. "For that HBC, department or the parish" counts members with a period of that HBC, or a
  * membership of that department, at any time in the window; for the parish, every member.
  * Election Committee Members only, from nominations open until D51's removal.
@@ -342,10 +347,14 @@ export async function getIntegrityReport(
       phone_requests: Record<string, number>;
     }>(sql`
       WITH w AS (
-        SELECT e.nominations_opened_at - interval '30 days' AS from_at,
+        -- A re-run's parent is declared, so its electorate was frozen (D77).
+        SELECT CASE WHEN e.kind = 'RERUN' THEN p.nominations_closed_at
+                    ELSE e.nominations_opened_at - interval '30 days' END AS from_at,
                coalesce(e.nominations_closed_at, now()) AS until_at,
                e.scope_type, e.hbc_id, e.department_id
-          FROM public.election e WHERE e.id = ${row.id}::uuid
+          FROM public.election e
+          LEFT JOIN public.election p ON p.id = e.parent_election_id
+         WHERE e.id = ${row.id}::uuid
       ), scoped AS (
         SELECT m.id, m.created_at, m.import_id, m.source_registration_id
           FROM public.member m, w

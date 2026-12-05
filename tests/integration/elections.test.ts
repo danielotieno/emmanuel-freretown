@@ -523,10 +523,10 @@ describe("nominations (D17, D56, D62, invariant 5)", () => {
       ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
       const [who, by, sec] = [await aMember(tx), await aMember(tx), await aMember(tx)];
       const donePosition = (await positionsOf(tx, done))[0]!.id;
-      // #36 writes office_holder with the results; here, as the owner.
+      // The database writes office_holder when a candidate is elected (#228); here, as the owner.
       await asOwner(tx, () =>
-        tx.execute(sql`INSERT INTO office_holder (election_id, position_id, round_id, member_id)
-                       VALUES (${done}, ${donePosition}, ${roundId}, ${who})`),
+        tx.execute(sql`INSERT INTO office_holder (election_id, position_id, round_id, member_id, member_name)
+                       VALUES (${done}, ${donePosition}, ${roundId}, ${who}, 'Test Holder')`),
       );
       expect(
         await nominate(tx, COMMITTEE, {

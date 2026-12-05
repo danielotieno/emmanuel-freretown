@@ -18,6 +18,7 @@ import {
   readPublicKey,
   removalDueAt,
   removalPlan,
+  rerunTitle,
   sameWinner,
   type ElectionWork,
   type RemovalState,
@@ -264,17 +265,16 @@ describe("sameWinner (Q27's comparison)", () => {
   });
 });
 
-describe("removalPlan (D51–D53, database-design.md §7.10)", () => {
+describe("removalPlan (D51–D53, D77, database-design.md §7.10, §7.13)", () => {
   const declared = new Date("2026-12-13T15:00:00Z");
   const at = (days: number, hours = 0) =>
     new Date(declared.getTime() + days * 86_400_000 + hours * 3_600_000);
   const state = (overrides: Partial<RemovalState> = {}): RemovalState => ({
-    resultsDeclaredAt: declared,
+    finalResultAt: declared,
     recordsRemovedAt: null,
     nominationsRemovedAt: null,
     complaintOpen: false,
-    tied: false,
-    isPilot: false,
+    awaitingRerun: false,
     ...overrides,
   });
 
@@ -323,17 +323,28 @@ describe("removalPlan (D51–D53, database-design.md §7.10)", () => {
     });
   });
 
-  it("waits for a re-run's result when an official election's position is tied (D51)", () => {
-    expect(removalPlan(state({ tied: true }), at(30))).toEqual({ kind: "awaiting_rerun" });
+  it("waits while an official election's tie awaits its re-run (D51, D77)", () => {
+    expect(removalPlan(state({ awaitingRerun: true }), at(30))).toEqual({ kind: "awaiting_rerun" });
   });
 
-  it("removes a tied pilot on time: the paper rules settled the tie", () => {
-    const pilot = state({ tied: true, isPilot: true });
-    expect(removalPlan(pilot, at(6))).toEqual({ kind: "not_yet", next: at(7) });
-    expect(removalPlan(pilot, at(7, 1))).toEqual({ kind: "due", steps: ["records"] });
-    expect(removalPlan({ ...pilot, recordsRemovedAt: at(8) }, at(14, 1))).toEqual({
+  it("counts from the last re-run's result once the tie is decided (D77)", () => {
+    // The original was declared on day 0; its re-run decided the tie on day 10.
+    const decided = state({ finalResultAt: at(10) });
+    expect(removalPlan(decided, at(16))).toEqual({ kind: "not_yet", next: at(17) });
+    expect(removalPlan(decided, at(17, 1))).toEqual({ kind: "due", steps: ["records"] });
+    expect(removalPlan({ ...decided, recordsRemovedAt: at(18) }, at(24, 1))).toEqual({
       kind: "due",
       steps: ["nominations"],
     });
+  });
+});
+
+describe("rerunTitle (D77)", () => {
+  it("names the original and the position, within 120 characters", () => {
+    expect(rerunTitle("Jerusalem HBC", "Chairperson")).toBe("Jerusalem HBC: Chairperson re-run");
+    const long = rerunTitle("x".repeat(120), "Chairperson");
+    expect([...long]).toHaveLength(120);
+    expect(long).toMatch(/…: Chairperson re-run$/);
+    expect(checkTitle(long)).toBe(long);
   });
 });
