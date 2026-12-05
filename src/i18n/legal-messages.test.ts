@@ -43,13 +43,13 @@ const APPROVED_NOTICES: Record<string, string> = {
   // Removal waits for an open complaint; turnout counts kept (D53, #116). Approved by the Vicar,
   // via the technical lead, 27 Nov 2026 (D39).
   "2026-11-30": "fcde1c7cb9c9b3e68017339a0d6a0c3dee5df12cd48b2efb5ea95aa85efefd3f",
-  // Sentry no longer named as a processor: it was removed (D69, #197). Awaiting the Vicar's
-  // approval (D39): record it here before this version is deployed.
+  // Sentry no longer named as a processor: it was removed (D69, #197). Approved by the Vicar,
+  // via the technical lead, 5 Dec 2026 (D39).
   "2026-12-03": "7173f4896e150b23da8c66b09c70a95a6f58be4205a3064b768a44fdef9e6562",
   // Who sees the printed list for the list check (D58, D62: approved by the Vicar, 28 Nov 2026);
   // the SMS to the old number when a phone changes (D58); "Membership Administrators", plural
-  // (D73, #232); committee members check people in (D72). The old-number SMS and #232's wording
-  // await the Vicar's approval (D39): record it here before this version is deployed (#139).
+  // (D73, #232); committee members check people in (D72). Approved by the Vicar, via the
+  // technical lead, 5 Dec 2026 (D39, #139).
   "2026-12-05": "a7b6b41fb4da0c35b263353c4cf56b4200cf2639c82cf6825c305e39e39c384a",
 };
 
