@@ -476,11 +476,14 @@ describe("privilege coverage", () => {
   }
 
   it("lets app_runtime change only the election columns its work changes (#32)", async () => {
-    // Not the transition times or ballots_shuffled_at: election_guard and shuffle_ballots()
-    // set those. Not round, scope or creator: they never change.
+    // Not the transition times (results_declared_at among them) or ballots_shuffled_at:
+    // election_guard and shuffle_ballots() set those. Not round, scope or creator: they never
+    // change. The key's destruction is recorded once (#36).
     expect(await runtimeUpdateColumns("election")).toEqual([
       "key_confirmed_at",
       "key_confirmed_by_user_id",
+      "key_destroyed_at",
+      "key_destroyed_by_user_id",
       "online_voting",
       "public_key",
       "status",

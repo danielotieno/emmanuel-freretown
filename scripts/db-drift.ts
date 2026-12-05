@@ -8,7 +8,9 @@
  * Neither ORM sees our CHECK and exclusion constraints, functions, triggers or grants, so this
  * compares the catalogue directly: tables, columns, constraints, indexes, functions, triggers,
  * table, column and function privileges, row-level security policies, enum types, extensions
- * and the list of applied migrations. Owner names are left out, because they differ between
+ * and the list of applied migrations. Database-wide, it also compares the list of schemas, rewrite
+ * rules in any of them, publications and event triggers: ways to copy or watch rows the voting
+ * window must not have (ADR 0004 §6, #36). Owner names are left out, because they differ between
  * environments.
  *
  * It reads definitions only, never member data. `--with-counts` adds a number per table.
@@ -97,13 +99,43 @@ export async function schemaSnapshot(client: ClientBase): Promise<string[]> {
       `SELECT extname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
         WHERE n.nspname = $1`,
     ],
+    // Database-wide (ADR 0004 §6): a rule, a publication or an event trigger can copy or watch
+    // ballots and participation, in this schema or another one made for it.
+    [
+      "schema",
+      `SELECT nspname FROM pg_namespace
+        WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'`,
+    ],
+    [
+      "rule",
+      `SELECT schemaname || '.' || tablename || ' ' || rulename || ' md5=' || md5(definition)
+         FROM pg_rules WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`,
+    ],
+    [
+      "publication",
+      `SELECT pubname || ' all=' || puballtables || ' ins=' || pubinsert || ' upd=' || pubupdate
+              || ' del=' || pubdelete || ' trunc=' || pubtruncate FROM pg_publication`,
+    ],
+    [
+      "publication-table",
+      `SELECT pubname || ' ' || schemaname || '.' || tablename FROM pg_publication_tables`,
+    ],
+    [
+      "event-trigger",
+      `SELECT evtname || ' ' || evtevent::text || ' ' || evtfoid::regproc::text || ' enabled='
+              || evtenabled::text || ' tags=' || coalesce(array_to_string(evttags, ','), '')
+         FROM pg_event_trigger`,
+    ],
   ];
 
   const lines: string[] = [];
   for (const [kind, sql] of queries) {
-    const { rows } = await client.query<{ line: string }>(`SELECT line FROM (${sql}) AS q(line)`, [
-      SCHEMA,
-    ]);
+    // The database-wide queries take no parameter.
+    const params = sql.includes("$1") ? [SCHEMA] : [];
+    const { rows } = await client.query<{ line: string }>(
+      `SELECT line FROM (${sql}) AS q(line)`,
+      params,
+    );
     for (const row of rows) lines.push(`${kind} ${row.line}`);
   }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GLOBAL, type RoleGrant, type StaffRole } from "../access";
 import {
+  addVotes,
   checkTitle,
   contestedPositions,
   detailsEditable,
@@ -10,10 +11,12 @@ import {
   isP256PublicKey,
   mayDo,
   nextStatus,
+  outcomeOf,
   pinnedKeyFor,
   POSITION_TEMPLATES,
   readFingerprint,
   readPublicKey,
+  sameWinner,
   type ElectionWork,
 } from "./rules";
 
@@ -182,5 +185,63 @@ describe("readPublicKey (ADR 0004 §1, #204)", () => {
     expect(readPublicKey(hex.slice(2))).toBeNull();
     expect(readPublicKey(`02${hex.slice(2)}`)).toBeNull();
     expect(readPublicKey(`${hex}00`)).toBeNull();
+  });
+});
+
+describe("outcomeOf (E3, database-design.md §7.9)", () => {
+  it("leaves a position with no standing candidate vacant", () => {
+    expect(outcomeOf([], null)).toEqual({ kind: "vacant" });
+  });
+
+  it("elects a single standing candidate unopposed, with no votes", () => {
+    expect(outcomeOf(["a"], null)).toEqual({ kind: "unopposed", elected: "a" });
+  });
+
+  it("elects the most votes", () => {
+    expect(outcomeOf(["a", "b", "c"], { a: 3, b: 7, c: 2 })).toEqual({
+      kind: "elected",
+      elected: "b",
+    });
+  });
+
+  it("ties the candidates who share the most votes, and only them", () => {
+    expect(outcomeOf(["a", "b", "c"], { a: 5, b: 5, c: 2 })).toEqual({
+      kind: "tied",
+      tied: ["a", "b"],
+    });
+    expect(outcomeOf(["a", "b"], { a: 0, b: 0 })).toEqual({ kind: "tied", tied: ["a", "b"] });
+  });
+
+  it("counts a missing figure as 0", () => {
+    expect(outcomeOf(["a", "b"], { a: 1 })).toEqual({ kind: "elected", elected: "a" });
+  });
+
+  it("needs votes for a contested position", () => {
+    expect(() => outcomeOf(["a", "b"], null)).toThrow();
+  });
+});
+
+describe("addVotes (online plus paper)", () => {
+  it("adds each candidate's votes", () => {
+    expect(addVotes({ a: 3, b: 1 }, { a: 2, b: 4 })).toEqual({ a: 5, b: 5 });
+    expect(addVotes({ a: 3 }, {})).toEqual({ a: 3 });
+  });
+});
+
+describe("sameWinner (Q27's comparison)", () => {
+  const elected = (id: string) => ({ kind: "elected" as const, elected: id });
+  it("agrees when the same candidate wins, however the counts differ", () => {
+    expect(sameWinner(elected("a"), elected("a"))).toBe(true);
+    expect(sameWinner(elected("a"), elected("b"))).toBe(false);
+  });
+
+  it("agrees on a tie only between the same candidates, in any order", () => {
+    expect(sameWinner({ kind: "tied", tied: ["b", "a"] }, { kind: "tied", tied: ["a", "b"] })).toBe(
+      true,
+    );
+    expect(sameWinner({ kind: "tied", tied: ["a", "b"] }, elected("a"))).toBe(false);
+    expect(sameWinner({ kind: "tied", tied: ["a", "b"] }, { kind: "tied", tied: ["a", "c"] })).toBe(
+      false,
+    );
   });
 });

@@ -7,6 +7,9 @@ name: Nightly backup
 # object that looks like a backup (#51). The bucket is in Cloudflare's EU
 # jurisdiction and deletes objects after 35 days, so data redacted under BR-14 does not live
 # on in old dumps. Decrypting needs the age private key, which is held offline, never here.
+# The cast box's rows (ballot_cast) are never dumped, whatever the time or the election's status
+# (ADR 0004 §2, #36): the table is dumped empty. During voting the ack_backup login is disabled, so a
+# run then fails; see docs/operations/backups-and-rollback.md, "During voting".
 
 on:
   schedule:
@@ -57,7 +60,8 @@ jobs:
           # If the dump fails or is too small, remove the partial upload (best effort; the
           # bucket's 35-day rule deletes it anyway).
           trap 'aws s3 rm "s3://${R2_BUCKET}/${partial}" --endpoint-url "$R2_ENDPOINT" --only-show-errors || true' ERR
-          /usr/lib/postgresql/18/bin/pg_dump --format=custom --no-password "$BACKUP_DATABASE_URL" \
+          /usr/lib/postgresql/18/bin/pg_dump --format=custom --no-password \
+            --exclude-table-data=public.ballot_cast "$BACKUP_DATABASE_URL" \
             | age --recipient "$AGE_RECIPIENT" \
             | aws s3 cp - "s3://${R2_BUCKET}/${partial}" --endpoint-url "$R2_ENDPOINT" --no-progress
           size="$(aws s3api head-object --bucket "$R2_BUCKET" --key "$partial" \

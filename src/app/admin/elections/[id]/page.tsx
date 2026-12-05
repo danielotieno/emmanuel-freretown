@@ -7,8 +7,11 @@ import { cn } from "@/lib/utils";
 import {
   detailsEditable,
   getElection,
+  getResults,
   mayDo,
   type ElectionDetail,
+  type ElectionResults,
+  type PositionResult,
   type ElectionRefusal,
   type ElectionStatus,
 } from "@/modules/elections";
@@ -31,13 +34,15 @@ import { KeyForms } from "./key-forms";
 
 export const metadata: Metadata = { title: "Election · Staff" };
 
-/** The steps the portal takes an election through; the tally and results come with #36. */
+/** The steps the portal takes an election through. */
 const STEPS: ElectionStatus[] = [
   "DRAFT",
   "NOMINATIONS_OPEN",
   "NOMINATIONS_CLOSED",
   "VOTING_OPEN",
   "VOTING_CLOSED",
+  "TALLIED",
+  "RESULTS_DECLARED",
 ];
 
 interface NextStep {
@@ -75,6 +80,19 @@ const NEXT: Partial<Record<ElectionStatus, NextStep>> = {
       "No more votes are taken and no more members are checked in. The online ballots are shuffled for the count. Voting can't be opened again.",
     final: "I understand that voting can't be opened again.",
   },
+  VOTING_CLOSED: {
+    to: "TALLIED",
+    button: "Tally the results",
+    about:
+      "Each contested position's totals must be entered and confirmed first. The results are then worked out here, for you to check before they are declared.",
+  },
+  TALLIED: {
+    to: "RESULTS_DECLARED",
+    button: "Declare the results",
+    about:
+      "Each candidate is recorded as elected, not elected or tied, as shown below. A tie for first place needs a re-run between the tied candidates. The 5 days for complaints start now.",
+    final: "I have checked the results below, and understand they can't be changed once declared.",
+  },
 };
 
 /**
@@ -95,6 +113,9 @@ export default async function ElectionPage({
   const [result, units] = await Promise.all([getElection(db, actor, id), unitNames(db)]);
   if (!result.ok) notFound();
   const e = result.election;
+  const afterVoting = STEPS.indexOf(e.status) >= STEPS.indexOf("VOTING_CLOSED");
+  const outcome = afterVoting ? await getResults(db, actor, e.id) : null;
+  const results = outcome?.ok ? outcome : null;
   const search = await searchParams;
   const done = messageFor(DONE_MESSAGES, search.done);
   const windowSet = e.votingOpensAt !== null && e.votingClosesAt !== null;
@@ -167,11 +188,47 @@ export default async function ElectionPage({
         className="in-card mt-8 rounded-2xl border border-line bg-paper p-5 sm:p-6"
       >
         <h2 id="next-heading" className="text-subtitle">
-          {next ? next.button : "Voting has closed"}
+          {next ? next.button : "Results declared"}
         </h2>
         {next ? (
           <>
             <p className="mt-1 text-ink-muted">{next.about}</p>
+            {e.status === "VOTING_CLOSED" && results && (
+              <ul className="mt-3 space-y-1">
+                {results.progress.contested === 0 ? (
+                  <Ready ok>No position was contested: there are no totals to enter</Ready>
+                ) : (
+                  <>
+                    <Ready ok={results.progress.paperConfirmed === results.progress.contested}>
+                      {`Paper totals confirmed for ${results.progress.paperConfirmed} of ${results.progress.contested} contested positions`}
+                    </Ready>
+                    {results.progress.onlineConfirmed !== null && (
+                      <Ready ok={results.progress.onlineConfirmed === results.progress.contested}>
+                        {`Online totals confirmed for ${results.progress.onlineConfirmed} of ${results.progress.contested}`}
+                      </Ready>
+                    )}
+                  </>
+                )}
+                {e.isPilot && e.onlineVoting && (
+                  <Ready ok>Pilot: the result is paper alone; online totals come after it</Ready>
+                )}
+              </ul>
+            )}
+            {committee && e.status === "VOTING_CLOSED" && (
+              <p className="mt-3">
+                <Link href={`/election-day/${e.id}/paper-totals`} prefetch={false}>
+                  Paper totals
+                </Link>
+                {e.onlineVoting && !e.isPilot && (
+                  <>
+                    {" · "}
+                    <Link href={`/election-day/${e.id}/online`} prefetch={false}>
+                      Online ballots and totals
+                    </Link>
+                  </>
+                )}
+              </p>
+            )}
             {e.status === "NOMINATIONS_CLOSED" && (
               <ul className="mt-3 space-y-1">
                 <Ready ok={windowSet}>The voting window is set</Ready>
@@ -201,18 +258,37 @@ export default async function ElectionPage({
           </>
         ) : (
           <p className="mt-1 text-ink-muted">
-            The paper totals are entered and confirmed on{" "}
-            {committee ? (
-              <Link href={`/election-day/${e.id}/paper-totals`} prefetch={false}>
-                Election day
-              </Link>
-            ) : (
-              "Election day, by the election committee"
+            {results?.resultsDeclaredAt
+              ? `Declared ${formatTime(results.resultsDeclaredAt)}. Complaints may be raised for 5 days from then.`
+              : "Declared."}
+            {e.isPilot && e.onlineVoting && (
+              <>
+                {" "}
+                The paper result is the official one. The election committee now enters the online
+                totals and compares them with paper
+                {committee ? (
+                  <>
+                    {" on "}
+                    <Link href={`/election-day/${e.id}/online`} prefetch={false}>
+                      Election day
+                    </Link>
+                  </>
+                ) : null}
+                .
+              </>
             )}
-            . The tally and the results aren&rsquo;t on the portal yet.
           </p>
         )}
       </section>
+
+      {results?.results && (
+        <Results
+          results={results.results}
+          declared={e.status === "RESULTS_DECLARED"}
+          paperOnly={e.isPilot || !e.onlineVoting}
+          turnout={results.turnout}
+        />
+      )}
 
       {e.electorate && (
         <section aria-labelledby="voters-heading" className="mt-12">
@@ -400,4 +476,121 @@ function CandidateButton(props: {
       </button>
     </form>
   );
+}
+
+/** Each position's result, from the tally on (#36, database-design.md §7.9). */
+function Results(props: {
+  results: PositionResult[];
+  declared: boolean;
+  /** A pilot, or check-in only: the votes are paper alone. */
+  paperOnly: boolean;
+  turnout: ElectionResults["turnout"];
+}) {
+  const { results, declared, paperOnly, turnout } = props;
+  return (
+    <section aria-labelledby="results-heading" className="mt-12">
+      <h2 id="results-heading" className="text-subtitle">
+        {declared ? "Results" : "Results, not yet declared"}
+      </h2>
+      <p className="mt-1 text-ink-muted">
+        {paperOnly
+          ? "Paper votes. At a pilot the paper result is the official one."
+          : "Online and paper votes added together."}{" "}
+        Per-candidate counts are removed one week after the results are declared; who was elected
+        and the totals are kept.
+      </p>
+      {turnout && (
+        <dl className="in-card mt-4 grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-paper">
+          {[
+            ["Could vote", turnout.eligible],
+            ["Voted online", turnout.votedOnline],
+            ["Voted on paper", turnout.votedManual],
+          ].map(([label, value]) => (
+            <div key={label} className="px-4 py-4 sm:px-5">
+              <dt className="text-small text-ink-muted">{label}</dt>
+              <dd className="text-subtitle tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="in-card mt-4 divide-y divide-line rounded-2xl border border-line bg-paper">
+        {results.map((r) => (
+          <div key={r.positionId} className="px-5 py-4">
+            <h3 className="text-xl">{r.title}</h3>
+            <p className="text-small text-brand">{outcomeText(r)}</p>
+            {r.outcome.kind !== "vacant" && r.outcome.kind !== "unopposed" && (
+              <table className="mt-2 w-full text-left">
+                <caption className="sr-only">Votes for {r.title}</caption>
+                <thead className="text-small text-ink-muted">
+                  <tr>
+                    <th scope="col" className="py-1 font-normal">
+                      Candidate
+                    </th>
+                    {!paperOnly && (
+                      <>
+                        <th scope="col" className="py-1 text-right font-normal">
+                          Online
+                        </th>
+                        <th scope="col" className="py-1 text-right font-normal">
+                          Paper
+                        </th>
+                      </>
+                    )}
+                    <th scope="col" className="py-1 text-right font-normal">
+                      Votes
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {r.candidates.map((c) => (
+                    <tr key={c.candidateId}>
+                      <th scope="row" className="py-1 font-normal">
+                        {c.name ?? "Name removed"}
+                      </th>
+                      {!paperOnly && (
+                        <>
+                          <td className="py-1 text-right">{c.online ?? "–"}</td>
+                          <td className="py-1 text-right">{c.paper ?? "–"}</td>
+                        </>
+                      )}
+                      <td className="py-1 text-right">{c.total ?? "–"}</td>
+                    </tr>
+                  ))}
+                  <tr className="text-ink-muted">
+                    <th scope="row" className="py-1 font-normal">
+                      Abstentions
+                    </th>
+                    {!paperOnly && <td colSpan={2} />}
+                    <td className="py-1 text-right">{r.abstentions ?? "–"}</td>
+                  </tr>
+                  <tr className="text-ink-muted">
+                    <th scope="row" className="py-1 font-normal">
+                      Spoilt paper ballots
+                    </th>
+                    {!paperOnly && <td colSpan={2} />}
+                    <td className="py-1 text-right">{r.spoilt ?? "–"}</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function outcomeText(r: PositionResult): string {
+  const name = (id: string) =>
+    r.candidates.find((c) => c.candidateId === id)?.name ?? "Name removed";
+  switch (r.outcome.kind) {
+    case "vacant":
+      return "Vacant: no candidate stood";
+    case "unopposed":
+      return `${name(r.outcome.elected)}, elected unopposed`;
+    case "elected":
+      return `${name(r.outcome.elected)}, elected`;
+    case "tied":
+      return `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
+  }
 }

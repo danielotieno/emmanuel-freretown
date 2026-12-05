@@ -29,15 +29,14 @@ export function nextStatus(status: ElectionStatus): ElectionStatus | null {
   return ELECTION_STATUSES[ELECTION_STATUSES.indexOf(status) + 1] ?? null;
 }
 
-/**
- * The transitions the staff portal makes in #32, and their audit verbs. TALLIED and
- * RESULTS_DECLARED come with the results (#36).
- */
+/** The transitions the staff portal makes, and their audit verbs. */
 export const TRANSITIONS = {
   NOMINATIONS_OPEN: "open_nominations",
   NOMINATIONS_CLOSED: "close_nominations",
   VOTING_OPEN: "open_voting",
   VOTING_CLOSED: "close_voting",
+  TALLIED: "tally",
+  RESULTS_DECLARED: "declare_results",
 } as const satisfies Partial<Record<ElectionStatus, string>>;
 export type TransitionTarget = keyof typeof TRANSITIONS;
 
@@ -56,16 +55,88 @@ export function contestedPositions<P extends { acceptedCandidates: number }>(
   return positions.filter((p) => p.acceptedCandidates >= 2);
 }
 
+/**
+ * A position's standing candidates: those not withdrawn. ACCEPTED until the results are
+ * declared, then ELECTED, NOT_ELECTED or TIED; none is NOMINATED once nominations close
+ * (database-design.md §7.9).
+ */
+export const STANDING_STATUSES = ["ACCEPTED", "TIED", "ELECTED", "NOT_ELECTED"] as const;
+
+/** How a position ends at the declaration (E3, §7.9), by candidate id. */
+export type Outcome =
+  /** No standing candidate: the position stays vacant. */
+  | { kind: "vacant" }
+  /** One standing candidate, elected without a vote (E3). */
+  | { kind: "unopposed"; elected: string }
+  /** The most votes. */
+  | { kind: "elected"; elected: string }
+  /** Two or more share the most votes: a re-run between them decides (E3, #228). */
+  | { kind: "tied"; tied: string[] };
+
+/**
+ * The outcome of a position from its standing candidates and their votes. `votes` is needed for
+ * a contested position (two or more), with a count for each of them; a missing count is 0.
+ */
+export function outcomeOf(
+  candidateIds: readonly string[],
+  votes: Readonly<Record<string, number>> | null,
+): Outcome {
+  if (candidateIds.length === 0) return { kind: "vacant" };
+  if (candidateIds.length === 1) return { kind: "unopposed", elected: candidateIds[0]! };
+  if (!votes) throw new Error("a contested position needs its votes");
+  const count = (id: string) => votes[id] ?? 0;
+  const most = Math.max(...candidateIds.map(count));
+  const top = candidateIds.filter((id) => count(id) === most);
+  return top.length === 1 ? { kind: "elected", elected: top[0]! } : { kind: "tied", tied: top };
+}
+
+/** Each candidate's votes from two tallies added together (paper and online, §7.9). */
+export function addVotes(
+  a: Readonly<Record<string, number>>,
+  b: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const sum: Record<string, number> = { ...a };
+  for (const [id, n] of Object.entries(b)) sum[id] = (sum[id] ?? 0) + n;
+  return sum;
+}
+
+/** The candidates an outcome puts first: the one elected, or those tied. */
+function winners(outcome: Outcome): string[] {
+  switch (outcome.kind) {
+    case "vacant":
+      return [];
+    case "unopposed":
+    case "elected":
+      return [outcome.elected];
+    case "tied":
+      return [...outcome.tied].sort();
+  }
+}
+
+/**
+ * A pilot's comparison with paper (Q27, §7.9): online and paper agree on a position when the
+ * same candidate wins, or the same candidates tie. Counts can't match: some members vote both
+ * ways, and at a pilot people outside the electorate vote on paper (D72).
+ */
+export function sameWinner(online: Outcome, paper: Outcome): boolean {
+  const a = winners(online);
+  const b = winners(paper);
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
 /** Who may do what (database-design.md §7.4). */
 export const ELECTION_WORK = {
   /**
    * Rounds and elections, nominations (floor ones as presiding officer), acceptance and
-   * withdrawal, and every transition: Election Committee Member or Super Administrator.
+   * withdrawal, and every transition, the tally and the declaration of results among them
+   * (#36): Election Committee Member or Super Administrator.
    */
   administer: ["ELECTION_COMMITTEE_MEMBER", "SUPER_ADMIN"],
   /**
-   * The public key, the fingerprint confirmation, counting and exporting ballots: Election
-   * Committee Member only. ADR 0004 §5 keeps the technical lead, a Super Administrator, out.
+   * The public key, the fingerprint confirmation, counting and exporting ballots, entering and
+   * confirming online totals, a pilot's comparison with paper, and the key's destruction
+   * (#36): Election Committee Member only. ADR 0004 §5 keeps the technical lead, a Super
+   * Administrator, out.
    */
   keysAndBallots: "ELECTION_COMMITTEE_MEMBER",
   /**

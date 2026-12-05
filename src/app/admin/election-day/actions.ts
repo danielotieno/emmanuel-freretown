@@ -1,13 +1,17 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
 import { getDb } from "@/app/_lib/db";
 import { getLogger } from "@/app/_lib/log";
 import {
   checkIn,
+  confirmOnlineTally,
   confirmPaperTally,
+  enterOnlineTally,
   enterPaperTally,
   findVoters,
+  recordKeyDestroyed,
   type ElectionRefusal,
   type Voter,
 } from "@/modules/elections";
@@ -130,6 +134,7 @@ const TOTALS_REFUSALS: Partial<Record<ElectionRefusal, string>> = {
     "You entered these totals, so another committee member must confirm them (two officers).",
   nothing_entered: "No totals are entered for this position yet.",
   wrong_status: "Paper totals are entered after voting closes, and before the tally.",
+  unopposed: "This position was unopposed, so it has no totals.",
   stale:
     "These totals changed after you opened the page. Check the figures shown now against the count, then confirm.",
 };
@@ -203,4 +208,82 @@ export async function confirmTotalsAction(
   }
   refresh();
   return { at: Date.now(), done: "confirmed" };
+}
+
+const ONLINE_REFUSALS: Partial<Record<ElectionRefusal, string>> = {
+  ...TOTALS_REFUSALS,
+  invalid: "Enter a whole number, 0 or more, in every box.",
+  wrong_status:
+    "Online totals are entered after the ballots are shuffled and before the tally; at a pilot, only after the paper result is declared.",
+  stale:
+    "These totals changed after you opened the page. Check the figures shown now against the tally sheet, then confirm.",
+};
+
+export async function enterOnlineTotalsAction(
+  _previous: TotalsState,
+  form: FormData,
+): Promise<TotalsState> {
+  const { actor } = await committeeMember();
+  const result = await enterOnlineTally(await getDb(), actor, {
+    electionId: text(form, "electionId"),
+    positionId: text(form, "positionId"),
+    totals: totalsIn(form),
+  });
+  (await getLogger()).info("election.online_tally_entered", {
+    outcome: result.ok ? "saved" : result.reason,
+  });
+  if (!result.ok) {
+    const typed: Record<string, string> = {};
+    for (const key of form.keys()) {
+      if (key.startsWith("votes.") || key === "abstentions") {
+        typed[key] = text(form, key).slice(0, 6);
+      }
+    }
+    return {
+      at: Date.now(),
+      error: ONLINE_REFUSALS[result.reason] ?? "The totals couldn't be saved. Try again.",
+      typed,
+    };
+  }
+  refresh();
+  return { at: Date.now(), done: "saved" };
+}
+
+export async function confirmOnlineTotalsAction(
+  _previous: TotalsState,
+  form: FormData,
+): Promise<TotalsState> {
+  const { actor } = await committeeMember();
+  const result = await confirmOnlineTally(await getDb(), actor, {
+    electionId: text(form, "electionId"),
+    positionId: text(form, "positionId"),
+    seen: totalsIn(form),
+  });
+  (await getLogger()).info("election.online_tally_confirmed", {
+    outcome: result.ok ? "confirmed" : result.reason,
+  });
+  if (!result.ok) {
+    if (result.reason === "stale") refresh();
+    return {
+      at: Date.now(),
+      error: ONLINE_REFUSALS[result.reason] ?? "The totals couldn't be confirmed. Try again.",
+    };
+  }
+  refresh();
+  return { at: Date.now(), done: "confirmed" };
+}
+
+/** Records that the keyholders destroyed the key (ADR 0004 §7, `election.destroy_key`). */
+export async function keyDestroyedAction(form: FormData): Promise<void> {
+  const { actor } = await committeeMember();
+  const electionId = text(form, "electionId");
+  const result = await recordKeyDestroyed(await getDb(), actor, { electionId });
+  (await getLogger()).info("election.key_destroyed", {
+    outcome: result.ok ? "recorded" : result.reason,
+  });
+  // Only these come after the election was found, so only then is the id one to put in a URL.
+  const found =
+    result.ok || result.reason === "wrong_status" || result.reason === "already_recorded";
+  const page = found ? `/election-day/${electionId}/online` : "/election-day";
+  redirect(`${page}?${result.ok ? "done=key" : `refused=${result.reason}`}`);
 }

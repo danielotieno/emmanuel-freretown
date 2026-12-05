@@ -29,6 +29,9 @@ export const DONE_MESSAGES: Record<string, string> = {
   NOMINATIONS_CLOSED: "Nominations are closed. The candidates and the list of voters are fixed.",
   VOTING_OPEN: "Voting is open.",
   VOTING_CLOSED: "Voting is closed.",
+  TALLIED: "Tallied. Check each position's result, then declare the results.",
+  RESULTS_DECLARED:
+    "The results are declared. A complaint about them must be raised within 5 days.",
   nominated: "Nomination entered.",
   accepted: "Recorded: the nominee accepted.",
   withdrawn: "Recorded: the nomination is withdrawn.",
@@ -54,7 +57,8 @@ export const REFUSAL_MESSAGES: Partial<Record<ElectionRefusal, string>> = {
   already_nominated: "This member is already nominated for this position.",
   fingerprint_mismatch:
     "That fingerprint doesn't match the key entered here. Compare them again, character by character. If they differ, don't go on: enter the key again.",
-  not_yet: "The tally and the results aren't on the portal yet.",
+  totals_pending:
+    "Every contested position's totals must be entered and confirmed before the election is tallied.",
 };
 
 export const refusalMessage = (reason: ElectionRefusal): string =>

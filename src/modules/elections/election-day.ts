@@ -1,27 +1,25 @@
-import { and, asc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { safeQuery, type DbOrTx } from "../../db";
 import {
-  candidate,
   election,
   electorateEntry,
   member,
-  paperTally,
   pilotPaperCheckin,
-  position,
   voterParticipation,
 } from "../../db/schema";
 import * as audit from "../audit";
 import { readFwoNumber } from "../membership";
-import {
-  lockElection,
-  Refused,
-  run,
-  staff,
-  UUID,
-  type ElectionActor,
-  type ElectionResult,
-} from "./admin";
+import { Refused, run, staff, UUID, type ElectionActor, type ElectionResult } from "./admin";
 import { mayDo, type ElectionStatus } from "./rules";
+import {
+  isConfirmed,
+  isContested,
+  readTallies,
+  totalsOf,
+  type PositionTallies,
+  type TallyKind,
+} from "./tallies";
+import { confirmTally, enterTally } from "./tally-entry";
 
 /**
  * Election day (#35, database-design.md §7.7): an Election Committee Member checks members in
@@ -33,7 +31,6 @@ import { mayDo, type ElectionStatus } from "./rules";
  */
 
 const VOTER_SEARCH_LIMIT = 20;
-const MAX_VOTES = 100_000;
 
 export interface ElectionDaySummary {
   id: string;
@@ -41,6 +38,9 @@ export interface ElectionDaySummary {
   status: ElectionStatus;
   isPilot: boolean;
   onlineVoting: boolean;
+  ballotsShuffled: boolean;
+  resultsDeclaredAt: Date | null;
+  keyDestroyedAt: Date | null;
 }
 
 /** Counts only, for the committee (D57): never who. */
@@ -58,9 +58,16 @@ const summaryColumns = {
   status: election.status,
   isPilot: election.isPilot,
   onlineVoting: election.onlineVoting,
+  ballotsShuffled: sql<boolean>`${election.ballotsShuffledAt} IS NOT NULL`,
+  resultsDeclaredAt: election.resultsDeclaredAt,
+  keyDestroyedAt: election.keyDestroyedAt,
 };
 
-/** The elections with voting open (check-in) or just closed (paper totals), oldest first. */
+/**
+ * The elections with voting open (check-in), closed (paper totals, and online totals at an
+ * official election), tallied, or declared (a pilot's online totals and comparison, the key's
+ * destruction): newest first.
+ */
 export async function listElectionDay(
   db: DbOrTx,
   actor: ElectionActor,
@@ -70,8 +77,10 @@ export async function listElectionDay(
     db
       .select(summaryColumns)
       .from(election)
-      .where(inArray(election.status, ["VOTING_OPEN", "VOTING_CLOSED"]))
-      .orderBy(asc(election.createdAt), asc(election.title)),
+      .where(
+        inArray(election.status, ["VOTING_OPEN", "VOTING_CLOSED", "TALLIED", "RESULTS_DECLARED"]),
+      )
+      .orderBy(desc(election.createdAt), asc(election.title)),
   );
   return { ok: true, elections };
 }
@@ -316,12 +325,38 @@ export interface PaperTallyPosition {
   title: string;
   candidates: { candidateId: string; name: string | null; votes: number | null }[];
   abstentions: number | null;
+  /** Paper only: null for online totals. */
   spoilt: number | null;
-  /** Candidates, abstentions and spoilt together; null until entered. */
+  /** Candidates, abstentions and (on paper) spoilt together; null until entered. */
   ballots: number | null;
   entered: boolean;
   enteredByYou: boolean;
   confirmed: boolean;
+}
+
+/** One contested position's totals of one kind, as the totals forms show them. */
+export function tallyPosition(
+  p: PositionTallies,
+  kind: TallyKind,
+  userId: string,
+): PaperTallyPosition {
+  const mine = kind === "paper" ? p.paper : p.online;
+  const totals = totalsOf(mine);
+  return {
+    positionId: p.positionId,
+    title: p.title,
+    candidates: p.candidates.map((c) => ({
+      candidateId: c.candidateId,
+      name: c.name,
+      votes: totals?.votes[c.candidateId] ?? null,
+    })),
+    abstentions: totals ? totals.abstentions : null,
+    spoilt: totals?.spoilt ?? null,
+    ballots: totals?.ballots ?? null,
+    entered: mine.length > 0,
+    enteredByYou: mine.some((l) => l.enteredByUserId === userId),
+    confirmed: isConfirmed(mine),
+  };
 }
 
 /**
@@ -342,49 +377,10 @@ export async function getPaperTally(
 > {
   const day = await getElectionDay(db, actor, electionId);
   if (!day.ok) return day;
-  const [positions, candidates, lines] = await Promise.all([
-    safeQuery(() =>
-      db
-        .select({ id: position.id, title: position.title })
-        .from(position)
-        .where(eq(position.electionId, electionId))
-        .orderBy(asc(position.sortOrder)),
-    ),
-    safeQuery(() =>
-      db
-        .select({ id: candidate.id, positionId: candidate.positionId, name: member.fullName })
-        .from(candidate)
-        .innerJoin(member, eq(member.id, candidate.memberId))
-        .where(and(eq(candidate.electionId, electionId), eq(candidate.status, "ACCEPTED")))
-        .orderBy(asc(member.fullName), asc(candidate.id)),
-    ),
-    safeQuery(() => db.select().from(paperTally).where(eq(paperTally.electionId, electionId))),
-  ]);
+  const positions = await readTallies(db, electionId);
   return {
     ...day,
-    positions: positions
-      .map((p) => ({ ...p, candidates: candidates.filter((c) => c.positionId === p.id) }))
-      .filter((p) => p.candidates.length >= 2)
-      .map((p) => {
-        const mine = lines.filter((l) => l.positionId === p.id);
-        const votesOf = (line: "ABSTAIN" | "SPOILT") =>
-          mine.find((l) => l.line === line)?.votes ?? null;
-        return {
-          positionId: p.id,
-          title: p.title,
-          candidates: p.candidates.map((c) => ({
-            candidateId: c.id,
-            name: c.name,
-            votes: mine.find((l) => l.candidateId === c.id)?.votes ?? null,
-          })),
-          abstentions: votesOf("ABSTAIN"),
-          spoilt: votesOf("SPOILT"),
-          ballots: mine.length ? mine.reduce((sum, l) => sum + l.votes, 0) : null,
-          entered: mine.length > 0,
-          enteredByYou: mine.some((l) => l.enteredByUserId === actor.userId),
-          confirmed: mine.some((l) => l.confirmedAt !== null),
-        };
-      }),
+    positions: positions.filter(isContested).map((p) => tallyPosition(p, "paper", actor.userId)),
   };
 }
 
@@ -395,162 +391,27 @@ export interface PaperTotals {
   spoilt: number;
 }
 
-const isCount = (n: unknown): n is number =>
-  typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= MAX_VOTES;
-
 /**
  * Enters a position's paper totals after voting closes, or enters them again while they are
  * unconfirmed (the earlier figures stay in the audit entry). Every accepted candidate, the
  * abstentions and the spoilt ballots, in one go.
  */
-export async function enterPaperTally(
+export function enterPaperTally(
   db: DbOrTx,
   actor: ElectionActor,
   input: { electionId: string; positionId: string; totals: PaperTotals },
 ): Promise<ElectionResult<{ ballots: number }>> {
-  return run(db, actor, "electionDay", async (tx) => {
-    const { electionId, positionId, totals } = input;
-    if (!UUID.test(positionId)) throw new Refused("not_found");
-    const counts = [...Object.values(totals.votes), totals.abstentions, totals.spoilt];
-    if (!counts.every(isCount)) throw new Refused("invalid");
-    const current = await lockElection(tx, electionId);
-    if (current.status !== "VOTING_CLOSED") throw new Refused("wrong_status");
-    const [place] = await safeQuery(() =>
-      tx
-        .select({ id: position.id })
-        .from(position)
-        .where(and(eq(position.id, positionId), eq(position.electionId, electionId))),
-    );
-    if (!place) throw new Refused("not_found");
-    const accepted = await safeQuery(() =>
-      tx
-        .select({ id: candidate.id })
-        .from(candidate)
-        .where(and(eq(candidate.positionId, positionId), eq(candidate.status, "ACCEPTED"))),
-    );
-    if (accepted.length < 2) throw new Refused("unopposed");
-    const named = Object.keys(totals.votes);
-    if (named.length !== accepted.length || !accepted.every((c) => named.includes(c.id))) {
-      throw new Refused("incomplete");
-    }
-
-    const existing = await safeQuery(() =>
-      tx.select().from(paperTally).where(eq(paperTally.positionId, positionId)),
-    );
-    if (existing.some((l) => l.confirmedAt !== null)) throw new Refused("confirmed");
-    const lines = [
-      ...accepted.map((c) => ({
-        line: "CANDIDATE" as const,
-        candidateId: c.id as string | null,
-        votes: totals.votes[c.id]!,
-      })),
-      { line: "ABSTAIN" as const, candidateId: null, votes: totals.abstentions },
-      { line: "SPOILT" as const, candidateId: null, votes: totals.spoilt },
-    ];
-    if (existing.length === 0) {
-      await safeQuery(() =>
-        tx
-          .insert(paperTally)
-          .values(
-            lines.map((l) => ({ ...l, electionId, positionId, enteredByUserId: actor.userId })),
-          ),
-      );
-    } else {
-      for (const l of lines) {
-        await safeQuery(() =>
-          tx
-            .update(paperTally)
-            .set({ votes: l.votes, enteredByUserId: actor.userId })
-            .where(
-              and(
-                eq(paperTally.positionId, positionId),
-                eq(paperTally.line, l.line),
-                l.candidateId ? eq(paperTally.candidateId, l.candidateId) : sql`true`,
-              ),
-            ),
-        );
-      }
-    }
-    const before = existing.length
-      ? {
-          votes: Object.fromEntries(
-            existing.filter((l) => l.candidateId).map((l) => [l.candidateId!, l.votes]),
-          ),
-          abstentions: existing.find((l) => l.line === "ABSTAIN")?.votes ?? 0,
-          spoilt: existing.find((l) => l.line === "SPOILT")?.votes ?? 0,
-        }
-      : undefined;
-    // Per-candidate counts: removed from the audit log with the tally's candidate lines (D52, #121).
-    await audit.write(tx, {
-      actor: staff(actor),
-      action: "election.enter_paper_tally",
-      entityType: "election",
-      entityId: electionId,
-      before: before && { positionId, ...before },
-      after: {
-        positionId,
-        votes: { ...totals.votes },
-        abstentions: totals.abstentions,
-        spoilt: totals.spoilt,
-      },
-      requestId: actor.requestId,
-    });
-    return { ballots: counts.reduce((sum, n) => sum + n, 0) };
-  });
+  return enterTally(db, actor, "paper", input);
 }
 
 /**
  * Confirms a position's paper totals as entered: a different Election Committee Member from
- * the one who entered them (D72). Final once confirmed. `seen` is the figures the officer
- * checked against the count: if the stored totals are no longer those (entered again in the
- * meantime), nothing is confirmed (`stale`), so nobody confirms figures they never saw.
+ * the one who entered them (D72). Final once confirmed; `stale` if they changed since seen.
  */
-export async function confirmPaperTally(
+export function confirmPaperTally(
   db: DbOrTx,
   actor: ElectionActor,
   input: { electionId: string; positionId: string; seen: PaperTotals },
 ): Promise<ElectionResult> {
-  return run(db, actor, "electionDay", async (tx) => {
-    const { electionId, positionId, seen } = input;
-    if (!UUID.test(positionId)) throw new Refused("not_found");
-    const current = await lockElection(tx, electionId);
-    if (current.status !== "VOTING_CLOSED") throw new Refused("wrong_status");
-    const lines = await safeQuery(() =>
-      tx
-        .select()
-        .from(paperTally)
-        .where(and(eq(paperTally.positionId, positionId), eq(paperTally.electionId, electionId))),
-    );
-    if (lines.length === 0) throw new Refused("nothing_entered");
-    if (lines.some((l) => l.confirmedAt !== null)) throw new Refused("confirmed");
-    if (lines.some((l) => l.enteredByUserId === actor.userId)) throw new Refused("same_officer");
-    const candidateLines = lines.filter((l) => l.line === "CANDIDATE");
-    const asSeen =
-      Object.keys(seen.votes).length === candidateLines.length &&
-      lines.every(
-        (l) =>
-          l.votes ===
-          (l.line === "ABSTAIN"
-            ? seen.abstentions
-            : l.line === "SPOILT"
-              ? seen.spoilt
-              : seen.votes[l.candidateId!]),
-      );
-    if (!asSeen) throw new Refused("stale");
-    await safeQuery(() =>
-      tx
-        .update(paperTally)
-        .set({ confirmedByUserId: actor.userId })
-        .where(eq(paperTally.positionId, positionId)),
-    );
-    await audit.write(tx, {
-      actor: staff(actor),
-      action: "election.confirm_paper_tally",
-      entityType: "election",
-      entityId: electionId,
-      after: { positionId },
-      requestId: actor.requestId,
-    });
-    return {};
-  });
+  return confirmTally(db, actor, "paper", input);
 }

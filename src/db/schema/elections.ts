@@ -86,6 +86,15 @@ export const election = pgTable(
     keyConfirmedAt: tz("key_confirmed_at"),
     /** Set only by shuffle_ballots(). */
     ballotsShuffledAt: tz("ballots_shuffled_at"),
+    /**
+     * Set by election_guard when the results are declared: the final result's date that D51–D53
+     * and #121 count from (at a pilot, the paper result's).
+     */
+    resultsDeclaredAt: tz("results_declared_at"),
+    /** ADR 0004 §7: the committee's record that the keyholders destroyed the key. */
+    keyDestroyedByUserId: text("key_destroyed_by_user_id"),
+    /** Set by election_guard. */
+    keyDestroyedAt: tz("key_destroyed_at"),
     createdByUserId: text("created_by_user_id").notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -119,6 +128,14 @@ export const election = pgTable(
     check(
       "election_key_confirmed_needs_key_check",
       sql`${t.keyConfirmedAt} IS NULL OR ${t.publicKey} IS NOT NULL`,
+    ),
+    check(
+      "election_key_destroyed_check",
+      sql`(${t.keyDestroyedAt} IS NULL) = (${t.keyDestroyedByUserId} IS NULL)`,
+    ),
+    check(
+      "election_key_destroyed_needs_key_check",
+      sql`${t.keyDestroyedAt} IS NULL OR ${t.publicKey} IS NOT NULL`,
     ),
     check(
       "election_ready_to_vote_check",
@@ -354,6 +371,87 @@ export const paperTally = pgTable(
     uniqueIndex("paper_tally_other_uq")
       .on(t.positionId, t.line)
       .where(sql`${t.line} <> 'CANDIDATE'`),
+  ],
+);
+
+/**
+ * The offline tally's totals (#36, ADR 0004 §3, database-design.md §7.9): paper_tally without a
+ * spoilt line, entered by one Election Committee Member and confirmed by another. At a pilot,
+ * only after its results are declared (D38). online_tally_guard enforces when.
+ */
+export const onlineTally = pgTable(
+  "online_tally",
+  {
+    id: id(),
+    electionId: uuid("election_id")
+      .notNull()
+      .references(() => election.id),
+    positionId: uuid("position_id").notNull(),
+    line: text("line", { enum: ["CANDIDATE", "ABSTAIN"] }).notNull(),
+    candidateId: uuid("candidate_id"),
+    votes: integer("votes").notNull(),
+    enteredByUserId: text("entered_by_user_id").notNull(),
+    /** Set from the database clock by online_tally_guard, at entry and at each re-entry. */
+    enteredAt: tz("entered_at").notNull().defaultNow(),
+    confirmedByUserId: text("confirmed_by_user_id"),
+    confirmedAt: tz("confirmed_at"),
+  },
+  (t) => [
+    foreignKey({
+      name: "online_tally_position_election_fk",
+      columns: [t.positionId, t.electionId],
+      foreignColumns: [position.id, position.electionId],
+    }),
+    foreignKey({
+      name: "online_tally_candidate_position_fk",
+      columns: [t.candidateId, t.positionId],
+      foreignColumns: [candidate.id, candidate.positionId],
+    }),
+    check("online_tally_line_check", sql`${t.line} IN ('CANDIDATE','ABSTAIN')`),
+    check(
+      "online_tally_candidate_check",
+      sql`(${t.line} = 'CANDIDATE') = (${t.candidateId} IS NOT NULL)`,
+    ),
+    check("online_tally_votes_check", sql`${t.votes} BETWEEN 0 AND 100000`),
+    check(
+      "online_tally_confirmed_check",
+      sql`(${t.confirmedAt} IS NULL) = (${t.confirmedByUserId} IS NULL)`,
+    ),
+    check(
+      "online_tally_two_officers_check",
+      sql`${t.confirmedByUserId} IS NULL OR ${t.confirmedByUserId} <> ${t.enteredByUserId}`,
+    ),
+    uniqueIndex("online_tally_candidate_uq")
+      .on(t.positionId, t.candidateId)
+      .where(sql`${t.line} = 'CANDIDATE'`),
+    uniqueIndex("online_tally_abstain_uq")
+      .on(t.positionId)
+      .where(sql`${t.line} = 'ABSTAIN'`),
+  ],
+);
+
+/**
+ * D53: an election's turnout, counts only, kept permanently. Written once, by the trigger that
+ * declares the results (record_turnout, migration 0026); the application only reads it.
+ */
+export const electionTurnout = pgTable(
+  "election_turnout",
+  {
+    electionId: uuid("election_id")
+      .primaryKey()
+      .references(() => election.id),
+    eligible: integer("eligible").notNull(),
+    votedOnline: integer("voted_online").notNull(),
+    votedManual: integer("voted_manual").notNull(),
+    /** A pilot's only: voted online, then on paper (D38). */
+    votedBoth: integer("voted_both"),
+    recordedAt: tz("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("election_turnout_eligible_check", sql`${t.eligible} >= 0`),
+    check("election_turnout_voted_online_check", sql`${t.votedOnline} >= 0`),
+    check("election_turnout_voted_manual_check", sql`${t.votedManual} >= 0`),
+    check("election_turnout_voted_both_check", sql`${t.votedBoth} >= 0`),
   ],
 );
 

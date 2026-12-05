@@ -566,7 +566,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`). §7.5 sketches what #36 adds; it settles its tables here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`). §7.5 sketches what later issues add; each settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -713,6 +713,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | `EL007` | Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, `freeze_electorate`, §7.6) |
 | `EL008` | The member can no longer vote: their record is not `ACTIVE` or `INACTIVE` (D71; `voter_participation_guard`, `pilot_paper_checkin_guard`, §7.7) |
 | `EL009` | The member votes in person: they had no personal phone when the electorate was frozen (E1; `voter_participation_guard`, §7.8) |
+| `EL010` | The election can't be tallied until every contested position's totals are confirmed (`election_guard`, §7.9) |
 
 | Rule | Where |
 |---|---|
@@ -736,7 +737,7 @@ Every trigger and function is `SET search_path = pg_catalog, pg_temp` with table
 | Online ballots go only into the cast box, under the election row's lock, while VOTING_OPEN, online voting is on and `clock_timestamp()` is inside the window | `cast_ballot` (ADR 0004 §2), `EL005` |
 | Ballots move to `ballot` once, in random order with new ids, after voting closes; the cast box is truncated when empty | `shuffle_ballots`, `EL006` |
 | Ballots are counted and exported only after shuffling; each export is audited | `count_ballots`, `export_ballots`, `EL006` |
-| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations` (with the frozen electorate's size: eligible, online and manual counts, §7.6), `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves, with the request id. Named here for later issues (ADR 0004): `election.vote`, the online vote's entry, recording election, member and channel only, never the ballot (#34); `election.destroy_key`, the committee's record that the keyholders destroyed the key (#36) | Elections module, in the same transaction |
+| Every state change writes an audit entry: `election_round.create`; `election.create`, `.update`, `.open_nominations`, `.close_nominations` (with the frozen electorate's size: eligible, online and manual counts, §7.6), `.open_voting`, `.close_voting`, `.set_public_key`, `.confirm_key_fingerprint`; `candidate.nominate`, `.accept`, `.withdraw`. The functions write `election.shuffle_ballots` (with the count) and `election.export_ballots` themselves, with the request id. Named here for later issues (ADR 0004): `election.vote`, the online vote's entry, recording election, member and channel only, never the ballot (#34); `election.destroy_key`, the committee's record that the keyholders destroyed the key. The results' entries are in §7.9 (#36) | Elections module, in the same transaction |
 
 ```sql
 CREATE FUNCTION public.cast_ballot(p_election_id uuid, p_ciphertext bytea)
@@ -801,7 +802,8 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 | Work | Role |
 |---|---|
 | Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting; find a member to pick as candidate, nominator, seconder or a committee member's own record, by FWO number or name, never by phone and with no phone returned (#204; each search is recorded with its count, D31) | Election Committee Member or Super Administrator |
-| Enter the public key; record the fingerprint confirmation; count and export ballots; enter online totals (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
+| Tally an election and declare its results (#36), seeing the result it declares | Election Committee Member or Super Administrator |
+| Enter the public key; record the fingerprint confirmation; count and export ballots; enter and confirm online totals; see a pilot's comparison with paper; record the key's destruction (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
 | Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
 | Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |
 
@@ -809,11 +811,11 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 
 ### 7.5 Tables the next issues add (sketch, settled by each issue here first)
 
-- **`online_tally` (#36):** per position and candidate or abstain, `votes`, `entered_by_user_id`, `confirmed_by_user_id` (a different user), `confirmed_at`, as `paper_tally` (§7.7) without a spoilt line.
+- **`online_tally` and `election_turnout` (#36):** settled in §7.9.
 - **The online vote (#34):** settled in §7.8.
-- **`election_turnout` (#36, D53):** `election_id` primary key, `eligible`, `voted_online`, `voted_manual`, `voted_both` (pilot only). Kept permanently.
-- **`election_complaint` (#36, #121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
-- **Re-runs (#36):** `election.parent_election_id`, reusing the parent's electorate (D51). #36 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again.
+- **`election_complaint` (#121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
+- **A pilot's kept comparison (#121, D52, Q27):** before it removes the candidate lines, #121 stores, per contested position of a pilot, whether online and paper agreed (computed today by `getOnlineTally`) and the totals per position: online and paper ballots, abstentions, spoilt. Kept with `election_turnout`.
+- **Re-runs and office holders (#228):** `election.parent_election_id`, reusing the parent's electorate (D51); #228 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again, and writes `office_holder` with an official election's declared result (the final-result date then becomes the last re-run's).
 
 ### 7.6 The electorate (#33)
 
@@ -1012,3 +1014,81 @@ ALTER TABLE phone_challenge DROP CONSTRAINT phone_challenge_purpose_check,
 | Audit: `election.vote`, the PUBLIC actor, on the election, with the member and the channel only, never the ballot, its ciphertext or a choice (ADR 0004 §2) | `castOnlineVote` |
 | Nothing about a choice, the ciphertext or the cast row in logs, alerts or responses: logs carry the outcome only | `/vote` server action |
 
+
+### 7.9 Results: online totals, the tally and the declaration (#36)
+
+After voting closes (ADR 0004 §2–§3, §7): the committee checks online ballots against online participation and downloads the ballot export for the offline tally; one committee member enters the tally's totals per position and another confirms them, as with paper (§7.7); the election is tallied, then its results are declared. At a pilot, paper alone gives the result, and the online totals are entered only after it is declared, then compared with paper (D38, invariant 7, Q27).
+
+```sql
+ALTER TABLE election
+  -- Set by election_guard from the database clock when the results are declared: the final
+  -- result's date that D51–D53 and #121 count from (at a pilot, the paper result's).
+  ADD COLUMN results_declared_at       timestamptz,
+  -- ADR 0004 §7: the committee's record that the keyholders destroyed the key.
+  ADD COLUMN key_destroyed_by_user_id  text,
+  ADD COLUMN key_destroyed_at          timestamptz,   -- set by election_guard
+  ADD CONSTRAINT election_key_destroyed_check
+    CHECK ((key_destroyed_at IS NULL) = (key_destroyed_by_user_id IS NULL)),
+  ADD CONSTRAINT election_key_destroyed_needs_key_check
+    CHECK (key_destroyed_at IS NULL OR public_key IS NOT NULL);
+
+CREATE TABLE online_tally (              -- the offline tally's totals: paper_tally without SPOILT
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id           uuid NOT NULL REFERENCES election(id),
+  position_id           uuid NOT NULL,
+  line                  text NOT NULL CHECK (line IN ('CANDIDATE','ABSTAIN')),
+  candidate_id          uuid,
+  votes                 integer NOT NULL CHECK (votes BETWEEN 0 AND 100000),
+  entered_by_user_id    text NOT NULL,
+  entered_at            timestamptz NOT NULL DEFAULT now(),  -- set by the guard
+  confirmed_by_user_id  text,
+  confirmed_at          timestamptz,                         -- set by the guard
+  FOREIGN KEY (position_id, election_id) REFERENCES position (id, election_id),
+  FOREIGN KEY (candidate_id, position_id) REFERENCES candidate (id, position_id),
+  CHECK ((line = 'CANDIDATE') = (candidate_id IS NOT NULL)),
+  CHECK ((confirmed_at IS NULL) = (confirmed_by_user_id IS NULL)),
+  CHECK (confirmed_by_user_id IS NULL OR confirmed_by_user_id <> entered_by_user_id)  -- two officers
+);
+CREATE UNIQUE INDEX online_tally_candidate_uq ON online_tally (position_id, candidate_id) WHERE line = 'CANDIDATE';
+CREATE UNIQUE INDEX online_tally_abstain_uq ON online_tally (position_id) WHERE line = 'ABSTAIN';
+
+CREATE TABLE election_turnout (          -- D53: counts only, kept permanently
+  election_id   uuid PRIMARY KEY REFERENCES election(id),
+  eligible      integer NOT NULL CHECK (eligible >= 0),
+  voted_online  integer NOT NULL CHECK (voted_online >= 0),
+  voted_manual  integer NOT NULL CHECK (voted_manual >= 0),
+  voted_both    integer CHECK (voted_both >= 0),            -- a pilot's only (D38); NULL otherwise
+  recorded_at   timestamptz NOT NULL DEFAULT now()
+);
+```
+
+A position's **standing candidates** are its candidates that weren't withdrawn: ACCEPTED until the declaration, then ELECTED, NOT_ELECTED or TIED (no nomination is still NOMINATED once nominations close). A position is **contested** with two or more (E3).
+
+| Rule | Where |
+|---|---|
+| Online totals are entered, entered again and confirmed only for an election with online voting whose ballots are shuffled: at an official election while VOTING_CLOSED; at a pilot only once its results (paper alone) are declared, RESULTS_DECLARED (D38, invariant 7) | `online_tally_guard` (`BEFORE INSERT OR UPDATE`), `EL001` |
+| Only for a contested position; a candidate line only for a standing candidate of that position. A new line is unconfirmed; an unconfirmed line may be entered again; confirming changes nothing else; a confirmed line never changes; whoever entered a line can't confirm it | `online_tally_guard`, `EL001`; `online_tally_two_officers_check` |
+| A position's lines are entered together (every standing candidate and ABSTAIN) and confirmed together, as paper totals are; the confirmation carries the figures the confirming member saw, and fails as stale if they changed | Elections module (`enterOnlineTally`, `confirmOnlineTally`), under the election row's lock |
+| Neither tally is refused when it differs from participation or from the other: the page shows online ballots (`count_ballots`) beside online participation, and each position's online total beside both. A difference is a red flag for the committee to record (ADR 0004 §3) | Elections module, `getOnlineTally` |
+| At a pilot, the ballots are exported only once its results are declared, so the offline tally can't run before (D38) | `export_ballots`, `EL001`; the module checks first |
+| VOTING_CLOSED → TALLIED only when every contested position has confirmed paper totals and, at an official election with online voting, confirmed online totals (and its ballots are shuffled, §7.2) | `election_guard`, new `EL010` |
+| TALLIED → RESULTS_DECLARED sets `results_declared_at` from the database clock; nothing else sets it, and it never changes | `election_guard` |
+| At the declaration, in the same transaction, each position's outcome sets its standing candidates' status: with one standing candidate (unopposed, E3) ELECTED; with two or more, the most votes ELECTED and the rest NOT_ELECTED, or, when two or more share the most, those TIED and the rest NOT_ELECTED (a re-run decides, #228). Votes are paper plus online at an official election, and paper alone at a pilot: the paper result names who was elected, the online result never does (D52) | Elections module, `advanceElection`; `candidate_guard` allows these changes only in TALLIED or RESULTS_DECLARED (§7.2) |
+| At the declaration, in the same statement, the turnout is written from the frozen electorate, participation and, at a pilot, the paper check-ins after an online vote (`voted_both`) | `election_record_turnout`, an `AFTER UPDATE OF status` trigger running `record_turnout()` (`SECURITY DEFINER`); the application only reads `election_turnout` |
+| A pilot's comparison with paper (Q27): per contested position, each standing candidate's online and paper votes and abstentions, and whether they agree, meaning the same candidate wins, or the same candidates tie; with the turnout, members who voted both ways among them. Election Committee Members only (D57), once a position's online totals are confirmed | Elections module, `getOnlineTally` |
+| The key's destruction is recorded once, only once the results are declared and only for an election with a key; `key_destroyed_at` comes from the database clock (ADR 0004 §7) | `election_guard`, `EL001` |
+| Audit entries, on the election: `election.tally` and `election.declare_results` (each position's outcome as candidate ids, and the turnout counts, never a vote count); `election.enter_online_tally` (position and the ballots the totals account for, never the votes per candidate or the abstentions: those are the committee's alone (D57), and the audit log is the Super Administrator's; the earlier count as `before` when entered again), `election.confirm_online_tally` (position); `election.destroy_key`. `election.export_ballots` is written by the function (§7.2) | Elections module, in the same transaction |
+| Removed one week after the final result (`results_declared_at`), as the owner: `ballot` rows and online totals' candidate lines (D52, ADR 0004 §7). At a pilot the comparison's outcome and the totals per position are kept, and the online result is removed in full (D52): nothing stores them yet, so #121 adds where they are kept (see §7.5) before it removes anything. `election_turnout` is kept | #121 |
+
+```sql
+GRANT SELECT, INSERT ON online_tally TO app_runtime;
+GRANT UPDATE (votes, entered_by_user_id, confirmed_by_user_id) ON online_tally TO app_runtime;
+GRANT SELECT ON election_turnout TO app_runtime;   -- written only by record_turnout()
+GRANT SELECT ON online_tally, election_turnout TO readonly_ops;
+GRANT UPDATE (key_destroyed_by_user_id, key_destroyed_at) ON election TO app_runtime;
+REVOKE ALL ON FUNCTION public.record_turnout() FROM PUBLIC;
+```
+
+`app_runtime` has no `UPDATE` on `results_declared_at`: only the guard sets it, as with the other transition times. The full trigger bodies, and `election_guard` and `export_ballots` as replaced, are in migration `0026`.
+
+**The ballot export** (`ballot-export.ts`, the format the offline tool reads, #227) is a POST to `/election-day/<id>/online/export` on the staff host, never a GET, since `export_ballots` audits each one; the response is never cached. It holds the election's public key, the ballot's positions in order (the contested ones) with their standing candidates' ids and names, online participation, and the shuffled ciphertexts in stored order. It names candidates and holds ballots, so the committee saves it straight to the keyholders' USB stick (ADR 0004 §3).

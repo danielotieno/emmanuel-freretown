@@ -58,8 +58,8 @@ Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staf
 | `admin.ackemmanuelfreretown.org/corrections` | Corrections by staff (FR-5, #21). Registration Officers and Membership Administrators |
 | `admin.ackemmanuelfreretown.org/audit` | The full audit log (FR-11, #24). Super Administrators only. Each registration's and member's own trail is on its page |
 | `admin.ackemmanuelfreretown.org/staff` | Staff accounts (FR-10, #91): add staff, grant and revoke roles (Election Committee Member with a member record or "none", D62), reset an authenticator app or password, sign out everywhere. Super Administrators only |
-| `admin.ackemmanuelfreretown.org/elections` | Elections administration (#204): rounds and elections, an election's details and lifecycle, nominations (members picked by search), and the public key and its fingerprint (committee only, ADR 0004 §1). Election Committee Members and Super Administrators |
-| `admin.ackemmanuelfreretown.org/election-day` | Election day (#35, D72): check in members who vote on paper, and enter and confirm the paper totals, per election. Election Committee Members only |
+| `admin.ackemmanuelfreretown.org/elections` | Elections administration (#204): rounds and elections, an election's details and lifecycle (the tally and the declaration of results among it, #36), nominations (members picked by search), and the public key and its fingerprint (committee only, ADR 0004 §1). Election Committee Members and Super Administrators |
+| `admin.ackemmanuelfreretown.org/election-day` | Election day (#35, D72): check in members who vote on paper, and enter and confirm the paper totals, per election. After voting closes, `/election-day/<id>/online` (#36): online ballots beside online participation, the ballot export (a POST to `…/online/export`), online totals entered and confirmed, a pilot's comparison with paper, and the key's destruction. Election Committee Members only |
 | `admin.ackemmanuelfreretown.org/change-password` | Any staff member changes their own password; a temporary one must be replaced here first (#91) |
 
 ## Code layout

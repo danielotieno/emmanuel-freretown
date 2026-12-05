@@ -4,24 +4,38 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertIcon, CheckIcon } from "@/components/icons";
 import type { PaperTallyPosition } from "@/modules/elections";
-import { confirmTotalsAction, enterTotalsAction } from "../../actions";
+import {
+  confirmOnlineTotalsAction,
+  confirmTotalsAction,
+  enterOnlineTotalsAction,
+  enterTotalsAction,
+} from "./actions";
+
+const ACTIONS = {
+  paper: { enter: enterTotalsAction, confirm: confirmTotalsAction },
+  online: { enter: enterOnlineTotalsAction, confirm: confirmOnlineTotalsAction },
+};
 
 /**
- * One position's paper totals: boxes to enter them, or to enter them again while they are
- * unconfirmed; a confirm button for a committee member who didn't enter them (D72); and the
- * figures alone once confirmed.
+ * One position's totals, paper (D72) or online (from the offline tally sheet, #36): boxes to
+ * enter them, or to enter them again while they are unconfirmed; a confirm button for a
+ * committee member who didn't enter them; and the figures alone once confirmed. Online totals
+ * have no spoilt line.
  */
 export function TotalsForm({
+  kind,
   electionId,
   position,
   editable,
 }: {
+  kind: "paper" | "online";
   electionId: string;
   position: PaperTallyPosition;
   editable: boolean;
 }) {
-  const [entered, enter] = useActionState(enterTotalsAction, {});
-  const [confirmed, confirm] = useActionState(confirmTotalsAction, {});
+  const [entered, enter] = useActionState(ACTIONS[kind].enter, {});
+  const [confirmed, confirm] = useActionState(ACTIONS[kind].confirm, {});
+  const ballotsLabel = kind === "paper" ? "Paper ballots" : "Online ballots";
   // The message of whichever action ran last, so an old refusal never sits beside a new result.
   const last = (confirmed.at ?? 0) > (entered.at ?? 0) ? confirmed : entered;
   const error = last.error;
@@ -34,7 +48,9 @@ export function TotalsForm({
       votes: c.votes,
     })),
     { name: "abstentions", label: "Abstentions", votes: position.abstentions },
-    { name: "spoilt", label: "Spoilt ballots", votes: position.spoilt },
+    ...(kind === "paper"
+      ? [{ name: "spoilt", label: "Spoilt ballots", votes: position.spoilt }]
+      : []),
   ];
   return (
     <section
@@ -51,7 +67,9 @@ export function TotalsForm({
             ? "Not entered yet."
             : position.enteredByYou
               ? "Entered by you. Another committee member must confirm these totals."
-              : "Entered by another committee member. Check each figure against the count, then confirm."}
+              : kind === "paper"
+                ? "Entered by another committee member. Check each figure against the count, then confirm."
+                : "Entered by another committee member. Check each figure against the printed tally sheet, then confirm."}
       </p>
       {error && (
         <p id={`error-${key}`} role="alert" className="mt-3 flex gap-2 text-error">
@@ -74,7 +92,7 @@ export function TotalsForm({
             </div>
           ))}
           <div className="flex justify-between gap-4 py-2.5 font-medium">
-            <dt>Paper ballots</dt>
+            <dt>{ballotsLabel}</dt>
             <dd className="tabular-nums">{position.ballots ?? "–"}</dd>
           </div>
         </dl>
@@ -105,7 +123,7 @@ export function TotalsForm({
             ))}
             {position.ballots !== null && (
               <p className="flex justify-between gap-4 border-t border-line pt-3 font-medium">
-                <span>Paper ballots, as entered</span>
+                <span>{ballotsLabel}, as entered</span>
                 <span className="tabular-nums">{position.ballots}</span>
               </p>
             )}

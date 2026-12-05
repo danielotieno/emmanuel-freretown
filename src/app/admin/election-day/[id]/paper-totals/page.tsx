@@ -5,7 +5,7 @@ import { getDb } from "@/app/_lib/db";
 import { getPaperTally } from "@/modules/elections";
 import { StaffShell } from "../../../_components/staff-shell";
 import { committeeMember } from "../../actor";
-import { TotalsForm } from "./totals-form";
+import { TotalsForm } from "../../totals-form";
 
 export const metadata: Metadata = { title: "Paper totals · Staff" };
 
@@ -56,6 +56,7 @@ export default async function PaperTotalsPage({ params }: { params: Promise<{ id
       {(closed || positions.some((p) => p.entered)) &&
         positions.map((position) => (
           <TotalsForm
+            kind="paper"
             key={position.positionId}
             electionId={election.id}
             position={position}

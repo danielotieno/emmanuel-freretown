@@ -4,6 +4,7 @@ import {
   candidate,
   election,
   electionRound,
+  electionTurnout,
   electorateEntry,
   hbc,
   member,
@@ -27,6 +28,7 @@ import {
   type ElectionWork,
   type TransitionTarget,
 } from "./rules";
+import { readTallies, resultsOf } from "./tallies";
 
 /**
  * Election administration (#32, domain-model.md §4, database-design.md §7): rounds, elections
@@ -69,8 +71,12 @@ export type ElectionRefusal =
   | "fingerprint_mismatch"
   /** Voting needs its window, and online voting a confirmed key. */
   | "not_ready"
-  /** Transitions after voting closes come with the results (#36). */
-  | "not_yet"
+  /** The election can't be tallied until every contested position's totals are confirmed (EL010). */
+  | "totals_pending"
+  /** At a pilot, online ballots and totals are sealed until the paper result is declared (D38). */
+  | "sealed"
+  /** Already recorded, such as the key's destruction. */
+  | "already_recorded"
   /** The member's record is no longer ACTIVE or INACTIVE (D71, EL008). */
   | "cannot_vote"
   /** The member voted online in this election, so gets no paper ballot (official elections). */
@@ -123,6 +129,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "candidate_not_eligible";
     case "EL008":
       return "cannot_vote";
+    case "EL010":
+      return "totals_pending";
     case "EL005":
     case "EL006":
       return "wrong_status";
@@ -317,9 +325,12 @@ export async function updateElection(
 }
 
 /**
- * Moves an election one step: open or close nominations, open or close voting. Closing voting
- * also shuffles the online ballots into `ballot`, in the same transaction (ADR 0004 §2), unless
- * the election runs check-in only. TALLIED and RESULTS_DECLARED come with the results (#36).
+ * Moves an election one step: open or close nominations, open or close voting, tally, declare
+ * the results. Closing voting also shuffles the online ballots into `ballot`, in the same
+ * transaction (ADR 0004 §2), unless the election runs check-in only. Tallying needs every
+ * contested position's totals confirmed (EL010). Declaring sets each standing candidate's
+ * outcome (§7.9): paper plus online at an official election, paper alone at a pilot (D52), and
+ * the database records the turnout (D53) and the final result's date.
  */
 export async function advanceElection(
   db: DbOrTx,
@@ -328,7 +339,7 @@ export async function advanceElection(
 ): Promise<ElectionResult<{ ballotsShuffled?: number; electorate?: ElectorateSize }>> {
   if (!Object.hasOwn(TRANSITIONS, input.to)) {
     return mayDo(actor.grants, "administer")
-      ? { ok: false, reason: "not_yet" }
+      ? { ok: false, reason: "wrong_status" }
       : { ok: false, reason: "forbidden" };
   }
   const to = input.to as TransitionTarget;
@@ -352,13 +363,19 @@ export async function advanceElection(
     // Closing nominations froze the electorate in the same statement (election_freeze_electorate):
     // its size goes in the audit entry, a count only.
     const electorate = to === "NOMINATIONS_CLOSED" ? await electorateSize(tx, current.id) : null;
+    const outcomes =
+      to === "TALLIED" || to === "RESULTS_DECLARED" ? await settleOutcomes(tx, current, to) : null;
     await audit.write(tx, {
       actor: staff(actor),
       action: `election.${TRANSITIONS[to]}`,
       entityType: "election",
       entityId: current.id,
       before: { status: current.status },
-      after: electorate ? { status: to, electorate: { ...electorate } } : { status: to },
+      after: electorate
+        ? { status: to, electorate: { ...electorate } }
+        : outcomes
+          ? { status: to, ...outcomes }
+          : { status: to },
       requestId: actor.requestId,
     });
     if (to === "VOTING_CLOSED" && current.onlineVoting) {
@@ -371,6 +388,55 @@ export async function advanceElection(
     }
     return electorate ? { electorate } : {};
   });
+}
+
+/**
+ * The tally's and the declaration's outcomes, for the audit entry: each position's outcome as
+ * candidate ids, never a vote count (D52). At the declaration it also sets each standing
+ * candidate's status (§7.9) and reads the turnout the database just recorded (D53).
+ */
+async function settleOutcomes(
+  tx: Transaction,
+  current: typeof election.$inferSelect,
+  to: "TALLIED" | "RESULTS_DECLARED",
+): Promise<audit.AuditValues> {
+  const results = resultsOf(
+    await readTallies(tx, current.id),
+    !current.isPilot && current.onlineVoting,
+  );
+  const outcomes = Object.fromEntries(results.map((r) => [r.positionId, { ...r.outcome }]));
+  if (to === "TALLIED") return { outcomes };
+  for (const r of results) {
+    const statusOf = (id: string): "ELECTED" | "NOT_ELECTED" | "TIED" => {
+      const o = r.outcome;
+      if (o.kind === "tied") return o.tied.includes(id) ? "TIED" : "NOT_ELECTED";
+      return o.kind !== "vacant" && o.elected === id ? "ELECTED" : "NOT_ELECTED";
+    };
+    for (const c of r.candidates) {
+      await safeQuery(() =>
+        tx
+          .update(candidate)
+          .set({
+            status: statusOf(c.candidateId),
+            updatedAt: new Date(),
+            version: sql`${candidate.version} + 1`,
+          })
+          .where(eq(candidate.id, c.candidateId)),
+      );
+    }
+  }
+  const [turnout] = await safeQuery(() =>
+    tx
+      .select({
+        eligible: electionTurnout.eligible,
+        votedOnline: electionTurnout.votedOnline,
+        votedManual: electionTurnout.votedManual,
+        votedBoth: electionTurnout.votedBoth,
+      })
+      .from(electionTurnout)
+      .where(eq(electionTurnout.electionId, current.id)),
+  );
+  return { outcomes, turnout: turnout ? { ...turnout } : null };
 }
 
 // ---------------------------------------------------------------- the public key (ADR 0004 §1)
