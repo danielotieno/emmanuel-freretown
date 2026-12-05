@@ -236,9 +236,10 @@
     @apply inline-flex min-h-11 items-center text-card text-paper no-underline transition-colors hover:text-sky;
   }
 
-  /* The header's Give and Register pills: 44px, a navigation control (DESIGN.md §8). */
+  /* The header's Give and Register pills: 44px, a navigation control (DESIGN.md §8). The border
+     is transparent until a pill is outlined, so it keeps one width either way. */
   .header-pill {
-    @apply inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98];
+    @apply inline-flex min-h-11 items-center gap-2 rounded-full border border-transparent px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98];
   }
 
   /* A public page's main action on white, where the header already holds the one blue pill. */

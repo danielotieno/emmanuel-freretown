@@ -47,12 +47,18 @@ test("the header leads to Give, marked as current on /give", async ({ page }) =>
   await expect(give).toHaveAttribute("aria-current", "page");
 });
 
-test("the header leaves Give off the registration, status check and vote screens", async ({
+test("the header leaves Give off the registration, status check and vote screens, and outlines Register", async ({
   page,
 }) => {
   for (const path of ["/registration", "/registration/status", "/vote"]) {
     await page.goto(path);
-    await expect(page.getByRole("banner").getByRole("link", { name: en.nav_give })).toHaveCount(0);
+    const banner = page.getByRole("banner");
+    await expect(banner.getByRole("link", { name: en.nav_give })).toHaveCount(0);
+    // The page's own button is its one solid blue pill, so Register is outlined.
+    const register = banner
+      .getByRole("link", { name: en.nav_register, exact: true })
+      .filter({ visible: true });
+    await expect(register).toHaveCSS("background-color", "rgb(255, 255, 255)");
   }
 });
 

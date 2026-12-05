@@ -26,13 +26,11 @@ export function SiteHeader({
 }) {
   const o = { locale };
   const registerCurrent = current === "/registration" ? ("page" as const) : undefined;
-  // On /registration and the status check the form's own button is the page's one solid pill.
-  const outlined = current === "/registration" || current === "/registration/status";
-  // Kept off the form and ballot screens, so giving never reads as part of registering or voting.
-  const give =
-    outlined || current === "/vote"
-      ? null
-      : { label: m.nav_give({}, o), current: current === "/give" };
+  // On the form and ballot screens their own button is the page's one solid pill (DESIGN.md §2),
+  // and Give is left off, so giving never reads as part of registering or voting (D78).
+  const outlined =
+    current === "/registration" || current === "/registration/status" || current === "/vote";
+  const give = outlined ? null : { label: m.nav_give({}, o), current: current === "/give" };
   // Register, the same pill at every width. A plain link, not <Link>: Turnstile's CSP is set per
   // page load (src/lib/csp.ts). The site's one solid blue pill: registering is what the site
   // exists for (DESIGN.md §2), except where the form's own button takes that place.
@@ -42,7 +40,7 @@ export function SiteHeader({
       aria-current={registerCurrent}
       className={`header-pill ${className} ${
         outlined
-          ? "border border-brand bg-paper text-brand hover:bg-mist"
+          ? "border-brand bg-paper text-brand hover:bg-mist"
           : "bg-brand text-paper hover:bg-brand-deep"
       }`}
     >
@@ -117,7 +115,7 @@ function GiveLink(props: { label: string; current: boolean; className?: string }
       aria-current={current ? "page" : undefined}
       className={`header-pill ${className} ${
         current
-          ? "border border-ink bg-paper text-ink hover:bg-cloud"
+          ? "border-ink bg-paper text-ink hover:bg-cloud"
           : "bg-ink text-paper hover:bg-night-soft"
       }`}
     >
