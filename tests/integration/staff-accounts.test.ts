@@ -355,24 +355,28 @@ describe("Super Administrator and Election Committee Member apart (D76, #206)", 
     });
   });
 
-  it("is enforced by the database for any insert, as EL015", async () => {
+  it("is enforced by the database for any insert, both ways, as EL015", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const actor = await superAdmin(tx);
-      let code: string | undefined;
-      try {
-        // As the application, without the module: the guard still refuses it.
-        await tx.transaction((savepoint) =>
-          savepoint.execute(sql`INSERT INTO role_assignment
-                                  (user_id, role, granted_by_user_id, no_member_record)
-                                VALUES (${actor.userId}, 'ELECTION_COMMITTEE_MEMBER',
-                                        ${actor.userId}, true)`),
-        );
-      } catch (error) {
-        const e = error as { code?: string; cause?: { code?: string } };
-        code = e.cause?.code ?? e.code;
+      const committee = await staffUser(tx, ["ELECTION_COMMITTEE_MEMBER"]);
+      /** As the application, without the module: the guard still refuses it. */
+      async function insertCode(userId: string, role: StaffRole): Promise<string | undefined> {
+        try {
+          await tx.transaction((savepoint) =>
+            savepoint.execute(sql`INSERT INTO role_assignment
+                                    (user_id, role, granted_by_user_id, no_member_record)
+                                  VALUES (${userId}, ${role}, ${actor.userId},
+                                          ${role === "ELECTION_COMMITTEE_MEMBER"})`),
+          );
+          return undefined;
+        } catch (error) {
+          const e = error as { code?: string; cause?: { code?: string } };
+          return e.cause?.code ?? e.code;
+        }
       }
-      expect(code).toBe("EL015");
+      expect(await insertCode(actor.userId, "ELECTION_COMMITTEE_MEMBER")).toBe("EL015");
+      expect(await insertCode(committee.id, "SUPER_ADMIN")).toBe("EL015");
     });
   });
 });

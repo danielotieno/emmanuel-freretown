@@ -1382,12 +1382,12 @@ The full function and trigger bodies are in migration `0031`.
 
 ### 7.12 Super Administrator and Election Committee Member apart (#206, D76)
 
-ADR 0004 §5 keeps people with access to production data away from the election key, the ballots and the totals. D59 stopped a Super Administrator granting Election Committee Member to themselves; D76 stops anyone holding both roles at once, whoever grants them. Migration `0032` replaces `role_assignment_guard` (§7.2, migration `0018`) with the same function plus this check.
+ADR 0004 §5 keeps people with access to production data away from the election key, the ballots and the totals. D59 stopped a Super Administrator granting Election Committee Member to themselves; D76 stops anyone holding both roles at once, whoever grants them. Migration `0032` first refuses to run while anyone holds both roles, then replaces `role_assignment_guard` (§7.2, migration `0018`) with the same function plus this check.
 
 | Rule | Where |
 |---|---|
 | A new active grant of Election Committee Member is refused if the staff user has an active Super Administrator grant, and a new active grant of Super Administrator is refused if they have an active Election Committee Member grant. Revoking one, then granting the other, is allowed; both are audited (BR-12) | `role_assignment_guard`, `EL015` |
-| Two grants for the same staff user, in two transactions, queue: the guard takes a transaction-scoped advisory lock on the user's id first (`pg_advisory_xact_lock(hashtextextended('role_assignment:' \|\| user_id, 0))`), so neither can miss the other's insert. An advisory lock needs no privilege on the user table | `role_assignment_guard` |
+| Two grants for the same staff user, in two transactions, queue: the guard takes a transaction-scoped advisory lock on the user's id first (`pg_advisory_xact_lock(hashtextextended('role_assignment:' \|\| user_id, 0))`), so neither can miss the other's insert (under READ COMMITTED, as every module transaction runs). An advisory lock needs no privilege on the user table | `role_assignment_guard` |
 | The access module answers `EL015` as the refusal `role_conflict`; the staff page says which role to revoke first | `grantRole`, `grantElectionCommitteeMember` |
 
 ```sql
@@ -1409,4 +1409,4 @@ New refusal:
 |---|---|
 | `EL015` | One person can't be both a Super Administrator and an Election Committee Member (D76) |
 
-Grants already made are not changed by the migration. Before deploying it, a Super Administrator checks on the staff page that no one holds both roles, and revokes one if anyone does.
+Grants already made are not changed by the migration: if any staff user already holds both roles, it stops with `EL015` before replacing the function, so the deploy stops before the upload with the old code still live. A Super Administrator revokes one of the two roles on the staff page, and the deploy is run again.

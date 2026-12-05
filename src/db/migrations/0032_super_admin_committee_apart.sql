@@ -1,7 +1,20 @@
 -- Super Administrator and Election Committee Member apart (#206, D76, amends ADR 0004 §5):
 -- exactly as in docs/architecture/database-design.md §7.12. role_assignment_guard as in
 -- migration 0018, plus the refusal EL015: no one holds both roles at once, whoever grants them.
--- Grants already made are not changed.
+-- Grants already made are not changed: if anyone already holds both, the migration stops, so the
+-- deploy stops before the upload, and a Super Administrator revokes one of them first.
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.role_assignment s
+               JOIN public.role_assignment c
+                 ON c.user_id = s.user_id AND c.role = 'ELECTION_COMMITTEE_MEMBER'
+                AND c.revoked_at IS NULL
+              WHERE s.role = 'SUPER_ADMIN' AND s.revoked_at IS NULL) THEN
+    RAISE EXCEPTION 'a staff user holds both Super Administrator and Election Committee Member: revoke one before this migration (D76)' USING ERRCODE = 'EL015';
+  END IF;
+END $$;
+--> statement-breakpoint
 
 CREATE OR REPLACE FUNCTION public.role_assignment_guard()
 RETURNS trigger
