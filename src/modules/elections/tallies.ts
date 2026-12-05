@@ -1,6 +1,14 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { safeQuery, type DbOrTx } from "../../db";
-import { candidate, member, onlineTally, paperTally, position } from "../../db/schema";
+import {
+  candidate,
+  election,
+  member,
+  onlineTally,
+  paperTally,
+  position,
+  positionTotals,
+} from "../../db/schema";
 import { addVotes, outcomeOf, STANDING_STATUSES, type Outcome } from "./rules";
 
 /**
@@ -21,16 +29,36 @@ export interface TallyLineRow {
   confirmedAt: Date | null;
 }
 
+/** A contested position's totals, kept once its per-candidate counts are removed (§7.10). */
+export interface KeptTotals {
+  paperBallots: number;
+  paperAbstentions: number;
+  paperSpoilt: number;
+  /** Null without confirmed online totals. */
+  onlineBallots: number | null;
+  onlineAbstentions: number | null;
+  /** A pilot's comparison with paper (Q27); null when not compared. */
+  onlineAgrees: boolean | null;
+}
+
 export interface PositionTallies {
   positionId: string;
   title: string;
-  /** Standing candidates (not withdrawn), by name. */
+  /**
+   * Standing candidates (not withdrawn), by name. Once the per-candidate counts are removed,
+   * only who was elected: unsuccessful candidates leave the results then (D52).
+   */
   candidates: { candidateId: string; name: string | null }[];
   paper: TallyLineRow[];
   online: TallyLineRow[];
+  /** Set once the election's records are removed (D52, §7.10); the counts are gone then. */
+  kept: KeptTotals | null;
 }
 
-/** Every position of the election in its order, with its standing candidates and both tallies. */
+/**
+ * Every position of the election in its order, with its standing candidates and both tallies,
+ * or, once the election's records are removed (§7.10), who was elected and the kept totals.
+ */
 export async function readTallies(db: DbOrTx, electionId: string): Promise<PositionTallies[]> {
   const lineColumns = (t: typeof paperTally | typeof onlineTally) => ({
     positionId: t.positionId,
@@ -41,6 +69,13 @@ export async function readTallies(db: DbOrTx, electionId: string): Promise<Posit
     confirmedAt: t.confirmedAt,
   });
   // One after another: `db` may be a transaction, whose one connection runs one query at a time.
+  const [state] = await safeQuery(() =>
+    db
+      .select({ recordsRemovedAt: election.recordsRemovedAt })
+      .from(election)
+      .where(eq(election.id, electionId)),
+  );
+  const removed = Boolean(state?.recordsRemovedAt);
   const positions = await safeQuery(() =>
     db
       .select({ id: position.id, title: position.title })
@@ -56,7 +91,9 @@ export async function readTallies(db: DbOrTx, electionId: string): Promise<Posit
       .where(
         and(
           eq(candidate.electionId, electionId),
-          inArray(candidate.status, [...STANDING_STATUSES]),
+          removed
+            ? eq(candidate.status, "ELECTED")
+            : inArray(candidate.status, [...STANDING_STATUSES]),
         ),
       )
       .orderBy(asc(member.fullName), asc(candidate.id)),
@@ -73,20 +110,52 @@ export async function readTallies(db: DbOrTx, electionId: string): Promise<Posit
       .from(onlineTally)
       .where(eq(onlineTally.electionId, electionId)),
   );
-  return positions.map((p) => ({
-    positionId: p.id,
-    title: p.title,
-    candidates: candidates
-      .filter((c) => c.positionId === p.id)
-      .map((c) => ({ candidateId: c.id, name: c.name })),
-    paper: paper.filter((l) => l.positionId === p.id),
-    online: online.filter((l) => l.positionId === p.id),
-  }));
+  const kept = removed
+    ? await safeQuery(() =>
+        db
+          .select({
+            positionId: positionTotals.positionId,
+            paperBallots: positionTotals.paperBallots,
+            paperAbstentions: positionTotals.paperAbstentions,
+            paperSpoilt: positionTotals.paperSpoilt,
+            onlineBallots: positionTotals.onlineBallots,
+            onlineAbstentions: positionTotals.onlineAbstentions,
+            onlineAgrees: positionTotals.onlineAgrees,
+          })
+          .from(positionTotals)
+          .where(eq(positionTotals.electionId, electionId)),
+      )
+    : [];
+  return positions.map((p) => {
+    const k = kept.find((row) => row.positionId === p.id);
+    return {
+      positionId: p.id,
+      title: p.title,
+      candidates: candidates
+        .filter((c) => c.positionId === p.id)
+        .map((c) => ({ candidateId: c.id, name: c.name })),
+      paper: paper.filter((l) => l.positionId === p.id),
+      online: online.filter((l) => l.positionId === p.id),
+      kept: k
+        ? {
+            paperBallots: k.paperBallots,
+            paperAbstentions: k.paperAbstentions,
+            paperSpoilt: k.paperSpoilt,
+            onlineBallots: k.onlineBallots,
+            onlineAbstentions: k.onlineAbstentions,
+            onlineAgrees: k.onlineAgrees,
+          }
+        : null,
+    };
+  });
 }
 
-/** E3: only a position with two or more standing candidates has a vote and a tally. */
+/**
+ * E3: only a position with two or more standing candidates has a vote and a tally. Once the
+ * counts are removed, a position whose totals are kept was contested.
+ */
 export function isContested(p: PositionTallies): boolean {
-  return p.candidates.length >= 2;
+  return p.kept !== null || p.candidates.length >= 2;
 }
 
 /** A position's lines are confirmed together: confirmed when there are some and none is open. */
@@ -131,6 +200,8 @@ export interface PositionResult {
   }[];
   abstentions: number | null;
   spoilt: number | null;
+  /** Every ballot counted for the position: kept once the per-candidate counts are removed. */
+  ballots: number | null;
   outcome: Outcome;
 }
 
@@ -153,7 +224,22 @@ export function resultsOf(
         candidates: p.candidates.map((c) => ({ ...c, paper: null, online: null, total: null })),
         abstentions: null,
         spoilt: null,
+        ballots: null,
         outcome: outcomeOf(ids, null),
+      };
+    }
+    if (p.kept) {
+      // The counts are removed (D52): who was elected, and the totals.
+      const k = p.kept;
+      const elected = p.candidates[0]?.candidateId;
+      return {
+        positionId: p.positionId,
+        title: p.title,
+        candidates: p.candidates.map((c) => ({ ...c, paper: null, online: null, total: null })),
+        abstentions: k.paperAbstentions + (withOnline ? (k.onlineAbstentions ?? 0) : 0),
+        spoilt: k.paperSpoilt,
+        ballots: k.paperBallots + (withOnline ? (k.onlineBallots ?? 0) : 0),
+        outcome: elected ? { kind: "elected", elected } : { kind: "vacant" },
       };
     }
     const paper = totalsOf(p.paper);
@@ -170,6 +256,7 @@ export function resultsOf(
       })),
       abstentions: paper || online ? (paper?.abstentions ?? 0) + (online?.abstentions ?? 0) : null,
       spoilt: paper?.spoilt ?? null,
+      ballots: paper || online ? (paper?.ballots ?? 0) + (online?.ballots ?? 0) : null,
       outcome: outcomeOf(ids, votes),
     };
   });

@@ -31,6 +31,12 @@ export {
 export { countBallots, exportBallots } from "./ballots";
 export { writeBallotExport, type BallotExport } from "./ballot-export";
 export {
+  openComplaint,
+  removeDueElectionRecords,
+  settleComplaint,
+  type ElectionRemovalResult,
+} from "./retention";
+export {
   confirmOnlineTally,
   enterOnlineTally,
   getOnlineTally,
@@ -38,6 +44,7 @@ export {
   recordKeyDestroyed,
   type Comparison,
   type ElectionResults,
+  type KeptComparison,
   type OnlineTally,
   type OnlineTotals,
 } from "./results";
@@ -83,7 +90,9 @@ export {
   readFingerprint,
   pinnedKeyFor,
   readPublicKey,
+  removalDueAt,
   type ElectionScope,
+  type RemovalPlan,
   type ElectionStatus,
   type ElectionWork,
 } from "./rules";

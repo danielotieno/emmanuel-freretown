@@ -224,3 +224,72 @@ export async function fingerprintOf(key: Uint8Array): Promise<Uint8Array> {
   const digest = await crypto.subtle.digest("SHA-256", key as Uint8Array<ArrayBuffer>);
   return new Uint8Array(digest).slice(0, 16);
 }
+
+// ---------------------------------------------------------------- removal (D51–D53, #121)
+
+/** D51, D52: who voted, the electorate, per-candidate counts and ballots go after a week. */
+export const RECORDS_KEPT_DAYS = 7;
+/** D52: nominations, and unsuccessful candidates, go after two weeks. */
+export const NOMINATIONS_KEPT_DAYS = 14;
+const DAY_MS = 86_400_000;
+
+/** A declared election, as the removal needs to see it (database-design.md §7.10). */
+export interface RemovalState {
+  /** The final result's date (at a pilot, the paper result's). */
+  resultsDeclaredAt: Date;
+  recordsRemovedAt: Date | null;
+  nominationsRemovedAt: Date | null;
+  /** A complaint about the result is open (D53, D74). */
+  complaintOpen: boolean;
+  /** A candidate is TIED: a re-run decides, and its result is the final one (D51, #228). */
+  tied: boolean;
+}
+
+export type RemovalStep = "records" | "nominations";
+
+export type RemovalPlan =
+  /** Due now, in this order. */
+  | { kind: "due"; steps: RemovalStep[] }
+  /** Due, but a complaint holds it until it is settled (D53). */
+  | { kind: "held"; steps: RemovalStep[] }
+  /** Waits for the re-run's result: nothing is due from this one (D51). */
+  | { kind: "awaiting_rerun" }
+  /** Nothing is due yet; the next removal falls due at `next`. */
+  | { kind: "not_yet"; next: Date }
+  /** Both removals are done. */
+  | { kind: "done" };
+
+/** When a removal falls due: strictly more than `days` after the declaration, as the SQL has it. */
+export function removalDueAt(resultsDeclaredAt: Date, step: RemovalStep): Date {
+  const days = step === "records" ? RECORDS_KEPT_DAYS : NOMINATIONS_KEPT_DAYS;
+  return new Date(resultsDeclaredAt.getTime() + days * DAY_MS);
+}
+
+/**
+ * What the removal does with a declared election at `now`, by the rules
+ * `remove_election_records` and `remove_election_nominations` enforce themselves (§7.10): the
+ * one-week removal when the result is more than 7 days old, no complaint is open and no
+ * candidate is tied; the two-week one after it, when the result is more than 14 days old and no
+ * complaint is open. Both may fall due together, when a hold ends after two weeks.
+ */
+export function removalPlan(state: RemovalState, now: Date): RemovalPlan {
+  if (state.recordsRemovedAt && state.nominationsRemovedAt) return { kind: "done" };
+  if (!state.recordsRemovedAt && state.tied) return { kind: "awaiting_rerun" };
+  const past = (step: RemovalStep) =>
+    now.getTime() > removalDueAt(state.resultsDeclaredAt, step).getTime();
+  const steps: RemovalStep[] = [];
+  if (!state.recordsRemovedAt) {
+    if (!past("records")) {
+      return { kind: "not_yet", next: removalDueAt(state.resultsDeclaredAt, "records") };
+    }
+    steps.push("records");
+  }
+  if (!past("nominations")) {
+    if (steps.length === 0) {
+      return { kind: "not_yet", next: removalDueAt(state.resultsDeclaredAt, "nominations") };
+    }
+  } else {
+    steps.push("nominations");
+  }
+  return state.complaintOpen ? { kind: "held", steps } : { kind: "due", steps };
+}

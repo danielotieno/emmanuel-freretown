@@ -12,6 +12,7 @@ import {
   sweepPendingSms,
   type JobQueue,
 } from "../modules/notifications";
+import { removeDueElectionRecords } from "../modules/elections";
 import { SafeError, type Logger } from "../modules/observability";
 import { purgeExpiredChallenges, purgeExpiredRateLimits } from "../modules/verification";
 import type { Database, DbHandle } from "../db";
@@ -57,6 +58,15 @@ export const DAILY_JOBS: DailyJob[] = [
   {
     name: "retention.redact_members",
     run: async (db) => redaction(await redactClosedMembers(db)),
+  },
+  {
+    // D51–D53 (#121): a week after an election's final result, who voted and the counts per
+    // candidate; two weeks after, the nominations. Held while a complaint is open.
+    name: "elections.remove_records",
+    run: async (db): Promise<JobResult> => {
+      const { firstFailure, ...counts } = await removeDueElectionRecords(db);
+      return firstFailure ? { ...counts, firstFailure } : counts;
+    },
   },
 ];
 

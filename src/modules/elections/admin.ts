@@ -131,6 +131,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "cannot_vote";
     case "EL010":
       return "totals_pending";
+    case "EL011":
+      return "wrong_status";
     case "EL005":
     case "EL006":
       return "wrong_status";
@@ -722,7 +724,10 @@ async function electorateFor(
   db: DbOrTx,
   row: typeof election.$inferSelect,
 ): Promise<{ electorate: ElectionDetail["electorate"]; eligibleCandidates: Set<string> | null }> {
-  if (row.status === "DRAFT") return { electorate: null, eligibleCandidates: null };
+  // Before nominations open there is none; once removed (D51, §7.10), the turnout keeps its size.
+  if (row.status === "DRAFT" || row.recordsRemovedAt) {
+    return { electorate: null, eligibleCandidates: null };
+  }
   if (row.status !== "NOMINATIONS_OPEN") {
     return {
       electorate: { frozen: true, ...(await electorateSize(db, row.id)) },
@@ -768,7 +773,10 @@ export interface ElectionSummary {
 }
 
 export interface ElectionDetail extends ElectionSummary {
-  /** Null while DRAFT; a preview while nominations are open; frozen once they close (#33). */
+  /**
+   * Null while DRAFT; a preview while nominations are open; frozen once they close (#33); null
+   * again once removed a week after the result (D51), when the turnout keeps the count.
+   */
   electorate: (ElectorateSize & { frozen: boolean }) | null;
   positions: {
     id: string;

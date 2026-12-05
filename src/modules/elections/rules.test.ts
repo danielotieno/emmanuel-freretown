@@ -16,8 +16,11 @@ import {
   POSITION_TEMPLATES,
   readFingerprint,
   readPublicKey,
+  removalDueAt,
+  removalPlan,
   sameWinner,
   type ElectionWork,
+  type RemovalState,
 } from "./rules";
 
 describe("POSITION_TEMPLATES (D55, D16)", () => {
@@ -243,5 +246,68 @@ describe("sameWinner (Q27's comparison)", () => {
     expect(sameWinner({ kind: "tied", tied: ["a", "b"] }, { kind: "tied", tied: ["a", "c"] })).toBe(
       false,
     );
+  });
+});
+
+describe("removalPlan (D51–D53, database-design.md §7.10)", () => {
+  const declared = new Date("2026-12-13T15:00:00Z");
+  const at = (days: number, hours = 0) =>
+    new Date(declared.getTime() + days * 86_400_000 + hours * 3_600_000);
+  const state = (overrides: Partial<RemovalState> = {}): RemovalState => ({
+    resultsDeclaredAt: declared,
+    recordsRemovedAt: null,
+    nominationsRemovedAt: null,
+    complaintOpen: false,
+    tied: false,
+    ...overrides,
+  });
+
+  it("falls due a week and two weeks after the final result", () => {
+    expect(removalDueAt(declared, "records")).toEqual(new Date("2026-12-20T15:00:00Z"));
+    expect(removalDueAt(declared, "nominations")).toEqual(new Date("2026-12-27T15:00:00Z"));
+  });
+
+  it("removes nothing before a full week, the pilot's 5-day complaint window included", () => {
+    for (const now of [at(0), at(5), at(6, 23), at(7)]) {
+      expect(removalPlan(state(), now)).toEqual({ kind: "not_yet", next: at(7) });
+    }
+  });
+
+  it("removes the records after a week, then the nominations after two", () => {
+    expect(removalPlan(state(), at(7, 1))).toEqual({ kind: "due", steps: ["records"] });
+    const removed = state({ recordsRemovedAt: at(8) });
+    expect(removalPlan(removed, at(8))).toEqual({ kind: "not_yet", next: at(14) });
+    expect(removalPlan(removed, at(14))).toEqual({ kind: "not_yet", next: at(14) });
+    expect(removalPlan(removed, at(14, 1))).toEqual({ kind: "due", steps: ["nominations"] });
+    expect(
+      removalPlan(state({ recordsRemovedAt: at(8), nominationsRemovedAt: at(15) }), at(400)),
+    ).toEqual({ kind: "done" });
+  });
+
+  it("does both, in order, when the first was missed or held past two weeks", () => {
+    expect(removalPlan(state(), at(20))).toEqual({
+      kind: "due",
+      steps: ["records", "nominations"],
+    });
+  });
+
+  it("holds whatever is due while a complaint is open (D53)", () => {
+    expect(removalPlan(state({ complaintOpen: true }), at(9))).toEqual({
+      kind: "held",
+      steps: ["records"],
+    });
+    expect(removalPlan(state({ complaintOpen: true, recordsRemovedAt: at(8) }), at(15))).toEqual({
+      kind: "held",
+      steps: ["nominations"],
+    });
+    // An open complaint before anything is due holds nothing yet.
+    expect(removalPlan(state({ complaintOpen: true }), at(3))).toEqual({
+      kind: "not_yet",
+      next: at(7),
+    });
+  });
+
+  it("waits for a re-run's result when a position is tied (D51)", () => {
+    expect(removalPlan(state({ tied: true }), at(30))).toEqual({ kind: "awaiting_rerun" });
   });
 });

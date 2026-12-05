@@ -667,8 +667,9 @@ Neon suspends compute after 5 idle minutes and bills by the hour awake. A job th
 | `session.purge` | Daily | Delete Better Auth `session` and `verification` rows past their expiry, and `staff_rate_limit` counters untouched for a day (#26) |
 | `retention.redact` | Daily | Call `redact_expired_registration` for each eligible registration |
 | `retention.redact_members` | Daily | Call `redact_closed_member` for each member marked deceased or transferred out more than a year ago (D45, #26) |
+| `elections.remove_records` | Daily | Call `remove_election_records` for each election whose final result is more than a week old, and `remove_election_nominations` for each whose result is more than two weeks old, unless a complaint holds it (D51–D53, §7.10, #121) |
 
-The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * * *`, 04:00 in Mombasa) runs the jobs in `src/jobs/daily.ts` in turn, each with its own database handle. A failing job is logged and raised as an `alert` line (D69), and the rest still run. All are implemented (#10, #13, #14, #26). What each kind of personal data is kept for, everywhere it lives, is in `docs/compliance/retention-schedule.md`. Jobs get the Worker's env and the queue binding, for the SMS secrets and the sweep. Queue messages carry `{ type, id }` only; the consumer acknowledges malformed or unknown messages and retries failed ones after 30 s, 1, 2 and 4 minutes: five attempts in all (`max_retries: 4`). A handler is told when it is on its last attempt, so it can record the failure (e.g. mark an SMS FAILED, as §6 requires).
+The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * * *`, 04:00 in Mombasa) runs the jobs in `src/jobs/daily.ts` in turn, each with its own database handle. A failing job is logged and raised as an `alert` line (D69), and the rest still run. All are implemented (#10, #13, #14, #26, #121). What each kind of personal data is kept for, everywhere it lives, is in `docs/compliance/retention-schedule.md`. Jobs get the Worker's env and the queue binding, for the SMS secrets and the sweep. Queue messages carry `{ type, id }` only; the consumer acknowledges malformed or unknown messages and retries failed ones after 30 s, 1, 2 and 4 minutes: five attempts in all (`max_retries: 4`). A handler is told when it is on its last attempt, so it can record the failure (e.g. mark an SMS FAILED, as §6 requires).
 
 **SMS sending (#14, D43).** `enqueueSms` writes the outbox row in the caller's transaction; after the commit, `sendNow` sends it from Next.js `after()` with a database handle of its own (the request's handle is closed by another `after()` task running at the same time), and on anything but a send queues `sms.dispatch` in 30 seconds; the queue then backs off (30 s, 1, 2, 4 minutes). A message is never lost to an outage (FR-8): a failure the provider may recover from (timeout, network, 5xx, balance, token) leaves the row PENDING, and after the queue's attempts the daily `sms.sweep` retries it each day. A row is FAILED only when the provider rejects the request (`0422`), a delivery report says undeliverable, or it has been PENDING for 7 days (`expired`). The row is locked (`FOR UPDATE SKIP LOCKED`) during a send, so a message is never sent twice at once. The outbox id goes to Mobile Sasa as the v2 `trackingId`; Mobile Sasa refuses the same text to the same number once it has been delivered that day (`0409`), which the outbox treats as sent. That stops most double sends on retry, though a retry while the first is still queued with the carrier can still go out. `last_error` holds only codes (`0422`, `http_502`, `timeout`, `expired`, a delivery status), never provider text. Account problems (balance, token, sender) write an `alert` log line (D69). The daily jobs run at 04:00 Nairobi time, so messages held by yesterday's cap reach members then.
 
@@ -676,7 +677,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`). §7.5 sketches what later issues add; each settles its tables here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`). §7.5 sketches what later issues add; each settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -923,8 +924,7 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 
 - **`online_tally` and `election_turnout` (#36):** settled in §7.9.
 - **The online vote (#34):** settled in §7.8.
-- **`election_complaint` (#121, D53, Q29):** what holds D51's and D52's removal while a complaint is open.
-- **A pilot's kept comparison (#121, D52, Q27):** before it removes the candidate lines, #121 stores, per contested position of a pilot, whether online and paper agreed (computed today by `getOnlineTally`) and the totals per position: online and paper ballots, abstentions, spoilt. Kept with `election_turnout`.
+- **`election_complaint` and a pilot's kept comparison (#121):** settled in §7.10 (`election_complaint`, `position_totals`).
 - **Re-runs and office holders (#228):** `election.parent_election_id`, reusing the parent's electorate (D51); #228 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again, and writes `office_holder` with an official election's declared result (the final-result date then becomes the last re-run's).
 
 ### 7.6 The electorate (#33)
@@ -1008,7 +1008,7 @@ GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readon
 | When the status moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement, the electorate is written from `electorate_members`; then, if an ACCEPTED candidate is not in it, the close is refused and undone (invariant 6, `EL007`). A candidate marked `DECEASED` or `TRANSFERRED_OUT` while nominations are open must be withdrawn first (D71) | `election_freeze_electorate`, an `AFTER UPDATE OF status` trigger, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')`, running `freeze_electorate()` (`SECURITY DEFINER`) |
 | Written once: the status moves one step forward only, so the trigger fires once per election. Never changed after: `app_runtime` and `readonly_ops` may only read it. A member marked `DECEASED` or `TRANSFERRED_OUT` after the freeze stays in it (D71); #34 and #35 refuse their vote | Grants below |
 | The close's audit entry records the electorate's size: eligible, online (`remote_allowed`) and manual counts, never who | Elections module, `advanceElection` |
-| Removed one week after the final result, as the owner (D51) | #121 |
+| Removed one week after the final result, as the owner (D51) | `remove_election_records`, §7.10 |
 
 ```sql
 GRANT SELECT ON electorate_entry TO app_runtime, readonly_ops;   -- nothing else, to either
@@ -1084,7 +1084,7 @@ CREATE UNIQUE INDEX paper_tally_other_uq ON paper_tally (position_id, line) WHER
 | A position's lines are entered together (every accepted candidate, ABSTAIN and SPOILT) and confirmed together | Elections module (`enterPaperTally`, `confirmPaperTally`), under the election row's lock |
 | The totals aren't compared with the check-ins: the page shows both. At a pilot they differ by the people outside the electorate who vote on paper (D72) | Elections module, `getPaperTally` |
 | Audit entries, on the election: `election.check_in` (member and channel), `election.pilot_paper_check_in` (member), `election.enter_paper_tally` (position, votes per candidate, abstentions, spoilt; the earlier figures as `before` when entered again), `election.confirm_paper_tally` (position). A voter search is `member.search` with its number of results (D31) | Elections module, in the same transaction |
-| Removed one week after the final result, as the owner: participation, the pilot's paper check-ins and the audit entries about them (D51); candidate lines of `paper_tally` and the per-candidate counts in its audit entries (D52). ABSTAIN and SPOILT lines are kept (D72) | #121 |
+| Removed one week after the final result, as the owner: participation, the pilot's paper check-ins and the audit entries about them (D51); candidate lines of `paper_tally` and the per-candidate counts in its audit entries (D52). ABSTAIN and SPOILT lines are kept (D72) | `remove_election_records`, §7.10 |
 
 ```sql
 GRANT SELECT, INSERT ON voter_participation, pilot_paper_checkin, paper_tally TO app_runtime;
@@ -1188,7 +1188,7 @@ A position's **standing candidates** are its candidates that weren't withdrawn: 
 | A pilot's comparison with paper (Q27): per contested position, each standing candidate's online and paper votes and abstentions, and whether they agree, meaning the same candidate wins, or the same candidates tie; with the turnout, members who voted both ways among them. Election Committee Members only (D57), once a position's online totals are confirmed | Elections module, `getOnlineTally` |
 | The key's destruction is recorded once, only once the results are declared and only for an election with a key; `key_destroyed_at` comes from the database clock (ADR 0004 §7) | `election_guard`, `EL001` |
 | Audit entries, on the election: `election.tally` and `election.declare_results` (each position's outcome as candidate ids, and the turnout counts, never a vote count); `election.enter_online_tally` (position and the ballots the totals account for, never the votes per candidate or the abstentions: those are the committee's alone (D57), and the audit log is the Super Administrator's; the earlier count as `before` when entered again), `election.confirm_online_tally` (position); `election.destroy_key`. `election.export_ballots` is written by the function (§7.2) | Elections module, in the same transaction |
-| Removed one week after the final result (`results_declared_at`), as the owner: `ballot` rows and online totals' candidate lines (D52, ADR 0004 §7). At a pilot the comparison's outcome and the totals per position are kept, and the online result is removed in full (D52): nothing stores them yet, so #121 adds where they are kept (see §7.5) before it removes anything. `election_turnout` is kept | #121 |
+| Removed one week after the final result (`results_declared_at`), as the owner: `ballot` rows and online totals' candidate lines (D52, ADR 0004 §7). At a pilot the comparison's outcome and the totals per position are kept in `position_totals`, and the online result is removed in full (D52). `election_turnout` is kept | `remove_election_records`, §7.10 |
 
 ```sql
 GRANT SELECT, INSERT ON online_tally TO app_runtime;
@@ -1202,3 +1202,76 @@ REVOKE ALL ON FUNCTION public.record_turnout() FROM PUBLIC;
 `app_runtime` has no `UPDATE` on `results_declared_at`: only the guard sets it, as with the other transition times. The full trigger bodies, and `election_guard` and `export_ballots` as replaced, are in migration `0026`.
 
 **The ballot export** (`ballot-export.ts`, the format the offline tool reads, #227) is a POST to `/election-day/<id>/online/export` on the staff host, never a GET, since `export_ballots` audits each one; the response is never cached. It holds the election's public key, the ballot's positions in order (the contested ones) with their standing candidates' ids and names, online participation, and the shuffled ciphertexts in stored order. It names candidates and holds ballots, so the committee saves it straight to the keyholders' USB stick (ADR 0004 §3).
+
+### 7.10 Removal after the result, and complaints (#121)
+
+D51 and D52 remove an election's records about people one and two weeks after its final result (`results_declared_at`, §7.9; at a pilot, the paper result's), unless a complaint is open (D53). The turnout (D53) is already written at the declaration (`record_turnout`, §7.9), so it exists before anything is removed, and the removal refuses an election without it. Who records a complaint as open, and settles it, is D74 (Q29).
+
+```sql
+ALTER TABLE election
+  ADD COLUMN records_removed_at      timestamptz,   -- set only by remove_election_records()
+  ADD COLUMN nominations_removed_at  timestamptz;   -- set only by remove_election_nominations()
+
+-- Elected candidates are kept, without who nominated and seconded them (D52).
+ALTER TABLE candidate
+  ALTER COLUMN nominated_by_member_id DROP NOT NULL,
+  ALTER COLUMN seconded_by_member_id DROP NOT NULL,
+  ADD CONSTRAINT candidate_nomination_check CHECK (
+    (nominated_by_member_id IS NOT NULL AND seconded_by_member_id IS NOT NULL)
+    OR (nominated_by_member_id IS NULL AND seconded_by_member_id IS NULL AND status = 'ELECTED'));
+
+CREATE TABLE position_totals (           -- D52, D72, Q27: a contested position's totals, kept
+  position_id         uuid PRIMARY KEY,
+  election_id         uuid NOT NULL REFERENCES election(id),
+  paper_ballots       integer NOT NULL CHECK (paper_ballots >= 0),       -- every paper line
+  paper_abstentions   integer NOT NULL CHECK (paper_abstentions >= 0),
+  paper_spoilt        integer NOT NULL CHECK (paper_spoilt >= 0),
+  online_ballots      integer CHECK (online_ballots >= 0),               -- NULL: no confirmed online totals
+  online_abstentions  integer CHECK (online_abstentions >= 0),
+  online_agrees       boolean,   -- a pilot's comparison with paper (Q27); NULL when not compared
+  recorded_at         timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (position_id, election_id) REFERENCES position (id, election_id),
+  CHECK ((online_ballots IS NULL) = (online_abstentions IS NULL)),
+  CHECK (online_agrees IS NULL OR online_ballots IS NOT NULL)
+);
+
+CREATE TABLE election_complaint (        -- D53, D74: while one is open, nothing is removed
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  election_id         uuid NOT NULL REFERENCES election(id),
+  opened_by_user_id   text NOT NULL,
+  opened_at           timestamptz NOT NULL DEFAULT now(),   -- set by the guard
+  settled_by_user_id  text,
+  settled_at          timestamptz,                          -- set by the guard
+  CHECK ((settled_at IS NULL) = (settled_by_user_id IS NULL))
+);
+CREATE UNIQUE INDEX election_complaint_open_uq ON election_complaint (election_id)
+  WHERE settled_at IS NULL;
+```
+
+The complaint holds no text: what it is about, and who raised it, stays on the committee's paper record, so the table never names anyone. One record holds the whole election, ballots included (D53 "the records it concerns": the result is the election's as a whole).
+
+| Rule | Where |
+|---|---|
+| **One week (D51, D52).** Due when the election is RESULTS_DECLARED, `results_declared_at` is more than 7 days ago, its turnout is recorded, no complaint about it is open, no candidate of it is TIED (a re-run decides, and reuses the electorate, D51; #228 makes the re-run's result the final one), and it hasn't been done. In one transaction, under the election row's lock: (1) `position_totals` is written for each contested position from its confirmed paper totals and, where confirmed, its online totals, with at a pilot whether online and paper put the same candidates first (as `sameWinner` does, §7.9); (2) the pilot's paper check-ins, participation and the electorate are deleted, and `memberId` is removed from the `election.check_in`, `election.pilot_paper_check_in` and `election.vote` entries; (3) the candidate lines of `paper_tally` are deleted, and so are the online totals' candidate lines, or at a pilot all its online lines (the online result in full, D52), and `votes` is removed from the `election.enter_paper_tally` entries; (4) the election's rows in `ballot` and `ballot_cast` are deleted (ADR 0004 §7); (5) `records_removed_at` is set and `election.remove_records` written with the counts removed. ABSTAIN and SPOILT lines of `paper_tally`, and an official election's online ABSTAIN lines, are kept (D72) | `remove_election_records(p_election_id)`, `SECURITY DEFINER`, owned by `app_owner`; refuses with `EL011` when not due |
+| **Two weeks (D52).** Due when the one-week removal is done, `results_declared_at` is more than 14 days ago, no complaint is open, and it hasn't been done. In one transaction: every candidate of the election that wasn't elected (NOT_ELECTED, WITHDRAWN) is deleted, with its audit entries' values (`before` and `after` set NULL, as BR-14 does); an elected candidate is kept, without who nominated and seconded them, and those two keys are removed from its `candidate.nominate` entry; `nominations_removed_at` is set and `election.remove_nominations` written with the counts | `remove_election_nominations(p_election_id)`, the same way; `EL011` when not due. `candidate_guard` lets only an elected candidate's nominator and seconder be cleared, both at once, once its election's `nominations_removed_at` is set |
+| What is due is decided by the database from dates the application cannot set: `results_declared_at` (only `election_guard` sets it, §7.9), the complaint's times (its guard), the candidates' status (`candidate_guard`). `app_runtime` may not update `records_removed_at` or `nominations_removed_at` and may not delete from any election table, so it can't remove early, skip a removal or bring one back | Grants below; the functions' checks |
+| After the one-week removal nothing about the result can be entered again: online totals (`online_tally_guard`) and the ballot export (`export_ballots`) refuse (`EL001`) | Migration `0029` |
+| A complaint is recorded as open only while the election is RESULTS_DECLARED and its nominations aren't removed yet, at most one open at a time; it is settled once, never reopened; `opened_at` and `settled_at` are the database clock's. The election row is read `FOR SHARE`, so a complaint and a removal of the same election queue rather than race | `election_complaint_guard` (`BEFORE INSERT OR UPDATE`), `EL001`; `election_complaint_open_uq` |
+| Election Committee Members and Super Administrators record a complaint as open and settle it (D74), on the election's page | Elections module, `openComplaint`, `settleComplaint` |
+| Audit: `election.open_complaint` and `election.settle_complaint` (the complaint's id), the hold and its release (D53); `election.remove_records` and `election.remove_nominations`, written by the functions as SYSTEM, with counts only | Elections module; the functions |
+| The daily job `elections.remove_records` (`removeDueElectionRecords`) finds the elections due for either removal with the same conditions and calls the function for each, each in its own transaction; it reports how many were removed, held by a complaint, or wait for a re-run. Idempotent: a done removal is never selected again | `src/jobs/daily.ts`, §6 |
+| After the removal, the staff pages read the kept counts: the turnout from `election_turnout`, a position's totals from `position_totals` and, from one week on, only who was elected | Elections module (`readTallies`, `getElectionDay`, `getResults`, `getOnlineTally`) |
+
+```sql
+GRANT SELECT ON position_totals TO app_runtime, readonly_ops;     -- written only by the function
+GRANT SELECT, INSERT ON election_complaint TO app_runtime;
+GRANT UPDATE (settled_by_user_id, settled_at) ON election_complaint TO app_runtime;
+GRANT SELECT ON election_complaint TO readonly_ops;
+REVOKE ALL ON FUNCTION public.remove_election_records(uuid),
+                       public.remove_election_nominations(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.remove_election_records(uuid),
+                          public.remove_election_nominations(uuid) TO app_runtime;
+-- app_runtime's UPDATE on election stays the columns of §7.3 and §7.9: not the two removal times.
+```
+
+The full function and trigger bodies are in migration `0029`.

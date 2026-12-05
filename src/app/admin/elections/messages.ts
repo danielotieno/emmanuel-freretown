@@ -36,6 +36,10 @@ export const DONE_MESSAGES: Record<string, string> = {
   accepted: "Recorded: the nominee accepted.",
   withdrawn: "Recorded: the nomination is withdrawn.",
   round: "Round created. Elections can now be added to it.",
+  complaint_open:
+    "Recorded: a complaint is open. Nothing about this election is removed until it is settled.",
+  complaint_settled:
+    "Recorded: the complaint is settled. What has fallen due is removed at the next daily run.",
 };
 
 /** Why the elections module refused, in words. Codes only ever travel in a URL. */
@@ -59,6 +63,7 @@ export const REFUSAL_MESSAGES: Partial<Record<ElectionRefusal, string>> = {
     "That fingerprint doesn't match the key entered here. Compare them again, character by character. If they differ, don't go on: enter the key again.",
   totals_pending:
     "Every contested position's totals must be entered and confirmed before the election is tallied.",
+  already_recorded: "A complaint about this election is already open.",
 };
 
 export const refusalMessage = (reason: ElectionRefusal): string =>
