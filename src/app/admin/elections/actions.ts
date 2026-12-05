@@ -14,8 +14,10 @@ import {
   findMembers,
   mayDo,
   nominate,
+  openComplaint,
   readPublicKey,
   setPublicKey,
+  settleComplaint,
   updateElection,
   withdrawCandidacy,
   type ElectionActor,
@@ -204,6 +206,27 @@ export async function acceptAction(form: FormData): Promise<void> {
 export async function withdrawAction(form: FormData): Promise<void> {
   const { actor } = await electionsStaff();
   await candidacy(actor, form, "withdrawn");
+}
+
+/**
+ * Records that a complaint about the election's result is open, or that the open one is settled
+ * (D53, D74): the removal after the result waits while one is open. Ids and codes only.
+ */
+export async function complaintAction(form: FormData): Promise<void> {
+  const { actor } = await electionsStaff();
+  const electionId = text(form, "electionId", 40);
+  const complaintId = text(form, "complaintId", 40);
+  const db = await getDb();
+  const settling = complaintId !== "";
+  const result = settling
+    ? await settleComplaint(db, actor, { electionId, complaintId })
+    : await openComplaint(db, actor, { electionId });
+  const done = settling ? "complaint_settled" : "complaint_open";
+  (await getLogger()).info("election.complaint", {
+    change: done,
+    outcome: result.ok ? "done" : result.reason,
+  });
+  redirect(`${page(electionId)}?${result.ok ? `done=${done}` : `refused=${result.reason}`}`);
 }
 
 export interface MemberSearchState {

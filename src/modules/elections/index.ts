@@ -30,6 +30,7 @@ export {
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
 export { writeBallotExport, type BallotExport } from "./ballot-export";
+export { openComplaint, removeDueElectionRecords, settleComplaint } from "./retention";
 export {
   confirmOnlineTally,
   enterOnlineTally,
@@ -38,6 +39,7 @@ export {
   recordKeyDestroyed,
   type Comparison,
   type ElectionResults,
+  type KeptComparison,
   type OnlineTally,
   type OnlineTotals,
 } from "./results";
@@ -83,6 +85,7 @@ export {
   readFingerprint,
   pinnedKeyFor,
   readPublicKey,
+  removalDueAt,
   type ElectionScope,
   type ElectionStatus,
   type ElectionWork,

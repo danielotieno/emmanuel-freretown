@@ -3,7 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/app/_lib/db";
 import { AlertIcon, CheckIcon } from "@/components/icons";
-import { getOnlineTally, type Comparison, type Outcome } from "@/modules/elections";
+import {
+  getOnlineTally,
+  removalDueAt,
+  type Comparison,
+  type KeptComparison,
+  type Outcome,
+} from "@/modules/elections";
 import { messageFor } from "../../../_components/message-for";
 import { StaffShell } from "../../../_components/staff-shell";
 import { formatTime } from "../../../elections/messages";
@@ -45,8 +51,11 @@ export default async function OnlinePage({
   const search = await searchParams;
   const refused = messageFor(REFUSED, search.refused);
   const done = messageFor(DONE, search.done);
-  const { election, turnout, ballots, sealed, editable, positions, comparison } = tally;
+  const { election, turnout, ballots, sealed, editable, positions, comparison, keptComparison } =
+    tally;
   const declared = election.status === "RESULTS_DECLARED";
+  // A week after the result the ballots and per-candidate counts are gone (D52, ADR 0004 §7).
+  const removed = election.recordsRemovedAt;
   const matches = ballots !== null && ballots === turnout.votedOnline;
 
   return (
@@ -97,7 +106,11 @@ export default async function OnlinePage({
             <dd className="text-subtitle tabular-nums">{ballots ?? "–"}</dd>
           </div>
         </dl>
-        {ballots === null ? (
+        {removed ? (
+          <p className="mt-3 text-ink-muted">
+            The online ballots were removed {formatTime(removed)}, one week after the result.
+          </p>
+        ) : ballots === null ? (
           <p className="mt-3 text-ink-muted">
             The ballots are counted once voting closes and they are shuffled.
           </p>
@@ -124,7 +137,11 @@ export default async function OnlinePage({
         <h2 id="export-heading" className="text-subtitle">
           Ballot export
         </h2>
-        {ballots === null ? (
+        {removed ? (
+          <p className="mt-1 text-ink-muted">
+            The ballots are removed: there is nothing to export.
+          </p>
+        ) : ballots === null ? (
           <p className="mt-1 text-ink-muted">Available once voting closes.</p>
         ) : sealed ? (
           <p className="mt-1 text-ink-muted">
@@ -150,7 +167,7 @@ export default async function OnlinePage({
         )}
       </section>
 
-      {!sealed && ballots !== null && (
+      {!sealed && (ballots !== null || removed) && !(election.isPilot && removed) && (
         <section aria-labelledby="totals-heading" className="mt-12">
           <h2 id="totals-heading" className="text-subtitle">
             Online totals
@@ -161,6 +178,16 @@ export default async function OnlinePage({
             them; confirmed totals can&apos;t change. If any ballot failed to open or was a copy,
             say so in the minutes before entering anything.
           </p>
+          {election.isPilot && election.resultsDeclaredAt && (
+            <p className="mt-3 flex gap-2">
+              <AlertIcon className="mt-1" />
+              <span>
+                Confirm them by {formatTime(removalDueAt(election.resultsDeclaredAt, "records"))}. A
+                week after the paper result the online result is removed, and a position not
+                confirmed by then is kept as not compared.
+              </span>
+            </p>
+          )}
           {positions.length === 0 ? (
             <p className="in-card mt-6 rounded-2xl border border-line bg-paper p-5">
               No position was contested, so there are no totals to enter.
@@ -193,6 +220,21 @@ export default async function OnlinePage({
           </p>
           {comparison.map((c) => (
             <ComparisonCard key={c.positionId} comparison={c} />
+          ))}
+        </section>
+      )}
+
+      {keptComparison && (
+        <section aria-labelledby="kept-comparison-heading" className="mt-12">
+          <h2 id="kept-comparison-heading" className="text-subtitle">
+            Online compared with paper
+          </h2>
+          <p className="mt-1 text-ink-muted">
+            The online result was removed one week after the paper result. What is kept: whether
+            they agreed on each position, and the totals.
+          </p>
+          {keptComparison.map((c) => (
+            <KeptComparisonCard key={c.positionId} comparison={c} />
           ))}
         </section>
       )}
@@ -317,6 +359,58 @@ function ComparisonCard({ comparison: c }: { comparison: Comparison }) {
           <dd className="inline">{winnerText(c.paper, names)}</dd>
         </div>
       </dl>
+    </div>
+  );
+}
+
+function KeptComparisonCard({ comparison: c }: { comparison: KeptComparison }) {
+  return (
+    <div className="in-card mt-6 rounded-2xl border border-line bg-paper p-5 sm:p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <h3 className="text-xl">{c.title}</h3>
+        <p className={c.agree === null ? "text-ink-muted" : c.agree ? "text-brand" : "text-error"}>
+          {c.agree === null ? "Not compared" : c.agree ? "Agreed" : "Didn't agree"}
+        </p>
+      </div>
+      <table className="mt-3 w-full text-left">
+        <caption className="sr-only">Online and paper totals for {c.title}</caption>
+        <thead className="text-small text-ink-muted">
+          <tr>
+            <th scope="col" className="py-1 font-normal">
+              <span className="sr-only">Total</span>
+            </th>
+            <th scope="col" className="py-1 text-right font-normal">
+              Online
+            </th>
+            <th scope="col" className="py-1 text-right font-normal">
+              Paper
+            </th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          <tr className="text-ink-muted">
+            <th scope="row" className="py-1 font-normal">
+              Abstentions
+            </th>
+            <td className="py-1 text-right">{c.abstentions.online ?? "–"}</td>
+            <td className="py-1 text-right">{c.abstentions.paper}</td>
+          </tr>
+          <tr className="text-ink-muted">
+            <th scope="row" className="py-1 font-normal">
+              Spoilt
+            </th>
+            <td className="py-1 text-right">–</td>
+            <td className="py-1 text-right">{c.spoilt}</td>
+          </tr>
+          <tr className="font-medium">
+            <th scope="row" className="py-1">
+              Ballots
+            </th>
+            <td className="py-1 text-right">{c.ballots.online ?? "–"}</td>
+            <td className="py-1 text-right">{c.ballots.paper}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 }

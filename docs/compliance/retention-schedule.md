@@ -24,7 +24,7 @@ When a period or a place changes, update this file, the privacy notice (with a n
 | Rate-limit counters (phone and IP) | `rate_limit_bucket` | 1 day. Keys are HMACs, never readable numbers or addresses | `ratelimit.purge` |
 | SMS sent: phone number, template and parameters (reference and status only, FR-8) | `sms_outbox` | 90 days | `sms.purge` |
 | Imports of the parish list | `member_import` | Permanently: counts, consent confirmation and the administrator. No member's details | Never |
-| Election records (Release 2) | — | Electorate and participation: one week after the final result (D51). Nominations: two weeks (D52). Turnout counts: permanently (D53). Office-holders: permanently (D52). Who signed a roster or list check, and on what date: removed with the electorate (D62) | #121, not built yet |
+| Election records (Release 2) | — | Electorate and participation: one week after the final result (D51). Nominations: two weeks (D52). Turnout counts: permanently (D53). Office-holders: permanently (D52). Who signed a roster or list check, and on what date: removed with the electorate (D62), once #171 records them and extends the removal. Per-candidate counts, unsuccessful candidates in the results, the online ballots and, at a pilot, the online result: one week (D52); the totals per position and a pilot's comparison with paper are kept. An open complaint holds all of them until it is settled (D53, D74); an official election's tie, until its re-run's result (D51), with a daily alert while past the week. A pilot's tie is settled on paper: removed on time, and the tied candidates' names kept permanently, like the elected (D75) | `elections.remove_records`, daily (#121; `database-design.md` §7.10) |
 
 ## Staff accounts (Neon)
 
@@ -58,5 +58,4 @@ Staff are people too: their names, emails and IP addresses are personal data.
 - Cloudflare Access and Mobile Sasa retention: confirm each in the provider's settings or terms and record it above.
 - Sentry: record the date its project and organisation were deleted (D69).
 - Removal on request (erasure, or withdrawing consent to storage outside Kenya): proposed in #74, not decided. Until then, see `data-subject-requests.md`.
-- Election records: #121 (Release 2).
 - Registrations never decided (left submitted, or waiting for a correction) keep their details until a decision: #141.

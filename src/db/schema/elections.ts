@@ -95,6 +95,10 @@ export const election = pgTable(
     keyDestroyedByUserId: text("key_destroyed_by_user_id"),
     /** Set by election_guard. */
     keyDestroyedAt: tz("key_destroyed_at"),
+    /** Set only by remove_election_records(): D51's and D52's one-week removal (#121). */
+    recordsRemovedAt: tz("records_removed_at"),
+    /** Set only by remove_election_nominations(): D52's two-week removal (#121). */
+    nominationsRemovedAt: tz("nominations_removed_at"),
     createdByUserId: text("created_by_user_id").notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -179,12 +183,9 @@ export const candidate = pgTable(
       .notNull()
       .references(() => member.id),
     source: text("source", { enum: ["PRE", "FLOOR"] }).notNull(),
-    nominatedByMemberId: uuid("nominated_by_member_id")
-      .notNull()
-      .references(() => member.id),
-    secondedByMemberId: uuid("seconded_by_member_id")
-      .notNull()
-      .references(() => member.id),
+    /** Null only for an elected candidate once the nominations are removed (D52, #121). */
+    nominatedByMemberId: uuid("nominated_by_member_id").references(() => member.id),
+    secondedByMemberId: uuid("seconded_by_member_id").references(() => member.id),
     status: text("status", { enum: CANDIDATE_STATUSES }).notNull().default("NOMINATED"),
     enteredByUserId: text("entered_by_user_id").notNull(),
     createdAt: createdAt(),
@@ -193,6 +194,10 @@ export const candidate = pgTable(
   },
   (t) => [
     check("candidate_source_check", sql`${t.source} IN ('PRE','FLOOR')`),
+    check(
+      "candidate_nomination_check",
+      sql`(${t.nominatedByMemberId} IS NOT NULL AND ${t.secondedByMemberId} IS NOT NULL) OR (${t.nominatedByMemberId} IS NULL AND ${t.secondedByMemberId} IS NULL AND ${t.status} IN ('ELECTED', 'TIED'))`,
+    ),
     check(
       "candidate_status_check",
       sql.raw(`status IN (${CANDIDATE_STATUSES.map((s) => `'${s}'`).join(",")})`),
@@ -452,6 +457,78 @@ export const electionTurnout = pgTable(
     check("election_turnout_voted_online_check", sql`${t.votedOnline} >= 0`),
     check("election_turnout_voted_manual_check", sql`${t.votedManual} >= 0`),
     check("election_turnout_voted_both_check", sql`${t.votedBoth} >= 0`),
+  ],
+);
+
+/**
+ * A contested position's totals, kept permanently once remove_election_records() removes the
+ * per-candidate counts (D52, D72), with at a pilot whether online and paper agreed (Q27).
+ * Written only by that function (#121, database-design.md §7.10); the application only reads it.
+ */
+export const positionTotals = pgTable(
+  "position_totals",
+  {
+    positionId: uuid("position_id").primaryKey(),
+    electionId: uuid("election_id")
+      .notNull()
+      .references(() => election.id),
+    paperBallots: integer("paper_ballots").notNull(),
+    paperAbstentions: integer("paper_abstentions").notNull(),
+    paperSpoilt: integer("paper_spoilt").notNull(),
+    /** Null without confirmed online totals. */
+    onlineBallots: integer("online_ballots"),
+    onlineAbstentions: integer("online_abstentions"),
+    /** A pilot's comparison with paper (Q27); null when not compared. */
+    onlineAgrees: boolean("online_agrees"),
+    recordedAt: tz("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "position_totals_position_election_fk",
+      columns: [t.positionId, t.electionId],
+      foreignColumns: [position.id, position.electionId],
+    }),
+    check("position_totals_paper_ballots_check", sql`${t.paperBallots} >= 0`),
+    check("position_totals_paper_abstentions_check", sql`${t.paperAbstentions} >= 0`),
+    check("position_totals_paper_spoilt_check", sql`${t.paperSpoilt} >= 0`),
+    check("position_totals_online_ballots_check", sql`${t.onlineBallots} >= 0`),
+    check("position_totals_online_abstentions_check", sql`${t.onlineAbstentions} >= 0`),
+    check(
+      "position_totals_online_check",
+      sql`(${t.onlineBallots} IS NULL) = (${t.onlineAbstentions} IS NULL)`,
+    ),
+    check(
+      "position_totals_agrees_check",
+      sql`${t.onlineAgrees} IS NULL OR ${t.onlineBallots} IS NOT NULL`,
+    ),
+  ],
+);
+
+/**
+ * D53, D74: a complaint about an election's result. While one is open, the removal (D51, D52)
+ * skips the election. No text: what it says and who raised it stay on the committee's paper.
+ * election_complaint_guard sets the times (#121, database-design.md §7.10).
+ */
+export const electionComplaint = pgTable(
+  "election_complaint",
+  {
+    id: id(),
+    electionId: uuid("election_id")
+      .notNull()
+      .references(() => election.id),
+    openedByUserId: text("opened_by_user_id").notNull(),
+    openedAt: tz("opened_at").notNull().defaultNow(),
+    settledByUserId: text("settled_by_user_id"),
+    settledAt: tz("settled_at"),
+  },
+  (t) => [
+    check(
+      "election_complaint_settled_check",
+      sql`(${t.settledAt} IS NULL) = (${t.settledByUserId} IS NULL)`,
+    ),
+    uniqueIndex("election_complaint_open_uq")
+      .on(t.electionId)
+      .where(sql`${t.settledAt} IS NULL`),
   ],
 );
 

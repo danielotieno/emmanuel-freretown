@@ -197,6 +197,20 @@
       "when": 1796465377058,
       "tag": "0027_electorate_inputs",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796472536245,
+      "tag": "0028_election_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796472539007,
+      "tag": "0029_election_removal_rules",
+      "breakpoints": true
     }
   ]
 }

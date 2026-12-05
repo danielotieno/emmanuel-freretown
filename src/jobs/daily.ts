@@ -12,13 +12,15 @@ import {
   sweepPendingSms,
   type JobQueue,
 } from "../modules/notifications";
+import { removeDueElectionRecords } from "../modules/elections";
 import { SafeError, type Logger } from "../modules/observability";
 import { purgeExpiredChallenges, purgeExpiredRateLimits } from "../modules/verification";
 import type { Database, DbHandle } from "../db";
 
 /**
  * What a job reports: counts such as `{ deleted: 3 }`, plus safe codes such as a SQLSTATE.
- * A non-zero `failed` marks the job as partly failed. Never personal data.
+ * A non-zero `failed` marks the job as partly failed. A non-zero `attention` raises an alert
+ * without failing it: something the operator must act on. Never personal data.
  */
 export type JobResult = Record<string, number | string>;
 
@@ -57,6 +59,21 @@ export const DAILY_JOBS: DailyJob[] = [
   {
     name: "retention.redact_members",
     run: async (db) => redaction(await redactClosedMembers(db)),
+  },
+  {
+    // D51–D53 (#121): a week after an election's final result, who voted and the counts per
+    // candidate; two weeks after, the nominations. Held while a complaint is open. An official
+    // election's tie keeps its records past the week until the re-run's result: raised every day
+    // until then, as the privacy notice promises the week.
+    name: "elections.remove_records",
+    run: async (db): Promise<JobResult> => {
+      const { firstFailure, ...counts } = await removeDueElectionRecords(db);
+      return {
+        ...counts,
+        ...(counts.awaitingRerun > 0 ? { attention: counts.awaitingRerun } : {}),
+        ...(firstFailure ? { firstFailure } : {}),
+      };
+    },
   },
 ];
 
@@ -103,6 +120,10 @@ export async function runDailyJobs(jobs: DailyJob[], deps: RunDeps): Promise<str
         });
       } else {
         deps.log.info("job.completed", { job: job.name, ms, ...result });
+        if (typeof result.attention === "number" && result.attention > 0) {
+          const attention = new SafeError("job_needs_attention", "A daily job needs attention");
+          deps.report(attention, { job: job.name });
+        }
       }
     } catch (error) {
       failed.push(job.name);

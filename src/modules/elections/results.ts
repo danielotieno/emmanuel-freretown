@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { safeQuery, type DbOrTx } from "../../db";
-import { election, electionTurnout } from "../../db/schema";
+import { election, electionComplaint, electionTurnout } from "../../db/schema";
 import * as audit from "../audit";
 import {
   lockElection,
@@ -19,7 +19,15 @@ import {
   type PaperTallyPosition,
   type Turnout,
 } from "./election-day";
-import { mayDo, outcomeOf, sameWinner, type ElectionStatus, type Outcome } from "./rules";
+import {
+  mayDo,
+  outcomeOf,
+  removalPlan,
+  sameWinner,
+  type ElectionStatus,
+  type Outcome,
+  type RemovalPlan,
+} from "./rules";
 import {
   isConfirmed,
   isContested,
@@ -59,6 +67,20 @@ export interface Comparison {
   agree: boolean;
 }
 
+/**
+ * One contested position of a pilot once the per-candidate counts are removed (D52, §7.10):
+ * whether online and paper agreed, and the totals. Null figures: no confirmed online totals.
+ */
+export interface KeptComparison {
+  positionId: string;
+  title: string;
+  /** Null when the online totals were never confirmed, so never compared. */
+  agree: boolean | null;
+  ballots: { online: number | null; paper: number };
+  abstentions: { online: number | null; paper: number };
+  spoilt: number;
+}
+
 export interface OnlineTally {
   election: ElectionDaySummary;
   turnout: Turnout;
@@ -72,6 +94,8 @@ export interface OnlineTally {
   positions: PaperTallyPosition[];
   /** A pilot's, once declared: each position whose online totals are confirmed. */
   comparison: Comparison[] | null;
+  /** A pilot's, once its counts are removed: what was kept of the comparison (§7.10). */
+  keptComparison: KeptComparison[] | null;
 }
 
 /** May the online side of this election be seen (invariant 7)? */
@@ -93,10 +117,14 @@ export async function getOnlineTally(
   if (!day.ok) return day;
   const e = day.election;
   if (!e.onlineVoting) return { ok: false, reason: "not_found" };
-  const ballots = e.ballotsShuffled ? await countBallots(db, actor, electionId) : null;
+  const removed = e.recordsRemovedAt !== null;
+  // Once removed, the ballots are gone (ADR 0004 §7): there is nothing to count or export.
+  const ballots = e.ballotsShuffled && !removed ? await countBallots(db, actor, electionId) : null;
   const isSealed = sealed(e);
   const editable =
-    e.ballotsShuffled && e.status === (e.isPilot ? "RESULTS_DECLARED" : "VOTING_CLOSED");
+    e.ballotsShuffled &&
+    !removed &&
+    e.status === (e.isPilot ? "RESULTS_DECLARED" : "VOTING_CLOSED");
   const positions = isSealed ? [] : (await readTallies(db, electionId)).filter(isContested);
   return {
     ok: true,
@@ -106,8 +134,28 @@ export async function getOnlineTally(
     sealed: isSealed,
     editable,
     positions: positions.map((p) => tallyPosition(p, "online", actor.userId)),
+    keptComparison:
+      e.isPilot && removed
+        ? positions.flatMap((p) =>
+            p.kept
+              ? [
+                  {
+                    positionId: p.positionId,
+                    title: p.title,
+                    agree: p.kept.onlineAgrees,
+                    ballots: { online: p.kept.onlineBallots, paper: p.kept.paperBallots },
+                    abstentions: {
+                      online: p.kept.onlineAbstentions,
+                      paper: p.kept.paperAbstentions,
+                    },
+                    spoilt: p.kept.paperSpoilt,
+                  },
+                ]
+              : [],
+          )
+        : null,
     comparison:
-      e.isPilot && !isSealed
+      e.isPilot && !isSealed && !removed
         ? positions
             .filter((p) => isConfirmed(p.online) && isConfirmed(p.paper))
             .map((p) => {
@@ -212,6 +260,15 @@ export interface ElectionResults {
     votedManual: number;
     votedBoth: number | null;
   } | null;
+  /** Once declared: the removal after the result, and any open complaint (D51–D53, §7.10). */
+  removal: {
+    recordsRemovedAt: Date | null;
+    nominationsRemovedAt: Date | null;
+    /** The open complaint, which holds the removal until it is settled (D74). */
+    complaint: { id: string; openedAt: Date } | null;
+    /** What the daily removal does with the election now. */
+    plan: RemovalPlan;
+  } | null;
 }
 
 /**
@@ -251,6 +308,7 @@ export async function getResults(
     status: row.status,
     isPilot: row.isPilot,
     resultsDeclaredAt: row.resultsDeclaredAt,
+    removal: row.resultsDeclaredAt ? await removalOf(db, row, row.resultsDeclaredAt) : null,
     progress: {
       contested: positions.length,
       paperConfirmed: positions.filter((p) => isConfirmed(p.paper)).length,
@@ -258,5 +316,43 @@ export async function getResults(
     },
     results: tallied ? resultsOf(all, withOnline) : null,
     turnout: turnout ?? null,
+  };
+}
+
+/** A declared election's removal: when, what is done, and the open complaint (§7.10). */
+async function removalOf(
+  db: DbOrTx,
+  row: typeof election.$inferSelect,
+  resultsDeclaredAt: Date,
+): Promise<NonNullable<ElectionResults["removal"]>> {
+  const [complaint] = await safeQuery(() =>
+    db
+      .select({ id: electionComplaint.id, openedAt: electionComplaint.openedAt })
+      .from(electionComplaint)
+      .where(and(eq(electionComplaint.electionId, row.id), isNull(electionComplaint.settledAt))),
+  );
+  // The database's clock, as the removal functions use (§7.10), not the Worker's.
+  const { rows } = await safeQuery(() =>
+    db.execute<{ tied: boolean; now_ms: number }>(sql`
+      SELECT EXISTS (SELECT 1 FROM candidate c
+                      WHERE c.election_id = ${row.id} AND c.status = 'TIED') AS tied,
+             (extract(epoch FROM now()) * 1000)::float8 AS now_ms`),
+  );
+  const { tied, now_ms } = rows[0]!;
+  return {
+    recordsRemovedAt: row.recordsRemovedAt,
+    nominationsRemovedAt: row.nominationsRemovedAt,
+    complaint: complaint ?? null,
+    plan: removalPlan(
+      {
+        resultsDeclaredAt,
+        recordsRemovedAt: row.recordsRemovedAt,
+        nominationsRemovedAt: row.nominationsRemovedAt,
+        complaintOpen: Boolean(complaint),
+        tied,
+        isPilot: row.isPilot,
+      },
+      new Date(Number(now_ms)),
+    ),
   };
 }

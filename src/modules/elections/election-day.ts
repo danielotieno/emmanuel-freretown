@@ -2,6 +2,7 @@ import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-o
 import { safeQuery, type DbOrTx } from "../../db";
 import {
   election,
+  electionTurnout,
   electorateEntry,
   member,
   pilotPaperCheckin,
@@ -41,6 +42,8 @@ export interface ElectionDaySummary {
   ballotsShuffled: boolean;
   resultsDeclaredAt: Date | null;
   keyDestroyedAt: Date | null;
+  /** Who voted, the counts per candidate and the ballots are removed (D51, D52, §7.10). */
+  recordsRemovedAt: Date | null;
 }
 
 /** Counts only, for the committee (D57): never who. */
@@ -61,6 +64,7 @@ const summaryColumns = {
   ballotsShuffled: sql<boolean>`${election.ballotsShuffledAt} IS NOT NULL`,
   resultsDeclaredAt: election.resultsDeclaredAt,
   keyDestroyedAt: election.keyDestroyedAt,
+  recordsRemovedAt: election.recordsRemovedAt,
 };
 
 /**
@@ -85,7 +89,22 @@ export async function listElectionDay(
   return { ok: true, elections };
 }
 
+/**
+ * The turnout: once the results are declared, as recorded then (D53), which outlives the
+ * participation records (D51); before, counted from them as voting goes on.
+ */
 async function turnoutOf(db: DbOrTx, electionId: string): Promise<Turnout> {
+  const [recorded] = await safeQuery(() =>
+    db.select().from(electionTurnout).where(eq(electionTurnout.electionId, electionId)),
+  );
+  if (recorded) {
+    return {
+      eligible: recorded.eligible,
+      votedOnline: recorded.votedOnline,
+      checkedIn: recorded.votedManual,
+      paperAfterOnline: recorded.votedBoth ?? 0,
+    };
+  }
   const { rows } = await safeQuery(() =>
     db.execute<{ eligible: number; online: number; manual: number; both: number }>(sql`
       SELECT (SELECT count(*)::int FROM electorate_entry WHERE election_id = ${electionId}::uuid) AS eligible,
@@ -340,6 +359,7 @@ export function tallyPosition(
   kind: TallyKind,
   userId: string,
 ): PaperTallyPosition {
+  if (p.kept) return keptPosition(p, kind);
   const mine = kind === "paper" ? p.paper : p.online;
   const totals = totalsOf(mine);
   return {
@@ -356,6 +376,27 @@ export function tallyPosition(
     entered: mine.length > 0,
     enteredByYou: mine.some((l) => l.enteredByUserId === userId),
     confirmed: isConfirmed(mine),
+  };
+}
+
+/** A position whose per-candidate counts are removed: the kept totals only (D52, §7.10). */
+function keptPosition(p: PositionTallies, kind: TallyKind): PaperTallyPosition {
+  const k = p.kept!;
+  const entered = kind === "paper" || k.onlineBallots !== null;
+  return {
+    positionId: p.positionId,
+    title: p.title,
+    candidates: p.candidates.map((c) => ({
+      candidateId: c.candidateId,
+      name: c.name,
+      votes: null,
+    })),
+    abstentions: kind === "paper" ? k.paperAbstentions : k.onlineAbstentions,
+    spoilt: kind === "paper" ? k.paperSpoilt : null,
+    ballots: kind === "paper" ? k.paperBallots : k.onlineBallots,
+    entered,
+    enteredByYou: false,
+    confirmed: entered,
   };
 }
 

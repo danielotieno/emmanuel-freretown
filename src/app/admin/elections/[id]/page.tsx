@@ -9,6 +9,7 @@ import {
   getElection,
   getResults,
   mayDo,
+  removalDueAt,
   type ElectionDetail,
   type ElectionResults,
   type PositionResult,
@@ -18,7 +19,7 @@ import {
 import { unitNames } from "@/modules/organisation";
 import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
-import { acceptAction, advanceAction, withdrawAction } from "../actions";
+import { acceptAction, advanceAction, complaintAction, withdrawAction } from "../actions";
 import { electionsStaff } from "../actor";
 import {
   CANDIDATE_STATUS_NAMES,
@@ -286,7 +287,17 @@ export default async function ElectionPage({
           results={results.results}
           declared={e.status === "RESULTS_DECLARED"}
           paperOnly={e.isPilot || !e.onlineVoting}
+          isPilot={e.isPilot}
           turnout={results.turnout}
+          countsRemoved={Boolean(results.removal?.recordsRemovedAt)}
+        />
+      )}
+
+      {results?.removal && results.resultsDeclaredAt && (
+        <Removal
+          electionId={e.id}
+          declaredAt={results.resultsDeclaredAt}
+          removal={results.removal}
         />
       )}
 
@@ -484,9 +495,12 @@ function Results(props: {
   declared: boolean;
   /** A pilot, or check-in only: the votes are paper alone. */
   paperOnly: boolean;
+  isPilot: boolean;
   turnout: ElectionResults["turnout"];
+  /** A week after the declaration: who was elected and the totals only (D52). */
+  countsRemoved: boolean;
 }) {
-  const { results, declared, paperOnly, turnout } = props;
+  const { results, declared, paperOnly, isPilot, turnout, countsRemoved } = props;
   return (
     <section aria-labelledby="results-heading" className="mt-12">
       <h2 id="results-heading" className="text-subtitle">
@@ -496,8 +510,9 @@ function Results(props: {
         {paperOnly
           ? "Paper votes. At a pilot the paper result is the official one."
           : "Online and paper votes added together."}{" "}
-        Per-candidate counts are removed one week after the results are declared; who was elected
-        and the totals are kept.
+        {countsRemoved
+          ? "The per-candidate counts and the candidates who weren't elected were removed one week after the results were declared; who was elected and the totals are kept."
+          : "Per-candidate counts are removed one week after the results are declared; who was elected and the totals are kept."}
       </p>
       {turnout && (
         <dl className="in-card mt-4 grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-paper">
@@ -517,7 +532,7 @@ function Results(props: {
         {results.map((r) => (
           <div key={r.positionId} className="px-5 py-4">
             <h3 className="text-xl">{r.title}</h3>
-            <p className="text-small text-brand">{outcomeText(r)}</p>
+            <p className="text-small text-brand">{outcomeText(r, isPilot)}</p>
             {r.outcome.kind !== "vacant" && r.outcome.kind !== "unopposed" && (
               <table className="mt-2 w-full text-left">
                 <caption className="sr-only">Votes for {r.title}</caption>
@@ -570,6 +585,13 @@ function Results(props: {
                     {!paperOnly && <td colSpan={2} />}
                     <td className="py-1 text-right">{r.spoilt ?? "–"}</td>
                   </tr>
+                  <tr className="font-medium">
+                    <th scope="row" className="py-1">
+                      Ballots
+                    </th>
+                    {!paperOnly && <td colSpan={2} />}
+                    <td className="py-1 text-right">{r.ballots ?? "–"}</td>
+                  </tr>
                 </tbody>
               </table>
             )}
@@ -580,7 +602,96 @@ function Results(props: {
   );
 }
 
-function outcomeText(r: PositionResult): string {
+/**
+ * What is removed after the result, and when, and the complaint that holds it (D51–D53, D74,
+ * database-design.md §7.10). Election Committee Members and Super Administrators record a
+ * complaint as open, and settle it.
+ */
+function Removal(props: {
+  electionId: string;
+  declaredAt: Date;
+  removal: NonNullable<ElectionResults["removal"]>;
+}) {
+  const { electionId, declaredAt, removal } = props;
+  const { plan, complaint } = removal;
+  const when = (done: Date | null, step: "records" | "nominations") =>
+    done
+      ? `Removed ${formatTime(done)}.`
+      : `Removed after ${formatTime(removalDueAt(declaredAt, step))}, at the next daily run.`;
+  return (
+    <section aria-labelledby="removal-heading" className="mt-12">
+      <h2 id="removal-heading" className="text-subtitle">
+        Records and complaints
+      </h2>
+      <p className="mt-1 text-ink-muted">
+        Removed automatically, as the privacy notice says. A complaint or appeal about the result
+        must be raised within 5 days of the declaration; while one is recorded here as open, nothing
+        more about this election is removed.
+        {removal.recordsRemovedAt &&
+          !removal.nominationsRemovedAt &&
+          " The votes and who voted are already removed: a complaint recorded now keeps the nominations until it is settled."}
+      </p>
+      <dl className="in-card mt-4 divide-y divide-line rounded-2xl border border-line bg-paper">
+        <div className="px-5 py-4">
+          <dt>Who could vote and who voted, the votes per candidate and the online ballots</dt>
+          <dd className="text-small text-ink-muted">{when(removal.recordsRemovedAt, "records")}</dd>
+        </div>
+        <div className="px-5 py-4">
+          <dt>Nominations, and the candidates who weren&apos;t elected</dt>
+          <dd className="text-small text-ink-muted">
+            {when(removal.nominationsRemovedAt, "nominations")}
+          </dd>
+        </div>
+      </dl>
+      {plan.kind === "awaiting_rerun" && (
+        <p className="mt-3 text-ink-muted">
+          A position is tied, so nothing is removed until the re-run&apos;s result, which is the
+          final one.
+        </p>
+      )}
+      {complaint ? (
+        <form action={complaintAction} className="mt-4 space-y-4">
+          <p className="flex gap-2">
+            <AlertIcon className="mt-1" />
+            <span>
+              A complaint is open, recorded {formatTime(complaint.openedAt)}.
+              {plan.kind === "held" && " Removal is held until it is settled."}
+            </span>
+          </p>
+          <input type="hidden" name="electionId" value={electionId} />
+          <input type="hidden" name="complaintId" value={complaint.id} />
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" required className="mt-1 size-4 accent-brand" />
+            <span>
+              The complaint is decided. Whatever has fallen due is removed at the next daily run.
+            </span>
+          </label>
+          <button type="submit" className="btn-secondary w-full sm:w-auto">
+            Record the complaint as settled
+          </button>
+        </form>
+      ) : (
+        !removal.nominationsRemovedAt && (
+          <form action={complaintAction} className="mt-4 space-y-4">
+            <input type="hidden" name="electionId" value={electionId} />
+            <label className="flex cursor-pointer items-start gap-3">
+              <input type="checkbox" required className="mt-1 size-4 accent-brand" />
+              <span>
+                A complaint or appeal about this result was raised with the election committee. Keep
+                its details on paper: nothing about it is entered here.
+              </span>
+            </label>
+            <button type="submit" className="btn-secondary w-full sm:w-auto">
+              Record a complaint as open
+            </button>
+          </form>
+        )
+      )}
+    </section>
+  );
+}
+
+function outcomeText(r: PositionResult, isPilot: boolean): string {
   const name = (id: string) =>
     r.candidates.find((c) => c.candidateId === id)?.name ?? "Name removed";
   switch (r.outcome.kind) {
@@ -591,6 +702,8 @@ function outcomeText(r: PositionResult): string {
     case "elected":
       return `${name(r.outcome.elected)}, elected`;
     case "tied":
-      return `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
+      return isPilot
+        ? `Tied: ${r.outcome.tied.map(name).join(", ")}. Settled on paper, by the paper rules`
+        : `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
   }
 }

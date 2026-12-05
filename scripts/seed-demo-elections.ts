@@ -199,9 +199,13 @@ export async function removeDemoElections(client: ClientBase): Promise<Removed> 
   const candidateIds = candidateRows.map((c) => c.id);
 
   for (const table of [
+    "election_complaint",
+    "position_totals",
+    "election_turnout",
     "ballot_cast",
     "ballot",
     "office_holder",
+    "online_tally",
     "paper_tally",
     "pilot_paper_checkin",
     "voter_participation",
