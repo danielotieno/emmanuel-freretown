@@ -25,7 +25,7 @@ export default async function RegistrationPage() {
   const text = registrationText(locale);
   return (
     <>
-      <SiteHeader locale={locale} onRegistration />
+      <SiteHeader locale={locale} current="/registration" />
       {/* White like every page (DESIGN.md §2): the Black panel and the size of the question do the
           work a tinted ground used to. */}
       <main id="main" className="flex-1">

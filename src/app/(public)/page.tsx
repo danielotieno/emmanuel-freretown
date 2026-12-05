@@ -18,6 +18,7 @@ import church1440 from "./images/church-1440.webp";
 import church640 from "./images/church-640.webp";
 import church960 from "./images/church-960.webp";
 import front from "./images/front-640.webp";
+import { BAND, HEADER, INLINE_LINK, SECTION, SHELL } from "./shell";
 
 /**
  * The homepage (#28): the welcome, then one section each for our story, Sunday services, daily
@@ -261,7 +262,7 @@ export default async function HomePage() {
         </section>
 
         {/* Theme of the year: the year's one sentence, the verse it rests on, on its own band. */}
-        <section aria-labelledby="theme-heading" className={`${SHELL} pt-14 md:pt-24`}>
+        <section aria-labelledby="theme-heading" className={`${SHELL} ${BAND}`}>
           <div className="on-dark rounded-[2rem] bg-night px-6 py-20 text-center sm:px-12 md:py-32">
             <h2 id="theme-heading" className="mx-auto max-w-[22ch] text-title text-paper">
               {m.home_theme_title({}, o)}
@@ -496,19 +497,6 @@ export default async function HomePage() {
     </>
   );
 }
-
-/** The page's column: 16px gutters on phones, 24px from sm, 40px from lg (DESIGN.md §4). */
-const SHELL = "mx-auto w-full max-w-content px-4 sm:px-6 lg:px-10";
-
-/** The space above a section: 96px, 144px from md (DESIGN.md §10 rule 9). */
-const SECTION = "pt-24 md:pt-36";
-
-/** A section's opening: its title in 7 columns, a line about it in the last 4. */
-const HEADER = "grid gap-4 lg:grid-cols-12 lg:items-end lg:gap-8";
-
-/** A link inside muted text: ink, underlined, blue on hover. */
-const INLINE_LINK =
-  "text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-brand hover:decoration-brand";
 
 /** A row of the contact list: what it is, then the way to reach us. */
 const CONTACT_ROW =

@@ -28,7 +28,7 @@ export default async function VotePage() {
   const env = await getEnv();
   return (
     <>
-      <SiteHeader locale={locale} />
+      <SiteHeader locale={locale} current="/vote" />
       <main id="main" className="flex-1">
         <div className="mx-auto max-w-content px-4 pt-5 sm:px-6 sm:pt-8 lg:px-10">
           {open ? (

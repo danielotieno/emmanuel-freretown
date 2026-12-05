@@ -42,4 +42,4 @@ The website and member platform of ACK Emmanuel Freretown - Kengeleni, an Anglic
 - Generic SaaS dashboard looks, gradient-heavy "AI" aesthetics, and default component-library styling. Clean is the aim (DESIGN.md §7: kurax.vercel.app), but it must still feel like this church — the crest, its Signal Blue, black and white palette (DESIGN.md §2), real photographs — not like a tech product.
 - Stock photos of strangers.
 - Cleverness that slows people down on registration or voting screens.
-- Anything that looks like it is asking for money or passwords.
+- Anything that looks like it is asking for money or passwords. Giving has its own page, `/give` (D78), but the registration, status-check and voting screens never put it in front of the member: the header's Give pill is left off them (the footer still lists it with the site's other pages).
