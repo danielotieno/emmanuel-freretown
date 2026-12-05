@@ -33,6 +33,22 @@ export function SiteHeader({
     outlined || current === "/vote"
       ? null
       : { label: m.nav_give({}, o), current: current === "/give" };
+  // Register, the same pill at every width. A plain link, not <Link>: Turnstile's CSP is set per
+  // page load (src/lib/csp.ts). The site's one solid blue pill: registering is what the site
+  // exists for (DESIGN.md §2), except where the form's own button takes that place.
+  const register = (className: string) => (
+    <PendingLink
+      href="/registration"
+      aria-current={registerCurrent}
+      className={`header-pill ${className} ${
+        outlined
+          ? "border border-brand bg-paper text-brand hover:bg-mist"
+          : "bg-brand text-paper hover:bg-brand-deep"
+      }`}
+    >
+      {m.nav_register({}, o)}
+    </PendingLink>
+  );
   const links = [
     ["/about", m.nav_about({}, o)],
     ["/#services", m.nav_services({}, o)],
@@ -67,20 +83,7 @@ export function SiteHeader({
             className="hidden md:block"
           />
           {give && <GiveLink {...give} className="hidden md:inline-flex" />}
-          {/* A plain link, not <Link>: Turnstile's CSP is set per page load (src/lib/csp.ts).
-              The site's one solid blue pill: registering is what the site exists for (DESIGN.md §2),
-              except on /registration itself, where the form's button takes that place. */}
-          <PendingLink
-            href="/registration"
-            aria-current={registerCurrent}
-            className={`header-pill hidden md:inline-flex ${
-              outlined
-                ? "border border-brand bg-paper text-brand hover:bg-mist"
-                : "bg-brand text-paper hover:bg-brand-deep"
-            }`}
-          >
-            {m.nav_register({}, o)}
-          </PendingLink>
+          {register("hidden md:inline-flex")}
           <LanguageSwitch locale={locale} />
         </div>
       </div>
@@ -95,15 +98,7 @@ export function SiteHeader({
             <GiveLink {...give} />
           </li>
         )}
-        <li className={give ? undefined : "sm:ml-auto"}>
-          <PendingLink
-            href="/registration"
-            aria-current={registerCurrent}
-            className="inline-flex min-h-11 items-center gap-2 px-1.5 text-button text-brand underline underline-offset-4 sm:px-2"
-          >
-            {m.nav_register({}, o)}
-          </PendingLink>
-        </li>
+        <li className={give ? "px-1.5" : "px-1.5 sm:ml-auto"}>{register("")}</li>
       </NavLinks>
     </header>
   );
