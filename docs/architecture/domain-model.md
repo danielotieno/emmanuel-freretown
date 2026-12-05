@@ -129,6 +129,8 @@ DRAFT → NOMINATIONS_OPEN → NOMINATIONS_CLOSED (candidates and electorate fro
 
 Floor nominations are entered by the presiding officer while the election is in NOMINATIONS_OPEN. Voting cannot open until nominations are closed.
 
+After voting closes, the paper totals (and, at an official election with online voting, the online totals) are entered and confirmed per position; the election is then TALLIED, its result worked out for the committee to check, and RESULTS_DECLARED, which records each candidate's outcome and the turnout and fixes the date the removals count from. At a pilot the result is paper alone; the online totals are entered only after it is declared, then compared with paper (D38, invariant 7, Q27). `database-design.md` §7.9 has the rules.
+
 
 **Retention (D51–D53, #121).** One week after an election's final result, the electorate, participation, check-ins and per-candidate counts are removed; two weeks after it, nominations. Who was elected and the totals per position are kept, and the turnout counts. While a complaint raised within 5 days is open, the records it concerns, ballots included, are held until it is settled.
 

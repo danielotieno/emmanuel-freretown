@@ -1,7 +1,10 @@
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { safeQuery, type DbOrTx } from "../../db";
-import { refusalFor, type ElectionActor, type ElectionResult } from "./admin";
+import { election, voterParticipation } from "../../db/schema";
+import { refusalFor, UUID, type ElectionActor, type ElectionResult } from "./admin";
+import type { BallotExport } from "./ballot-export";
 import { mayDo } from "./rules";
+import { isContested, readTallies } from "./tallies";
 
 /**
  * Reading ballots (ADR 0004 §2, §3). The application has no privilege on `ballot` or
@@ -9,8 +12,6 @@ import { mayDo } from "./rules";
  * refuse until the election's ballots are shuffled and audit each export. Election Committee
  * Members only (database-design.md §7.4).
  */
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** How many shuffled ballots an election has, for the check against online participation (D57). */
 export async function countBallots(
@@ -36,35 +37,77 @@ export async function countBallots(
 }
 
 /**
- * The election's public key and its shuffled ciphertexts, in stored order, for the offline
- * tally (ADR 0004 §3). The function audits the export (`election.export_ballots`).
+ * The ballot export for the offline tally (ADR 0004 §3, `ballot-export.ts`): the election's
+ * public key, the ballot's positions (the contested ones, in order) with their standing
+ * candidates, online participation, and the shuffled ciphertexts in stored order. The function
+ * audits the export (`election.export_ballots`). At a pilot it is sealed until the paper result
+ * is declared (D38), here and in `export_ballots`.
  */
 export async function exportBallots(
   db: DbOrTx,
   actor: ElectionActor,
   electionId: string,
-): Promise<ElectionResult<{ publicKey: Uint8Array; ciphertexts: Uint8Array[] }>> {
+): Promise<ElectionResult<{ export: BallotExport }>> {
   if (!mayDo(actor.grants, "keysAndBallots")) return { ok: false, reason: "forbidden" };
   if (!UUID.test(electionId)) return { ok: false, reason: "not_found" };
   try {
     return await db.transaction(async (tx) => {
-      const [{ rows: keyRows }, { rows }] = [
-        await safeQuery(() =>
-          tx.execute<{ public_key: Buffer }>(
-            sql`SELECT public_key FROM public.election WHERE id = ${electionId}::uuid`,
-          ),
+      const [row] = await safeQuery(() =>
+        tx
+          .select({
+            title: election.title,
+            status: election.status,
+            isPilot: election.isPilot,
+            onlineVoting: election.onlineVoting,
+          })
+          .from(election)
+          .where(eq(election.id, electionId)),
+      );
+      if (!row || !row.onlineVoting) return { ok: false as const, reason: "not_found" as const };
+      if (row.isPilot && row.status !== "RESULTS_DECLARED") {
+        return { ok: false as const, reason: "sealed" as const };
+      }
+      const { rows } = await safeQuery(() =>
+        tx.execute<{ public_key: Buffer; ciphertext: Buffer }>(
+          sql`SELECT * FROM public.export_ballots(${electionId}::uuid, ${actor.userId}, ${actor.requestId ?? null})`,
         ),
-        await safeQuery(() =>
-          tx.execute<{ public_key: Buffer; ciphertext: Buffer }>(
-            sql`SELECT * FROM public.export_ballots(${electionId}::uuid, ${actor.userId}, ${actor.requestId ?? null})`,
-          ),
+      );
+      // One after another, on the transaction's one connection.
+      const { rows: keyRows } = await safeQuery(() =>
+        tx.execute<{ public_key: Buffer }>(
+          sql`SELECT public_key FROM public.election WHERE id = ${electionId}::uuid`,
         ),
-      ];
+      );
+      const positions = await readTallies(tx, electionId);
+      const [participation] = await safeQuery(() =>
+        tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(voterParticipation)
+          .where(
+            and(
+              eq(voterParticipation.electionId, electionId),
+              eq(voterParticipation.channel, "ONLINE"),
+            ),
+          ),
+      );
       const key = rows[0]?.public_key ?? keyRows[0]?.public_key;
       return {
         ok: true as const,
-        publicKey: new Uint8Array(key!),
-        ciphertexts: rows.map((r) => new Uint8Array(r.ciphertext)),
+        export: {
+          electionId,
+          title: row.title,
+          publicKey: new Uint8Array(key!),
+          positions: positions.filter(isContested).map((p) => ({
+            id: p.positionId,
+            title: p.title,
+            candidates: p.candidates.map((c) => ({
+              id: c.candidateId,
+              name: c.name ?? "Name removed",
+            })),
+          })),
+          onlineParticipation: participation?.n ?? 0,
+          ballots: rows.map((r) => new Uint8Array(r.ciphertext)),
+        },
       };
     });
   } catch (error) {

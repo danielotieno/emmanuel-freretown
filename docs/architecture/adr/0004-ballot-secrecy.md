@@ -51,7 +51,7 @@ It does **not** prevent an operator who has database-owner access and acts durin
 Against that, the design gives only partial detection, and no prevention:
 
 - **Caught:** a code change to the app Worker, because it needs a new Worker version that the observer sees (§6). That includes a swapped public key, since the voting release pins the key (§1). Also anything Cloudflare's account audit log records, such as another Worker put in front of `/vote` or a DNS change, which the observer reviews.
-- **Caught if left in place:** a database change of a kind the drift check covers, still present when the observer's checks run. Once #36 extends it, that's functions, triggers, rules, publications, event triggers and new schemas.
+- **Caught if left in place:** a database change of a kind the drift check covers, still present when the observer's checks run. Since #36 extended it, that's functions, triggers, rules, publications, event triggers and new schemas.
 - **Not caught:** a careful operator who adds a trigger, reads and removes it before close; or one who replaces ciphertexts with fresh encryptions of chosen votes. Every count still matches.
 
 So during voting, the people with production access (§5) are trusted, as election officers are trusted with the paper ballot box. With paper official at the pilot, the committee should judge the online result knowing this. Preventing it needs verifiable voting, which is out of reach for now (see Alternatives).
@@ -177,7 +177,7 @@ These catch a code change, and a database change left in place. They don't catch
 - **The observer** (a committee member), before voting opens and after shuffling:
   - checks Cloudflare's deployment and version list (the version id must be the voting release's), the Workers and routes on the zone, and Neon's branch and snapshot lists, and records what they saw. No Neon snapshot is taken from voting open until the history step;
   - after shuffling, reviews Cloudflare's account audit log for the window: Worker uploads, routes, DNS and rules changes, by any member;
-  - watches the technical lead run the schema-drift check (`drift.yml`, which compares production's `public` schema with the migrations), and checks in its public log the commit it ran from. Before voting, #36 extends it to rewrite rules, publications, event triggers and the list of schemas. Today it covers tables, constraints, functions, triggers and grants. A covered change shows up there, if it is still there.
+  - watches the technical lead run the schema-drift check (`drift.yml`, which compares production's `public` schema with the migrations), and checks in its public log the commit it ran from. It covers tables, constraints, functions, triggers and grants, and since #36 rewrite rules, publications, event triggers and the list of schemas, database-wide. A covered change shows up there, if it is still there.
 - **Fingerprint and counts:**
   - The keyholders confirm the public key's fingerprint before voting opens and at close, and that it matches the release's pinned key (§1).
   - The tally tool checks the export's key and flags duplicates (§3).

@@ -29,6 +29,19 @@ export {
   type Nomination,
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
+export { writeBallotExport, type BallotExport } from "./ballot-export";
+export {
+  confirmOnlineTally,
+  enterOnlineTally,
+  getOnlineTally,
+  getResults,
+  recordKeyDestroyed,
+  type Comparison,
+  type ElectionResults,
+  type OnlineTally,
+  type OnlineTotals,
+} from "./results";
+export type { PositionResult } from "./tallies";
 export {
   ABSTAIN,
   castOnlineVote,
@@ -62,6 +75,7 @@ export {
   detailsEditable,
   ELECTION_STATUSES,
   formatFingerprint,
+  type Outcome,
   mayDo,
   POSITION_TEMPLATES,
   readFingerprint,

@@ -262,7 +262,11 @@ describe("the lifecycle (election_guard)", () => {
       expect(row.nominations_opened_at).not.toBeNull();
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
       expect((await electionRow(tx, electionId)).nominations_closed_at).not.toBeNull();
-      expect(await advance(tx, electionId, "TALLIED")).toEqual({ ok: false, reason: "not_yet" });
+      // One step at a time: the tally comes after voting closes (#36).
+      expect(await advance(tx, electionId, "TALLIED")).toEqual({
+        ok: false,
+        reason: "wrong_status",
+      });
       expect((await auditActions(tx, electionId)).map((a) => a.action)).toEqual([
         "election.create",
         "election.open_nominations",
@@ -1007,7 +1011,7 @@ describe("ballots (ADR 0004 §2)", () => {
     });
   });
 
-  it("are shuffled into ballot when voting closes, then counted and exported by the committee", async () => {
+  it("are shuffled into ballot when voting closes, then counted; a pilot's stay sealed", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const electionId = await readyToVote(tx);
@@ -1043,16 +1047,19 @@ describe("ballots (ADR 0004 §2)", () => {
       expect(after.shuffled.some((r) => castIds.includes(r.id))).toBe(false); // new ids
 
       expect(await countBallots(tx, COMMITTEE, electionId)).toEqual({ ok: true, count: 5 });
-      const exported = ok(await exportBallots(tx, COMMITTEE, electionId));
-      expect(exported.publicKey).toHaveLength(65);
-      expect(exported.ciphertexts.map((c) => Buffer.from(c).toString()).sort()).toEqual(
-        [1, 2, 3, 4, 5].map((n) => ciphertext(n).toString()),
-      );
+      // A pilot: sealed until its paper result is declared (D38), in the module and the
+      // function. The export itself is tested at an official election (results.test.ts).
+      expect(await exportBallots(tx, COMMITTEE, electionId)).toEqual({
+        ok: false,
+        reason: "sealed",
+      });
+      expect(
+        await sqlState(tx, () =>
+          tx.execute(sql`SELECT * FROM public.export_ballots(${electionId}::uuid, 'test')`),
+        ),
+      ).toBe("EL001");
       expect((await auditActions(tx, electionId)).map((a) => [a.action, a.after])).toEqual(
-        expect.arrayContaining([
-          ["election.shuffle_ballots", { ballots: 5 }],
-          ["election.export_ballots", { ballots: 5 }],
-        ]),
+        expect.arrayContaining([["election.shuffle_ballots", { ballots: 5 }]]),
       );
       expect(
         await sqlState(tx, () =>

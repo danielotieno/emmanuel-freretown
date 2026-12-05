@@ -70,6 +70,9 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Check-in** | An officer recording that a member is voting manually. Blocks any online vote in their name, and is refused if they already voted online. The officer is an Election Committee Member (D72), and only a member in the election's electorate can be checked in |
 | **Spoilt ballot** | A paper ballot the officers set aside at the count under the paper rules. It counts for no one; the paper tally records how many per position (D72) |
 | **Abstain** | Leaving a position blank while voting on others |
+| **Online totals** | The offline tally's figures per position (each candidate, abstentions), entered on the staff portal by one election committee member and confirmed by another, as paper totals are (ADR 0004 §3). At a pilot, only after the paper result is declared |
+| **Tallied** | Every contested position's totals are confirmed, and the result is worked out for the committee to check. Not yet declared |
+| **Results declared** | The final result: each candidate recorded as elected, not elected or tied. Its date is the one D51–D53 count from; at a pilot, it is the paper result's |
 | **Unopposed** | The only candidate for a position; elected without a vote |
 | **Re-run** | A new vote for one position between only the candidates tied for first place |
 | **Pilot** | A non-binding election run alongside paper; paper is official and electronic results stay sealed until the paper result is declared |

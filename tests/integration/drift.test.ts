@@ -46,6 +46,37 @@ describe("schemaSnapshot", () => {
     const drift = compare(before, await schemaSnapshot(db));
     expect(drift.unexpected).toContain("grant audit_entry app_runtime DELETE");
   });
+
+  // ADR 0004 §6 (#36): ways to copy or watch ballots, in this schema or a new one.
+  it("detects a new schema, and a rewrite rule in it", async () => {
+    const before = await schemaSnapshot(db);
+    await db.query("CREATE SCHEMA drift_probe");
+    await db.query("CREATE TABLE drift_probe.copied (ciphertext bytea)");
+    await db.query(
+      `CREATE RULE copy_ballot AS ON INSERT TO ballot_cast
+         DO ALSO INSERT INTO drift_probe.copied VALUES (NEW.ciphertext)`,
+    );
+    const drift = compare(before, await schemaSnapshot(db));
+    expect(drift.unexpected).toContain("schema drift_probe");
+    expect(drift.unexpected.some((l) => l.startsWith("rule public.ballot_cast copy_ballot "))).toBe(
+      true,
+    );
+  });
+
+  it("detects a publication", async () => {
+    const before = await schemaSnapshot(db);
+    await db.query("CREATE PUBLICATION drift_probe FOR TABLE ballot_cast");
+    const drift = compare(before, await schemaSnapshot(db));
+    expect(drift.unexpected.some((l) => l.startsWith("publication drift_probe "))).toBe(true);
+    expect(drift.unexpected).toContain("publication-table drift_probe public.ballot_cast");
+  });
+
+  it("lists event triggers", async () => {
+    const lines = await schemaSnapshot(db);
+    // Creating one needs a superuser, which the test database may not have: the query runs, and
+    // the migrations create none.
+    expect(lines.filter((l) => l.startsWith("event-trigger "))).toEqual([]);
+  });
 });
 
 describe("rowCounts", () => {

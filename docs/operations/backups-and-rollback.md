@@ -95,7 +95,42 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
   - The bucket is in Cloudflare's **EU jurisdiction**, so the data stays in the EU (NFR-1).
   - Objects are deleted after **35 days**, so data redacted under BR-14 doesn't live on in old backups.
   - Nothing unencrypted is written to disk (DPIA R8).
+  - **The cast box's rows are never dumped** (`--exclude-table-data=public.ballot_cast`, ADR 0004 §2): an online ballot is in `ballot_cast` only from the vote until the shuffle at close, in the order it was written. The table itself is dumped, empty.
   - Each dump is uploaded as `<name>.dump.age.partial` and renamed to `<name>.dump.age` only when the whole run succeeded. A `.partial` object left behind is a failed run: the dump failed or was too small, so it isn't a backup. The one exception is a run whose log says only the rename failed: that `.partial` is a whole backup; rename it by removing `.partial` (#51).
+
+### During voting: disable `ack_backup` (ADR 0004 §2)
+
+`ack_backup` can read every table, the cast box included, so its login is disabled from the moment voting opens until every election of that sitting is shuffled. Neon's restore history covers recovery meanwhile; voting lasts a few hours (E2). On **production** for the pilot and official elections, and on **staging** for the rehearsal (D37). The technical lead runs these as the database owner (the environment's owner string as `DATABASE_URL`), with the observer (a committee member) watching, and the observer records the times.
+
+1. **Before voting opens**, after the last nightly backup, disable the login:
+
+   ```bash
+   psql "$DATABASE_URL" -c 'ALTER ROLE ack_backup NOLOGIN'
+   ```
+
+2. Check it took: this must say `f` (false).
+
+   ```bash
+   psql "$DATABASE_URL" -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'ack_backup'"
+   ```
+
+   Don't run **Nightly backup** by hand while it is disabled; a scheduled run inside the window fails with a login error, which is expected (GitHub emails the failure).
+3. **After every election of the sitting is closed, and so shuffled**, check the cast box is empty (the shuffle truncates it when the last election's ballots leave): this must say `0`.
+
+   ```bash
+   psql "$DATABASE_URL" -tAc 'SELECT count(*) FROM ballot_cast'
+   ```
+
+   If it isn't, an election is still open or wasn't shuffled: close it on the staff portal first. Leave the login disabled until it is `0`.
+4. **Re-enable the login:**
+
+   ```bash
+   psql "$DATABASE_URL" -c 'ALTER ROLE ack_backup LOGIN'
+   ```
+
+   Check step 2's query now says `t`. Then run **Actions → Nightly backup → Run workflow** by hand: it is the fresh recovery point ADR 0004 §4's history step starts from.
+
+The password isn't changed by any of this, so `BACKUP_DATABASE_URL` stays as it is.
 
 ### One-time setup
 
@@ -132,7 +167,7 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
 
 ## Drift check
 
-`drift.yml` runs every Monday. It builds a database from the committed migrations, then compares staging and production with it using `pnpm db:drift`. The comparison covers tables, columns, CHECK and exclusion constraints, indexes, functions, triggers, table, column and function grants, policies, enums and applied migrations. It reads definitions only, never member data.
+`drift.yml` runs every Monday. It builds a database from the committed migrations, then compares staging and production with it using `pnpm db:drift`. The comparison covers tables, columns, CHECK and exclusion constraints, indexes, functions, triggers, table, column and function grants, policies, enums and applied migrations in the `public` schema, and, database-wide, the list of schemas, rewrite rules, publications and event triggers (ADR 0004 §6: ways to copy or watch ballots, #36). It reads definitions only, never member data.
 
 A failure means a live database was changed outside the migrations, or a migration wasn't applied. GitHub emails the failure to the person who last changed the workflow's schedule. Fix it with a migration, never by hand.
 

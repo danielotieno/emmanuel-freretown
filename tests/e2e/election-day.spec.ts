@@ -10,9 +10,11 @@ import {
   signIn,
 } from "./staff-helpers";
 
-// Election day on the staff portal (#35, D38, D72): an Election Committee Member checks members
-// in at a pilot, and after voting closes one enters the paper totals and another confirms them.
-// A Super Administrator can't open any of it. Synthetic staff, members and election only, set
+// Election day on the staff portal (#35, #36, D38, D72): an Election Committee Member checks
+// members in at a pilot, and after voting closes one enters the paper totals and another confirms
+// them. Then the pilot is tallied and declared from paper alone, and only after that are its
+// online ballots exported, their totals entered and confirmed, and compared with paper. A Super
+// Administrator can't open any of election day. Synthetic staff, members and election only, set
 // up and removed with the owner's credentials (the screens for setting one up have their own
 // journey, elections.spec.ts).
 //
@@ -121,6 +123,9 @@ test.afterAll(async () => {
   if (elections.length === 0) return;
   await asOwner(async (client) => {
     for (const table of [
+      "online_tally",
+      "election_turnout",
+      "ballot",
       "paper_tally",
       "pilot_paper_checkin",
       "voter_participation",
@@ -253,5 +258,132 @@ test("a committee member checks members in; two enter and confirm the paper tota
     const response = await admin.page.goto(`${ADMIN}/election-day${path}`);
     expect(response?.status()).toBe(404);
   }
+  await admin.context.close();
+});
+
+/**
+ * The pilot from `pilotWithVotingOpen`, closed: one online ballot shuffled, and the Chairperson's
+ * paper totals entered and confirmed by two synthetic committee members (5 for the first
+ * candidate, 3 for the second).
+ */
+async function pilotClosedWithPaperTotals() {
+  const day = await pilotWithVotingOpen();
+  await asOwner(async (client) => {
+    await client.query("BEGIN");
+    await client.query("SELECT public.cast_ballot($1::uuid, $2)", [
+      day.electionId,
+      Buffer.from("an e2e ballot no key opens"),
+    ]);
+    await client.query(`UPDATE election SET status = 'VOTING_CLOSED' WHERE id = $1`, [
+      day.electionId,
+    ]);
+    await client.query("SELECT public.shuffle_ballots($1::uuid, 'e2e')", [day.electionId]);
+    const { rows } = await client.query<{ id: string; member_id: string; position_id: string }>(
+      "SELECT id, member_id, position_id FROM candidate WHERE election_id = $1",
+      [day.electionId],
+    );
+    const positionId = rows[0]!.position_id;
+    for (const c of rows) {
+      await client.query(
+        `INSERT INTO paper_tally (election_id, position_id, line, candidate_id, votes, entered_by_user_id)
+         VALUES ($1, $2, 'CANDIDATE', $3, $4, 'e2e-a')`,
+        [day.electionId, positionId, c.id, c.member_id === day.first.id ? 5 : 3],
+      );
+    }
+    for (const line of ["ABSTAIN", "SPOILT"]) {
+      await client.query(
+        `INSERT INTO paper_tally (election_id, position_id, line, votes, entered_by_user_id)
+         VALUES ($1, $2, $3, 0, 'e2e-a')`,
+        [day.electionId, positionId, line],
+      );
+    }
+    await client.query(
+      `UPDATE paper_tally SET confirmed_by_user_id = 'e2e-b' WHERE election_id = $1`,
+      [day.electionId],
+    );
+    await client.query("COMMIT");
+  });
+  return day;
+}
+
+test("a pilot is tallied and declared from paper, then its online totals are compared", async ({
+  page,
+  browser,
+}) => {
+  const day = await pilotClosedWithPaperTotals();
+  await signIn(page, ["ELECTION_COMMITTEE_MEMBER"], "Committee One");
+
+  // Sealed: the online page counts the ballot against participation, but offers no export.
+  await page.goto(`${ADMIN}/election-day/${day.electionId}/online`);
+  await expect(
+    page.getByRole("heading", { level: 1, name: `Online ballots: ${day.title}` }),
+  ).toBeVisible();
+  await expect(page.getByText(/They match\./)).toBeVisible();
+  await expect(page.getByText(/Sealed until the paper result is declared/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download the ballot export" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Online totals" })).toHaveCount(0);
+  await expectNoAxeViolations(page);
+
+  // The election's page: ready to tally, then the result from paper, then declared.
+  await page.goto(`${ADMIN}/elections/${day.electionId}`);
+  await expect(
+    page.getByText("Paper totals confirmed for 1 of 1 contested positions"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Tally the results" }).click();
+  await expect(
+    page.getByText("Tallied. Check each position's result, then declare the results."),
+  ).toBeVisible();
+  await expect(page.getByText(`${day.first.name}, elected`)).toBeVisible();
+  await expectNoAxeViolations(page);
+  await page.getByLabel(/I have checked the results below/).check();
+  await page.getByRole("button", { name: "Declare the results" }).click();
+  await expect(page.getByText(/The results are declared\./)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Results", exact: true })).toBeVisible();
+  await expect(page.getByText(/· Elected$/)).toBeVisible();
+
+  // Unsealed: the export downloads, as a file named by the election only.
+  await page.goto(`${ADMIN}/election-day/${day.electionId}/online`);
+  await page.waitForLoadState("networkidle");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download the ballot export" }).click();
+  expect((await download).suggestedFilename()).toBe(`ballot-export-${day.electionId}.json`);
+
+  // One committee member enters the online totals, another confirms them.
+  await page.getByLabel(day.first.name).fill("0");
+  await page.getByLabel(day.second.name).fill("1");
+  await page.getByLabel("Abstentions").fill("0");
+  await expect(page.getByLabel("Spoilt ballots")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save totals for Chairperson" }).click();
+  await expect(
+    page.getByText("Entered by you. Another committee member must confirm these totals."),
+  ).toBeVisible();
+  await expectNoAxeViolations(page);
+
+  const second = await signedIn(browser, ["ELECTION_COMMITTEE_MEMBER"], "Committee Two");
+  await second.page.goto(`${ADMIN}/election-day/${day.electionId}/online`);
+  await second.page.waitForLoadState("networkidle");
+  await second.page.getByRole("button", { name: "Confirm these totals for Chairperson" }).click();
+  await expect(
+    second.page.getByText("Confirmed by a second committee member. Final."),
+  ).toBeVisible();
+
+  // The comparison: online put the second candidate first, paper elected the first.
+  await expect(
+    second.page.getByRole("heading", { name: "Online compared with paper" }),
+  ).toBeVisible();
+  await expect(second.page.getByText("Don't agree")).toBeVisible();
+  await expectNoAxeViolations(second.page);
+
+  // The key's destruction is recorded once.
+  await second.page.getByLabel(/The keyholders have destroyed the key file/).check();
+  await second.page.getByRole("button", { name: "Record that the key is destroyed" }).click();
+  await expect(second.page.getByText("Recorded: the keyholders destroyed the key.")).toBeVisible();
+  await expect(second.page.getByText(/Destroyed, as recorded/)).toBeVisible();
+  await second.context.close();
+
+  // A Super Administrator sees the paper result but never the online page (ADR 0004 §5).
+  const admin = await signedIn(browser, ["SUPER_ADMIN"], "Super Admin");
+  const response = await admin.page.goto(`${ADMIN}/election-day/${day.electionId}/online`);
+  expect(response?.status()).toBe(404);
   await admin.context.close();
 });
