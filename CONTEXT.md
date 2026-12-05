@@ -44,7 +44,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Staff user** | A login account for admin work. May link to a member record, but is a different thing |
 | **Registration Officer** | Captures assisted registrations; cannot approve |
 | **Membership Administrator** | Reviews and approves registrations; edits member records. There may be several (D73). Cannot approve a registration they captured: another Membership Administrator or a Super Administrator does (BR-10) |
-| **Super Administrator** | Manages staff accounts and roles. Not the Secretary or a Warden |
+| **Super Administrator** | Manages staff accounts and roles. Not the Secretary or a Warden. Never also an Election Committee Member (D76) |
 | **Election Committee Member** | Release 2. Prints department and HBC lists for the leader or chairperson to sign, and enters roster confirmations and list checks (D62). On election day, checks members in and enters or confirms paper totals (D72). Never a candidate in any election: the role is granted with the person's member record, or a note that they have none, so the system can refuse their candidacy. Handles the election's public key and ballots; a Super Administrator does not (ADR 0004 §5). HBC chairpersons, department leaders, Patrons and Matrons have no account |
 | **Chairperson for all HBCs** | One person over every HBC. Checks and signs an HBC's list when that HBC's own chairperson is standing (D62). No account |
 | **Patron / Matron** | A department's Patron or Matron. Signs the department's list when its leader is standing (D62). No account |

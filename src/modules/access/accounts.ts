@@ -54,7 +54,9 @@ export type StaffChangeRefusal =
   /** Election Committee Member is granted only with a member link (D62). */
   | "needs_member_link"
   /** The member has a live candidacy, and a committee member can't be a candidate (D62). */
-  | "candidate";
+  | "candidate"
+  /** Super Administrator and Election Committee Member are never held together (D76). */
+  | "role_conflict";
 
 export type StaffChangeResult = { ok: true } | { ok: false; reason: StaffChangeRefusal };
 
@@ -312,6 +314,10 @@ export async function grantRole(
   } catch (error) {
     // role_assignment_active_uq: one active grant per user, role and scope.
     if (isUniqueViolation(error)) return { ok: false, reason: "unchanged" };
+    // role_assignment_guard (D76): Super Administrator to an Election Committee Member.
+    if (error instanceof SafeDatabaseError && error.sqlState === "EL015") {
+      return { ok: false, reason: "role_conflict" };
+    }
     throw error;
   }
 }
@@ -320,7 +326,8 @@ export async function grantRole(
  * Grants Election Committee Member (D62), naming the person's member record (`memberId`) or
  * recording that they have none (`memberId: null`). The database then refuses a candidacy for
  * that member while the grant is active, and refuses the grant to a member with a nominated,
- * accepted or tied candidacy (`candidate`). Refused as unchanged if they hold the role already.
+ * accepted or tied candidacy (`candidate`), and to a Super Administrator (`role_conflict`, D76).
+ * Refused as unchanged if they hold the role already.
  */
 export async function grantElectionCommitteeMember(
   db: DbOrTx,
@@ -359,6 +366,10 @@ export async function grantElectionCommitteeMember(
     // role_assignment_guard (D62), or a member id that doesn't exist.
     if (error instanceof SafeDatabaseError && error.sqlState === "EL002") {
       return { ok: false, reason: "candidate" };
+    }
+    // role_assignment_guard (D76): the person is a Super Administrator.
+    if (error instanceof SafeDatabaseError && error.sqlState === "EL015") {
+      return { ok: false, reason: "role_conflict" };
     }
     if (error instanceof SafeDatabaseError && error.sqlState === "23503") {
       return { ok: false, reason: "not_found" };
