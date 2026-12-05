@@ -87,7 +87,6 @@ export {
   readPublicKey,
   removalDueAt,
   type ElectionScope,
-  type RemovalPlan,
   type ElectionStatus,
   type ElectionWork,
 } from "./rules";

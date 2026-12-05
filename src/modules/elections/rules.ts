@@ -228,9 +228,9 @@ export async function fingerprintOf(key: Uint8Array): Promise<Uint8Array> {
 // ---------------------------------------------------------------- removal (D51–D53, #121)
 
 /** D51, D52: who voted, the electorate, per-candidate counts and ballots go after a week. */
-export const RECORDS_KEPT_DAYS = 7;
+const RECORDS_KEPT_DAYS = 7;
 /** D52: nominations, and unsuccessful candidates, go after two weeks. */
-export const NOMINATIONS_KEPT_DAYS = 14;
+const NOMINATIONS_KEPT_DAYS = 14;
 const DAY_MS = 86_400_000;
 
 /** A declared election, as the removal needs to see it (database-design.md §7.10). */
