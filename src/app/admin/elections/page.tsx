@@ -117,7 +117,8 @@ function Group(props: {
                 <span className="min-w-0">
                   {e.title}
                   <span className="block text-small text-ink-muted">
-                    {scopeName(e, props.units)} · {STATUS_NAMES[e.status]}
+                    {scopeName(e, props.units)}
+                    {e.kind === "RERUN" ? " · Re-run" : ""} · {STATUS_NAMES[e.status]}
                   </span>
                 </span>
                 <span className="row-open">

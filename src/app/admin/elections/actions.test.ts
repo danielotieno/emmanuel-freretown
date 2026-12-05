@@ -9,7 +9,7 @@ describe("elections server actions (CLAUDE.md rules 1 and 2, #204)", () => {
   const source = readFileSync(new URL("./actions.ts", import.meta.url), "utf8");
   const exported = [...source.matchAll(/^export async function (\w+)\([^)]*\)[^{]*\{\n\s*(.*)/gm)];
 
-  it("exports the eleven actions, and no other function the check could miss", () => {
+  it("exports the twelve actions, and no other function the check could miss", () => {
     expect(exported.map((a) => a[1])).toEqual([
       "createRoundAction",
       "createElectionAction",
@@ -18,12 +18,13 @@ describe("elections server actions (CLAUDE.md rules 1 and 2, #204)", () => {
       "acceptAction",
       "withdrawAction",
       "complaintAction",
+      "rerunAction",
       "findMembersAction",
       "nominateAction",
       "setKeyAction",
       "confirmKeyAction",
     ]);
-    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(11);
+    expect(source.match(/^export (async function|const|function)/gm)).toHaveLength(12);
   });
 
   it("checks for an Election Committee Member or Super Administrator first in each", () => {

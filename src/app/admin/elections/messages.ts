@@ -43,6 +43,8 @@ export const DONE_MESSAGES: Record<string, string> = {
   round: "Round created. Elections can now be added to it.",
   complaint_open:
     "Recorded: a complaint is open. Nothing more about this election is removed until it is settled.",
+  rerun:
+    "Re-run created, with its nominations open and the tied candidates entered. A candidate may still withdraw. Set the voting window, from tomorrow on, then close nominations.",
   complaint_settled:
     "Recorded: the complaint is settled. What has fallen due is removed at the next daily run.",
 };
@@ -71,6 +73,9 @@ export const REFUSAL_MESSAGES: Partial<Record<ElectionRefusal, string>> = {
   totals_pending:
     "Every contested position's totals must be entered and confirmed before the election is tallied.",
   already_recorded: "A complaint about this election is already open.",
+  rerun_same_day:
+    "A re-run's voting can't open on the day it was created: set it to open from tomorrow, so the committee has time to make its key.",
+  rerun_exists: "This tie already has its re-run. Open it from the position.",
 };
 
 /** Who signed a list check (D58, D62). */

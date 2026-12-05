@@ -19,7 +19,13 @@ import {
 import { unitNames } from "@/modules/organisation";
 import { messageFor } from "../../_components/message-for";
 import { StaffShell } from "../../_components/staff-shell";
-import { acceptAction, advanceAction, complaintAction, withdrawAction } from "../actions";
+import {
+  acceptAction,
+  advanceAction,
+  complaintAction,
+  rerunAction,
+  withdrawAction,
+} from "../actions";
 import { electionsStaff } from "../actor";
 import {
   CANDIDATE_STATUS_NAMES,
@@ -96,6 +102,10 @@ const NEXT: Partial<Record<ElectionStatus, NextStep>> = {
   },
 };
 
+/** Closing a re-run's nominations: its voters are already fixed, at the original (D77). */
+const RERUN_CLOSE =
+  "Each tied candidate must still be standing or have withdrawn. Closing fixes the candidates; the voters are the original election's list. Nominations can't be opened again.";
+
 /**
  * One election (#204): where it stands, the next step, its nominations, its details and its
  * public key. Election Committee Members and Super Administrators; the key's forms are the
@@ -129,7 +139,11 @@ export default async function ElectionPage({
       : messageFor(REFUSAL_MESSAGES as Record<ElectionRefusal, string>, search.refused);
   const step = Math.min(STEPS.indexOf(e.status), STEPS.length - 1);
   const reached = step === -1 ? STEPS.length : step + 1;
-  const next = NEXT[e.status];
+  const rerun = e.kind === "RERUN";
+  const next =
+    rerun && e.status === "NOMINATIONS_OPEN"
+      ? { ...NEXT.NOMINATIONS_OPEN!, about: RERUN_CLOSE }
+      : NEXT[e.status];
   const nominating = e.status === "NOMINATIONS_OPEN";
   const committee = mayDo(staff.grants, "keysAndBallots");
   const safeguards =
@@ -150,6 +164,15 @@ export default async function ElectionPage({
         {scopeName(e, units)}
         {e.isPilot ? " · Pilot: paper is official" : ""}
       </p>
+      {e.rerunOf && (
+        <p className="mt-2">
+          Re-run for {e.rerunOf.position} in{" "}
+          <Link href={`/elections/${e.rerunOf.electionId}`} prefetch={false}>
+            {e.rerunOf.title}
+          </Link>
+          , between the candidates who tied. Its voters are that election&apos;s list.
+        </p>
+      )}
 
       <div className="mt-6">
         <div aria-hidden="true" className="flex gap-1.5">
@@ -262,7 +285,7 @@ export default async function ElectionPage({
         ) : (
           <p className="mt-1 text-ink-muted">
             {results?.resultsDeclaredAt
-              ? `Declared ${formatTime(results.resultsDeclaredAt)}. Complaints may be raised for 5 days from then.`
+              ? `Declared ${formatTime(results.resultsDeclaredAt)}. ${complaintWindow(results.resultsDeclaredAt, results.removal?.finalResultAt ?? null)}`
               : "Declared."}
             {e.isPilot && e.onlineVoting && (
               <>
@@ -286,6 +309,7 @@ export default async function ElectionPage({
 
       {results?.results && (
         <Results
+          election={e}
           results={results.results}
           declared={e.status === "RESULTS_DECLARED"}
           paperOnly={e.isPilot || !e.onlineVoting}
@@ -295,13 +319,7 @@ export default async function ElectionPage({
         />
       )}
 
-      {results?.removal && results.resultsDeclaredAt && (
-        <Removal
-          electionId={e.id}
-          declaredAt={results.resultsDeclaredAt}
-          removal={results.removal}
-        />
-      )}
+      {results?.removal && <Removal electionId={e.id} removal={results.removal} rerun={rerun} />}
 
       {safeguards && (
         <section aria-labelledby="safeguards-heading" className="mt-12">
@@ -347,9 +365,11 @@ export default async function ElectionPage({
             Voters
           </h2>
           <p className="mt-1 text-ink-muted">
-            {e.electorate.frozen
-              ? "The list is fixed."
-              : "As it would be if nominations closed now. It is fixed when they close."}
+            {rerun
+              ? "The original election's list, as fixed when its nominations closed, checked by its list check. The integrity report covers the changes since then."
+              : e.electorate.frozen
+                ? "The list is fixed."
+                : "As it would be if nominations closed now. It is fixed when they close."}
           </p>
           <dl className="in-card mt-4 grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-paper">
             {[
@@ -371,11 +391,13 @@ export default async function ElectionPage({
           Positions and nominations
         </h2>
         <p className="mt-1 text-ink-muted">
-          {e.status === "DRAFT"
-            ? "Set by who votes. Nominations are entered once they open."
-            : nominating
-              ? "Enter each nomination, then record whether the nominee accepted."
-              : "A position with one accepted candidate is filled unopposed; with none, it stays vacant."}
+          {rerun && nominating
+            ? "Only the candidates who tied stand, and no one else can be nominated. A candidate may withdraw before nominations close; if one is left, they are elected unopposed. Either way, take the re-run through voting to its declaration, which is the final result; with one candidate or none, turn online voting off in its details, so it needs no key."
+            : e.status === "DRAFT"
+              ? "Set by who votes. Nominations are entered once they open."
+              : nominating
+                ? "Enter each nomination, then record whether the nominee accepted."
+                : "A position with one accepted candidate is filled unopposed; with none, it stays vacant."}
         </p>
         <div className="in-card mt-4 divide-y divide-line rounded-2xl border border-line bg-paper">
           {e.positions.map((position) => (
@@ -461,7 +483,7 @@ function Position(props: {
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h3 className="text-xl">{position.title}</h3>
-        {nominating && (
+        {nominating && election.kind === "REGULAR" && (
           <Link
             href={`/elections/${election.id}/nominate?position=${position.id}`}
             prefetch={false}
@@ -507,7 +529,41 @@ function Position(props: {
           })}
         </ul>
       )}
+      <Rerun election={election} position={position} />
     </div>
+  );
+}
+
+/**
+ * A tie for first place at a declared official election (E3, D77): the link to its re-run, or the
+ * button that creates it. The elections module checks the status, the tie and the role again.
+ */
+function Rerun(props: { election: ElectionDetail; position: ElectionDetail["positions"][number] }) {
+  const { election, position } = props;
+  if (position.rerun) {
+    return (
+      <p className="mt-2 text-small">
+        <Link href={`/elections/${position.rerun.electionId}`} prefetch={false}>
+          {position.rerun.title}
+        </Link>
+        <span className="text-ink-muted"> · {STATUS_NAMES[position.rerun.status]}</span>
+      </p>
+    );
+  }
+  const tied = position.candidates.filter((c) => c.status === "TIED").length;
+  if (election.status !== "RESULTS_DECLARED" || election.isPilot || tied < 2) return null;
+  return (
+    <form action={rerunAction} className="mt-3 space-y-3">
+      <p className="text-small text-ink-muted">
+        A re-run between the {tied} tied candidates decides this position. It starts with its
+        nominations open and only them standing, for the same voters.
+      </p>
+      <input type="hidden" name="electionId" value={election.id} />
+      <input type="hidden" name="positionId" value={position.id} />
+      <button type="submit" className="btn-secondary w-full sm:w-auto">
+        Create the re-run<span className="sr-only"> for {position.title}</span>
+      </button>
+    </form>
   );
 }
 
@@ -531,6 +587,7 @@ function CandidateButton(props: {
 
 /** Each position's result, from the tally on (#36, database-design.md §7.9). */
 function Results(props: {
+  election: ElectionDetail;
   results: PositionResult[];
   declared: boolean;
   /** A pilot, or check-in only: the votes are paper alone. */
@@ -540,7 +597,7 @@ function Results(props: {
   /** A week after the declaration: who was elected and the totals only (D52). */
   countsRemoved: boolean;
 }) {
-  const { results, declared, paperOnly, isPilot, turnout, countsRemoved } = props;
+  const { election, results, declared, paperOnly, isPilot, turnout, countsRemoved } = props;
   return (
     <section aria-labelledby="results-heading" className="mt-12">
       <h2 id="results-heading" className="text-subtitle">
@@ -572,7 +629,13 @@ function Results(props: {
         {results.map((r) => (
           <div key={r.positionId} className="px-5 py-4">
             <h3 className="text-xl">{r.title}</h3>
-            <p className="text-small text-brand">{outcomeText(r, isPilot)}</p>
+            <p className="text-small text-brand">
+              {outcomeText(
+                r,
+                isPilot,
+                election.positions.find((p) => p.id === r.positionId),
+              )}
+            </p>
             {r.outcome.kind !== "vacant" && r.outcome.kind !== "unopposed" && (
               <table className="mt-2 w-full text-left">
                 <caption className="sr-only">Votes for {r.title}</caption>
@@ -649,15 +712,18 @@ function Results(props: {
  */
 function Removal(props: {
   electionId: string;
-  declaredAt: Date;
   removal: NonNullable<ElectionResults["removal"]>;
+  /** A re-run: it and the election it decides are removed together (D77). */
+  rerun: boolean;
 }) {
-  const { electionId, declaredAt, removal } = props;
-  const { plan, complaint } = removal;
+  const { electionId, removal, rerun } = props;
+  const { plan, complaint, finalResultAt } = removal;
   const when = (done: Date | null, step: "records" | "nominations") =>
     done
       ? `Removed ${formatTime(done)}.`
-      : `Removed after ${formatTime(removalDueAt(declaredAt, step))}, at the next daily run.`;
+      : finalResultAt
+        ? `Removed after ${formatTime(removalDueAt(finalResultAt, step))}, at the next daily run.`
+        : "Not until the re-run's result is declared.";
   return (
     <section aria-labelledby="removal-heading" className="mt-12">
       <h2 id="removal-heading" className="text-subtitle">
@@ -665,8 +731,10 @@ function Removal(props: {
       </h2>
       <p className="mt-1 text-ink-muted">
         Removed automatically, as the privacy notice says. A complaint or appeal about the result
-        must be raised within 5 days of the declaration; while one is recorded here as open, nothing
-        more about this election is removed.
+        must be raised within 5 days of the final result; while one is recorded here as open,
+        nothing more about this election is removed.
+        {rerun &&
+          " This re-run and the election it decides are removed together, counted from the final result, and a complaint about either holds both."}
         {removal.recordsRemovedAt &&
           !removal.nominationsRemovedAt &&
           " The votes and who voted are already removed: a complaint recorded now keeps the nominations until it is settled."}
@@ -687,6 +755,20 @@ function Removal(props: {
         <p className="mt-3 text-ink-muted">
           A position is tied, so nothing is removed until the re-run&apos;s result, which is the
           final one.
+        </p>
+      )}
+      {removal.heldBy && (
+        <p className="mt-4 flex gap-2">
+          <AlertIcon className="mt-1" />
+          <span>
+            A complaint is open about{" "}
+            <Link href={`/elections/${removal.heldBy.electionId}`} prefetch={false}>
+              {removal.heldBy.title}
+            </Link>
+            , {rerun ? "which this re-run belongs to" : "a re-run of this election"}. An election
+            and its re-runs are removed together, so nothing more about either is removed until that
+            complaint is settled, on its page.
+          </span>
         </p>
       )}
       {complaint ? (
@@ -731,7 +813,25 @@ function Removal(props: {
   );
 }
 
-function outcomeText(r: PositionResult, isPilot: boolean): string {
+/**
+ * When the 5 days for complaints run (D53): from the final result, which is the last re-run's
+ * where a tie needed one (D77).
+ */
+function complaintWindow(declaredAt: Date, finalResultAt: Date | null): string {
+  if (finalResultAt === null) {
+    return "A tie waits for its re-run: complaints may be raised for 5 days from the re-run's result.";
+  }
+  if (finalResultAt.getTime() !== declaredAt.getTime()) {
+    return `The final result was declared ${formatTime(finalResultAt)}, at the re-run; complaints may be raised for 5 days from then.`;
+  }
+  return "Complaints may be raised for 5 days from then.";
+}
+
+function outcomeText(
+  r: PositionResult,
+  isPilot: boolean,
+  position: ElectionDetail["positions"][number] | undefined,
+): string {
   const name = (id: string) =>
     r.candidates.find((c) => c.candidateId === id)?.name ?? "Name removed";
   switch (r.outcome.kind) {
@@ -744,6 +844,23 @@ function outcomeText(r: PositionResult, isPilot: boolean): string {
     case "tied":
       return isPilot
         ? `Tied: ${r.outcome.tied.map(name).join(", ")}. Settled on paper, by the paper rules`
-        : `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
+        : `Tied: ${r.outcome.tied.map(name).join(", ")}. ${rerunOutcome(position, name)}`;
   }
+}
+
+/**
+ * What became of an official election's tie (D77): waiting for its re-run, or decided by it. The
+ * re-run carries its outcome back to the tied candidates here, so their statuses tell.
+ */
+function rerunOutcome(
+  position: ElectionDetail["positions"][number] | undefined,
+  name: (id: string) => string,
+): string {
+  if (!position || position.candidates.some((c) => c.status === "TIED")) {
+    return "A re-run between them decides";
+  }
+  const elected = position.candidates.find((c) => c.status === "ELECTED");
+  return elected
+    ? `${name(elected.id)}, elected at the re-run`
+    : "No one was elected at the re-run: the position stays vacant";
 }

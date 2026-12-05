@@ -247,7 +247,7 @@ export async function recordKeyDestroyed(
 export interface ElectionResults {
   status: ElectionStatus;
   isPilot: boolean;
-  /** The final result's date (D51–D53): at a pilot, the paper result's. */
+  /** When this election's results were declared: at a pilot, the paper result's. */
   resultsDeclaredAt: Date | null;
   /** Before the tally: how many contested positions have confirmed totals. */
   progress: { contested: number; paperConfirmed: number; onlineConfirmed: number | null };
@@ -262,10 +262,21 @@ export interface ElectionResults {
   } | null;
   /** Once declared: the removal after the result, and any open complaint (D51–D53, §7.10). */
   removal: {
+    /**
+     * The final result D51–D53 count from: the latest declaration of the election and its
+     * re-runs (D77). Null while a re-run is awaited: the 5-day complaint window and the removals
+     * haven't started.
+     */
+    finalResultAt: Date | null;
     recordsRemovedAt: Date | null;
     nominationsRemovedAt: Date | null;
     /** The open complaint, which holds the removal until it is settled (D74). */
     complaint: { id: string; openedAt: Date } | null;
+    /**
+     * Another election of the family, its original or a re-run, with a complaint open: that
+     * holds this one's removal too (D77). Null when none.
+     */
+    heldBy: { electionId: string; title: string } | null;
     /** What the daily removal does with the election now. */
     plan: RemovalPlan;
   } | null;
@@ -308,7 +319,7 @@ export async function getResults(
     status: row.status,
     isPilot: row.isPilot,
     resultsDeclaredAt: row.resultsDeclaredAt,
-    removal: row.resultsDeclaredAt ? await removalOf(db, row, row.resultsDeclaredAt) : null,
+    removal: row.resultsDeclaredAt ? await removalOf(db, row) : null,
     progress: {
       contested: positions.length,
       paperConfirmed: positions.filter((p) => isConfirmed(p.paper)).length,
@@ -319,11 +330,10 @@ export async function getResults(
   };
 }
 
-/** A declared election's removal: when, what is done, and the open complaint (§7.10). */
+/** A declared election's removal: when, what is done, and the open complaint (§7.10, §7.13). */
 async function removalOf(
   db: DbOrTx,
   row: typeof election.$inferSelect,
-  resultsDeclaredAt: Date,
 ): Promise<NonNullable<ElectionResults["removal"]>> {
   const [complaint] = await safeQuery(() =>
     db
@@ -331,26 +341,47 @@ async function removalOf(
       .from(electionComplaint)
       .where(and(eq(electionComplaint.electionId, row.id), isNull(electionComplaint.settledAt))),
   );
-  // The database's clock, as the removal functions use (§7.10), not the Worker's.
+  // The family's final result and the database's clock, as the removal functions read them
+  // (§7.10, §7.13), not the Worker's.
   const { rows } = await safeQuery(() =>
-    db.execute<{ tied: boolean; now_ms: number }>(sql`
-      SELECT EXISTS (SELECT 1 FROM candidate c
-                      WHERE c.election_id = ${row.id} AND c.status = 'TIED') AS tied,
-             (extract(epoch FROM now()) * 1000)::float8 AS now_ms`),
+    db.execute<{
+      final_ms: number | null;
+      settled: boolean;
+      complaint_open: boolean;
+      now_ms: number;
+    }>(sql`
+      SELECT (extract(epoch FROM f.final_at) * 1000)::float8 AS final_ms,
+             coalesce(f.settled, false) AS settled,
+             coalesce(f.complaint_open, false) AS complaint_open,
+             (extract(epoch FROM now()) * 1000)::float8 AS now_ms
+        FROM public.election_final_result(${row.id}::uuid) f`),
   );
-  const { tied, now_ms } = rows[0]!;
+  const { final_ms, settled, complaint_open, now_ms } = rows[0]!;
+  const { rows: held } = complaint_open
+    ? await safeQuery(() =>
+        db.execute<{ id: string; title: string }>(sql`
+          SELECT e.id, e.title FROM public.election_complaint c
+            JOIN public.election e ON e.id = c.election_id
+           WHERE c.settled_at IS NULL AND c.election_id <> ${row.id}::uuid
+             AND c.election_id IN (SELECT public.election_family(${row.id}::uuid))
+           ORDER BY c.opened_at LIMIT 1`),
+      )
+    : { rows: [] };
+  const finalResultAt = settled && final_ms !== null ? new Date(Number(final_ms)) : null;
   return {
+    finalResultAt,
     recordsRemovedAt: row.recordsRemovedAt,
     nominationsRemovedAt: row.nominationsRemovedAt,
     complaint: complaint ?? null,
+    heldBy: held[0] ? { electionId: held[0].id, title: held[0].title } : null,
     plan: removalPlan(
       {
-        resultsDeclaredAt,
+        finalResultAt: finalResultAt ?? row.resultsDeclaredAt!,
         recordsRemovedAt: row.recordsRemovedAt,
         nominationsRemovedAt: row.nominationsRemovedAt,
-        complaintOpen: Boolean(complaint),
-        tied,
-        isPilot: row.isPilot,
+        // A complaint about a re-run of it holds it too (D77).
+        complaintOpen: complaint_open,
+        awaitingRerun: !settled,
       },
       new Date(Number(now_ms)),
     ),

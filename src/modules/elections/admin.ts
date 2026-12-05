@@ -95,7 +95,11 @@ export type ElectionRefusal =
   /** The paper totals are confirmed, so final. */
   | "confirmed"
   /** Whoever entered the paper totals can't confirm them (D72). */
-  | "same_officer";
+  | "same_officer"
+  /** A re-run's voting can't open on the day it was created (ADR 0004 §1, D77, EL016). */
+  | "rerun_same_day"
+  /** This tied position already has its re-run: one re-run per tie (D77). */
+  | "rerun_exists";
 
 /** D56: the member already stands elsewhere in the round, and where. */
 export interface AlreadyStanding {
@@ -136,6 +140,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "cannot_vote";
     case "EL010":
       return "totals_pending";
+    case "EL016":
+      return "rerun_same_day";
     case "EL005":
     case "EL006":
       return "wrong_status";
@@ -369,7 +375,9 @@ export async function advanceElection(
     // its size goes in the audit entry, a count only.
     const electorate = to === "NOMINATIONS_CLOSED" ? await electorateSize(tx, current.id) : null;
     const outcomes =
-      to === "TALLIED" || to === "RESULTS_DECLARED" ? await settleOutcomes(tx, current, to) : null;
+      to === "TALLIED" || to === "RESULTS_DECLARED"
+        ? await settleOutcomes(tx, actor, current, to)
+        : null;
     await audit.write(tx, {
       actor: staff(actor),
       action: `election.${TRANSITIONS[to]}`,
@@ -402,6 +410,7 @@ export async function advanceElection(
  */
 async function settleOutcomes(
   tx: Transaction,
+  actor: ElectionActor,
   current: typeof election.$inferSelect,
   to: "TALLIED" | "RESULTS_DECLARED",
 ): Promise<audit.AuditValues> {
@@ -418,16 +427,23 @@ async function settleOutcomes(
       return o.kind !== "vacant" && o.elected === id ? "ELECTED" : "NOT_ELECTED";
     };
     for (const c of r.candidates) {
-      await safeQuery(() =>
+      const status = statusOf(c.candidateId);
+      const [updated] = await safeQuery(() =>
         tx
           .update(candidate)
-          .set({
-            status: statusOf(c.candidateId),
-            updatedAt: new Date(),
-            version: sql`${candidate.version} + 1`,
-          })
-          .where(eq(candidate.id, c.candidateId)),
+          .set({ status, updatedAt: new Date(), version: sql`${candidate.version} + 1` })
+          .where(eq(candidate.id, c.candidateId))
+          .returning({ memberId: candidate.memberId }),
       );
+      // A re-run's outcome settles the original's tied candidates (D77); a new tie leaves them
+      // tied, for the next re-run.
+      if (current.kind === "RERUN" && status !== "TIED" && updated) {
+        await settleByRerun(tx, actor, {
+          electionId: current.id,
+          memberId: updated.memberId,
+          status,
+        });
+      }
     }
   }
   const [turnout] = await safeQuery(() =>
@@ -442,6 +458,58 @@ async function settleOutcomes(
       .where(eq(electionTurnout.electionId, current.id)),
   );
   return { outcomes, turnout: turnout ? { ...turnout } : null };
+}
+
+/**
+ * Settles the original's tied candidate from a re-run's (D77, database-design.md §7.13): elected
+ * when the re-run elected the member, not elected when it didn't or they withdrew. Up the chain,
+ * when the re-run's own parent is a re-run that tied. `candidate_guard` allows each change only
+ * with that evidence; each is audited as `candidate.settle_by_rerun`.
+ */
+async function settleByRerun(
+  tx: Transaction,
+  actor: ElectionActor,
+  from: { electionId: string; memberId: string; status: "ELECTED" | "NOT_ELECTED" | "WITHDRAWN" },
+): Promise<void> {
+  let child = from;
+  for (;;) {
+    const [rerun] = await safeQuery(() =>
+      tx
+        .select({
+          kind: election.kind,
+          parentElectionId: election.parentElectionId,
+          rerunPositionId: election.rerunPositionId,
+        })
+        .from(election)
+        .where(eq(election.id, child.electionId)),
+    );
+    if (rerun?.kind !== "RERUN" || !rerun.parentElectionId || !rerun.rerunPositionId) return;
+    const status = child.status === "ELECTED" ? "ELECTED" : "NOT_ELECTED";
+    const [settled] = await safeQuery(() =>
+      tx
+        .update(candidate)
+        .set({ status, updatedAt: new Date(), version: sql`${candidate.version} + 1` })
+        .where(
+          and(
+            eq(candidate.positionId, rerun.rerunPositionId!),
+            eq(candidate.memberId, child.memberId),
+            eq(candidate.status, "TIED"),
+          ),
+        )
+        .returning({ id: candidate.id }),
+    );
+    if (!settled) return;
+    await audit.write(tx, {
+      actor: staff(actor),
+      action: "candidate.settle_by_rerun",
+      entityType: "candidate",
+      entityId: settled.id,
+      before: { status: "TIED" },
+      after: { status, rerunElectionId: child.electionId },
+      requestId: actor.requestId,
+    });
+    child = { electionId: rerun.parentElectionId, memberId: child.memberId, status };
+  }
 }
 
 // ---------------------------------------------------------------- the public key (ADR 0004 §1)
@@ -675,6 +743,14 @@ async function changeCandidacy(
       after: { status: to },
       requestId: actor.requestId,
     });
+    // A tied candidate who withdraws from the re-run is not elected in the original (D56, D77).
+    if (row.inRerun && to === "WITHDRAWN") {
+      await settleByRerun(tx, actor, {
+        electionId: row.electionId,
+        memberId: row.memberId,
+        status: to,
+      });
+    }
     return {};
   });
 }
@@ -772,6 +848,8 @@ export interface ElectionSummary {
   nominationsOpenedAt: Date | null;
   fingerprint: string | null;
   keyConfirmed: boolean;
+  /** A re-run decides one tied position of its parent (D77). */
+  kind: "REGULAR" | "RERUN";
   version: number;
 }
 
@@ -786,9 +864,13 @@ export interface ElectionDetail extends ElectionSummary {
    * the parish, which has none, and once D51's removal took it.
    */
   listCheckRecorded: boolean | null;
+  /** A re-run's: the election and position whose tie it decides (D77). */
+  rerunOf: { electionId: string; title: string; position: string } | null;
   positions: {
     id: string;
     title: string;
+    /** The re-run created for this position's tie, if any (D77). */
+    rerun: { electionId: string; title: string; status: ElectionStatus } | null;
     candidates: {
       id: string;
       memberId: string;
@@ -817,6 +899,7 @@ export function summary(row: typeof election.$inferSelect): ElectionSummary {
     nominationsOpenedAt: row.nominationsOpenedAt,
     fingerprint: row.publicKeyFingerprint ? formatFingerprint(row.publicKeyFingerprint) : null,
     keyConfirmed: row.keyConfirmedAt !== null,
+    kind: row.kind,
     version: row.version,
   };
 }
@@ -971,9 +1054,38 @@ export async function getElection(
       .where(eq(candidate.electionId, electionId))
       .orderBy(asc(candidate.createdAt)),
   );
+  const reruns = await safeQuery(() =>
+    db
+      .select({
+        electionId: election.id,
+        title: election.title,
+        status: election.status,
+        positionId: election.rerunPositionId,
+      })
+      .from(election)
+      .where(eq(election.parentElectionId, electionId)),
+  );
+  const [parent] =
+    row.parentElectionId && row.rerunPositionId
+      ? await safeQuery(() =>
+          db
+            .select({ electionId: election.id, title: election.title, position: position.title })
+            .from(election)
+            .innerJoin(position, eq(position.electionId, election.id))
+            .where(
+              and(eq(election.id, row.parentElectionId!), eq(position.id, row.rerunPositionId!)),
+            ),
+        )
+      : [];
+  const rerunFor = (positionId: string) => {
+    const r = reruns.find((x) => x.positionId === positionId);
+    return r ? { electionId: r.electionId, title: r.title, status: r.status } : null;
+  };
   const { electorate, eligibleCandidates } = await electorateFor(db, row);
   const listCheckRecorded =
-    (row.scopeType === "HBC" || row.scopeType === "DEPARTMENT") && !row.recordsRemovedAt
+    (row.scopeType === "HBC" || row.scopeType === "DEPARTMENT") &&
+    row.kind === "REGULAR" &&
+    !row.recordsRemovedAt
       ? (
           await safeQuery(() =>
             db
@@ -989,8 +1101,10 @@ export async function getElection(
       ...summary(row),
       electorate,
       listCheckRecorded,
+      rerunOf: parent ?? null,
       positions: positions.map((p) => ({
         ...p,
+        rerun: rerunFor(p.id),
         candidates: candidates
           .filter((c) => c.positionId === p.id)
           .map(({ positionId: _, ...c }) => ({

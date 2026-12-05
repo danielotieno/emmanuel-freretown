@@ -165,6 +165,21 @@ export function checkTitle(input: string): string | null {
   return length >= 2 && length <= 120 ? value : null;
 }
 
+/** A re-run's title (D77): the original's, then the position. At most 120 characters. */
+export function rerunTitle(parentTitle: string, positionTitle: string): string {
+  const suffix = `: ${positionTitle} re-run`;
+  const room = 120 - [...suffix].length;
+  const parent = [...parentTitle];
+  const head =
+    parent.length > room
+      ? `${parent
+          .slice(0, room - 1)
+          .join("")
+          .trimEnd()}…`
+      : parentTitle;
+  return `${head}${suffix}`;
+}
+
 /** ADR 0004 §1: a raw uncompressed P-256 point, 65 bytes starting 0x04. */
 export function isP256PublicKey(key: Uint8Array): boolean {
   return key.length === 65 && key[0] === 0x04;
@@ -239,20 +254,25 @@ const RECORDS_KEPT_DAYS = 7;
 const NOMINATIONS_KEPT_DAYS = 14;
 const DAY_MS = 86_400_000;
 
-/** A declared election, as the removal needs to see it (database-design.md §7.10). */
+/**
+ * A declared election, as the removal needs to see it (database-design.md §7.10, §7.13): with its
+ * family, the election and its re-runs, as `election_final_result` sees them.
+ */
 export interface RemovalState {
-  /** The final result's date (at a pilot, the paper result's). */
-  resultsDeclaredAt: Date;
+  /**
+   * The final result's date: the latest declaration in the family, the last re-run's (D51, D77);
+   * at a pilot, the paper result's.
+   */
+  finalResultAt: Date;
   recordsRemovedAt: Date | null;
   nominationsRemovedAt: Date | null;
-  /** A complaint about the result is open (D53, D74). */
+  /** A complaint about the result, or about a re-run's, is open (D53, D74, D77). */
   complaintOpen: boolean;
   /**
-   * A candidate is TIED. At an official election a re-run decides, and its result is the final
-   * one (D51, #228). At a pilot the paper rules settled it, so the declared result is final.
+   * An official election's tie isn't decided yet: a re-run is due, under way, or tied again
+   * (D51, D77). A pilot's tie never waits: the paper rules settled it (D75).
    */
-  tied: boolean;
-  isPilot: boolean;
+  awaitingRerun: boolean;
 }
 
 export type RemovalStep = "records" | "nominations";
@@ -262,42 +282,41 @@ export type RemovalPlan =
   | { kind: "due"; steps: RemovalStep[] }
   /** Due, but a complaint holds it until it is settled (D53). */
   | { kind: "held"; steps: RemovalStep[] }
-  /** An official election's tie waits for the re-run's result: nothing is due from this one (D51). */
+  /** An official election's tie waits for its re-run's result: nothing is due yet (D51, D77). */
   | { kind: "awaiting_rerun" }
   /** Nothing is due yet; the next removal falls due at `next`. */
   | { kind: "not_yet"; next: Date }
   /** Both removals are done. */
   | { kind: "done" };
 
-/** When a removal falls due: strictly more than `days` after the declaration, as the SQL has it. */
-export function removalDueAt(resultsDeclaredAt: Date, step: RemovalStep): Date {
+/** When a removal falls due: strictly more than `days` after the final result, as the SQL has it. */
+export function removalDueAt(finalResultAt: Date, step: RemovalStep): Date {
   const days = step === "records" ? RECORDS_KEPT_DAYS : NOMINATIONS_KEPT_DAYS;
-  return new Date(resultsDeclaredAt.getTime() + days * DAY_MS);
+  return new Date(finalResultAt.getTime() + days * DAY_MS);
 }
 
 /**
  * What the removal does with a declared election at `now`, by the rules
- * `remove_election_records` and `remove_election_nominations` enforce themselves (§7.10): the
- * one-week removal when the result is more than 7 days old, no complaint is open and, at an
- * official election, no candidate is tied; the two-week one after it, when the result is more
- * than 14 days old and no complaint is open. Both may fall due together, when a hold ends after
- * two weeks.
+ * `remove_election_records` and `remove_election_nominations` enforce themselves (§7.10, §7.13):
+ * the one-week removal when the final result is more than 7 days old, no complaint is open and no
+ * re-run is awaited; the two-week one after it, when the final result is more than 14 days old
+ * and no complaint is open. Both may fall due together, when a hold ends after two weeks.
  */
 export function removalPlan(state: RemovalState, now: Date): RemovalPlan {
   if (state.recordsRemovedAt && state.nominationsRemovedAt) return { kind: "done" };
-  if (!state.recordsRemovedAt && state.tied && !state.isPilot) return { kind: "awaiting_rerun" };
+  if (state.awaitingRerun) return { kind: "awaiting_rerun" };
   const past = (step: RemovalStep) =>
-    now.getTime() > removalDueAt(state.resultsDeclaredAt, step).getTime();
+    now.getTime() > removalDueAt(state.finalResultAt, step).getTime();
   const steps: RemovalStep[] = [];
   if (!state.recordsRemovedAt) {
     if (!past("records")) {
-      return { kind: "not_yet", next: removalDueAt(state.resultsDeclaredAt, "records") };
+      return { kind: "not_yet", next: removalDueAt(state.finalResultAt, "records") };
     }
     steps.push("records");
   }
   if (!past("nominations")) {
     if (steps.length === 0) {
-      return { kind: "not_yet", next: removalDueAt(state.resultsDeclaredAt, "nominations") };
+      return { kind: "not_yet", next: removalDueAt(state.finalResultAt, "nominations") };
     }
   } else {
     steps.push("nominations");
