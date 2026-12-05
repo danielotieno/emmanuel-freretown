@@ -453,8 +453,8 @@
   "vote_err_choose": "Choose a candidate, or leave this position blank.",
   "vote_help_body": "The election officer or the church office can help. Call {phone}.",
   "home_vote_open_title": "Online voting is open in a church election",
-  "home_vote_open_body": "If you are in an election that takes online votes, vote from your own phone with your FWO number. Not sure? Ask the election officer or the church office. Without a phone of your own, you vote in person on paper.",
+  "home_vote_open_body": "If you are in an election that takes online votes, vote from your own phone with your FWO number. Not sure? Ask the election officer or the church office.",
   "home_vote_coming_title": "Church elections are coming",
-  "home_vote_coming_body": "Approved members can vote online from their own phone, or in person on paper. See which elections are coming and when voting opens.",
+  "home_vote_coming_body": "Some church elections will take online votes. See which elections are coming and when voting opens.",
   "home_vote_coming_link": "See the dates"
 }
