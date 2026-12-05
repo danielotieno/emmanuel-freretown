@@ -223,6 +223,11 @@
     @apply border border-line-strong bg-paper text-ink hover:border-ink disabled:opacity-60;
   }
 
+  /* The header's Give and Register pills: 44px, a navigation control (DESIGN.md §8). */
+  .header-pill {
+    @apply inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98];
+  }
+
   /* A public page's main action on white, where the header already holds the one blue pill. */
   .btn-dark {
     @apply bg-ink text-paper hover:bg-night-soft active:bg-night-soft;

@@ -202,7 +202,10 @@ for (const [locale, messages] of [
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     for (const name of [messages.nav_register, messages.nav_give]) {
-      const pill = page.getByRole("link", { name, exact: true }).filter({ visible: true });
+      const pill = page
+        .getByRole("banner")
+        .getByRole("link", { name, exact: true })
+        .filter({ visible: true });
       await expect(pill).toBeInViewport({ ratio: 1 });
     }
   });

@@ -19,28 +19,27 @@ import { m } from "@/paraglide/messages";
  */
 export function SiteHeader({
   locale,
-  onRegistration = false,
-  onStatusCheck = false,
-  current: currentPage,
+  current,
 }: {
   locale: Locale;
-  /** On /registration the form's own button is the page's one solid pill, so Register is outlined. */
-  onRegistration?: boolean;
-  /** The status check (FR-7) has its own solid button too, so Register is outlined there as well. */
-  onStatusCheck?: boolean;
-  /** The page whose link in the header is marked as current. */
-  current?: "/about" | "/give";
+  /** The page being shown, where the header changes for it. */
+  current?: "/about" | "/give" | "/registration" | "/registration/status" | "/vote";
 }) {
   const o = { locale };
-  const current = onRegistration ? ("page" as const) : undefined;
-  const outlined = onRegistration || onStatusCheck;
+  const registerCurrent = current === "/registration" ? ("page" as const) : undefined;
+  // On /registration and the status check the form's own button is the page's one solid pill.
+  const outlined = current === "/registration" || current === "/registration/status";
+  // Kept off the form and ballot screens, so giving never reads as part of registering or voting.
+  const give =
+    outlined || current === "/vote" ? null : (
+      <GiveLink label={m.nav_give({}, o)} current={current === "/give"} />
+    );
   const links = [
     ["/about", m.nav_about({}, o)],
     ["/#services", m.nav_services({}, o)],
     ["/#ministries", m.nav_ministries({}, o)],
     ["/#visit", m.nav_visit({}, o)],
   ] as const;
-  const give = <GiveLink label={m.nav_give({}, o)} current={currentPage === "/give"} />;
   return (
     <header className="mx-auto w-full max-w-content px-4 pt-4 sm:px-6 sm:pt-6 lg:px-10">
       <div className="flex items-center justify-between gap-4">
@@ -65,17 +64,17 @@ export function SiteHeader({
           <NavLinks
             label={m.nav_label({}, o)}
             links={links}
-            current={currentPage}
+            current={current}
             className="hidden md:block"
           />
-          <span className="hidden md:contents">{give}</span>
+          {give && <span className="hidden md:contents">{give}</span>}
           {/* A plain link, not <Link>: Turnstile's CSP is set per page load (src/lib/csp.ts).
               The site's one solid blue pill: registering is what the site exists for (DESIGN.md §2),
               except on /registration itself, where the form's button takes that place. */}
           <PendingLink
             href="/registration"
-            aria-current={current}
-            className={`hidden min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98] md:inline-flex ${
+            aria-current={registerCurrent}
+            className={`header-pill hidden md:inline-flex ${
               outlined
                 ? "border border-brand bg-paper text-brand hover:bg-mist"
                 : "bg-brand text-paper hover:bg-brand-deep"
@@ -89,14 +88,14 @@ export function SiteHeader({
       <NavLinks
         label={m.nav_label({}, o)}
         links={links}
-        current={currentPage}
+        current={current}
         className="mt-3 md:hidden"
       >
-        <li className="mx-1.5 sm:ml-auto">{give}</li>
-        <li>
+        {give && <li className="mx-1.5 sm:ml-auto">{give}</li>}
+        <li className={give ? undefined : "sm:ml-auto"}>
           <PendingLink
             href="/registration"
-            aria-current={current}
+            aria-current={registerCurrent}
             className="inline-flex min-h-11 items-center gap-2 px-1.5 text-button text-brand underline underline-offset-4 sm:px-2"
           >
             {m.nav_register({}, o)}
@@ -117,7 +116,7 @@ function GiveLink({ label, current }: { label: string; current: boolean }) {
       href="/give"
       prefetch={false}
       aria-current={current ? "page" : undefined}
-      className={`inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98] ${
+      className={`header-pill ${
         current
           ? "border border-ink bg-paper text-ink hover:bg-cloud"
           : "bg-ink text-paper hover:bg-night-soft"

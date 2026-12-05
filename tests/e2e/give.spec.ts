@@ -18,13 +18,27 @@ test("shows how to give, with the Pay Bill number, on a page of its own", async 
   expect(pageWidth).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
-test("every page's header leads to Give, marked as current on /give", async ({ page }) => {
-  const give = page.getByRole("link", { name: en.nav_give, exact: true }).filter({ visible: true });
-  await page.goto("/");
-  await expect(give).not.toHaveAttribute("aria-current");
+test("the header leads to Give, marked as current on /give", async ({ page }) => {
+  const give = page
+    .getByRole("banner")
+    .getByRole("link", { name: en.nav_give, exact: true })
+    .filter({ visible: true });
+  for (const path of ["/", "/about", "/privacy"]) {
+    await page.goto(path);
+    await expect(give).not.toHaveAttribute("aria-current");
+  }
   await give.click();
   await expect(page).toHaveURL(/\/give$/);
   await expect(give).toHaveAttribute("aria-current", "page");
+});
+
+test("the header leaves Give off the registration, status check and vote screens", async ({
+  page,
+}) => {
+  for (const path of ["/registration", "/registration/status", "/vote"]) {
+    await page.goto(path);
+    await expect(page.getByRole("banner").getByRole("link", { name: en.nav_give })).toHaveCount(0);
+  }
 });
 
 test("first load stays under 200 KB with no photos", async ({ page }) => {
