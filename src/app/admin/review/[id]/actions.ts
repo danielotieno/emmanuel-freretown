@@ -40,7 +40,7 @@ const REFUSALS: Record<DecisionRefusal, string> = {
   stale:
     "Someone else acted on this registration first, or it changed since you opened it. Its latest state is shown below.",
   captured_by_you:
-    "You captured this registration, so you can't approve it. A Super Administrator must approve it (BR-10, D36).",
+    "You captured this registration, so you can't approve it. Another Membership Administrator or a Super Administrator must approve it (BR-10, D73).",
   no_fwo:
     "This new member has no FWO number yet. The Church Secretary must issue one and enter it before approval (BR-16).",
   no_hbc:

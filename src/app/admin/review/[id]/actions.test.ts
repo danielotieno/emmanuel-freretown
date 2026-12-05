@@ -27,3 +27,18 @@ describe("review server actions (CLAUDE.md rule 1, NFR-8)", () => {
     },
   );
 });
+
+describe("who approves a registration the administrator captured (BR-10, D73)", () => {
+  // Release 1 may have several Membership Administrators (D73, amending D36), so the refusal and
+  // the page's note name another Membership Administrator as well as a Super Administrator.
+  const sources = ["./actions.ts", "./page.tsx"].map((file) => [
+    file,
+    readFileSync(new URL(file, import.meta.url), "utf8"),
+  ]);
+
+  it.each(sources)("%s names another Membership Administrator", (_file, source) => {
+    const line = source!.split("\n").find((l) => l.includes("You captured this registration"));
+    expect(line).toMatch(/another Membership Administrator or a Super Administrator must approve/i);
+    expect(line).toContain("(BR-10, D73)");
+  });
+});

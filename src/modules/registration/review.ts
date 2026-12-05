@@ -451,8 +451,8 @@ export async function openRegistrationForReview(
  * raw database error.
  * - `not_found`: no such registration.
  * - `stale`: someone else acted on it, or it changed, since the reviewer opened it (FR-4).
- * - `captured_by_you`: BR-10, the officer who captured it can't approve it (D36: a Super
- *   Administrator approves it instead).
+ * - `captured_by_you`: BR-10, the officer who captured it can't approve it (D73: another
+ *   Membership Administrator or a Super Administrator approves it instead).
  * - `no_fwo`: BR-16, a new member's FWO number must be entered first.
  * - `fwo_held`: the FWO belongs to a member (BR-02, D33: reject it with a reason).
  * - `fwo_in_open_registration`: another open registration has the same FWO (BR-03, FR-4): the

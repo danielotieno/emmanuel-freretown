@@ -104,7 +104,7 @@ export default async function ReviewRegistrationPage({
   const blocks: string[] = [];
   if (reg.capturedByUserId === staff.userId) {
     blocks.push(
-      "You captured this registration, so a Super Administrator must approve it (BR-10, D36).",
+      "You captured this registration, so another Membership Administrator or a Super Administrator must approve it (BR-10, D73).",
     );
   }
   if (!details.fwoNumber) {
