@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted (3 December 2026). Needed for the 13 December pilot's go/no-go, which #201 moves from 4 to 10 December (decided 3 December; D37 is amended there, and that PR merges before this one) |
+| Status | Accepted (3 December 2026); §5 amended by D76 (5 December 2026, #206). Needed for the 13 December pilot's go/no-go, which #201 moves from 4 to 10 December (decided 3 December; D37 is amended there, and that PR merges before this one) |
 | Date | Proposed 30 November 2026; accepted 3 December 2026 |
 | Proposed by | Claude (for Danny, technical lead) |
 | Decided by | Danny, technical lead. The election committee names the keyholders and the observer (§5) in its minutes, before keys are generated |
@@ -160,7 +160,7 @@ Two tables. The exact columns, constraints and grants go into `database-design.m
   - anyone with write access to the repository (§Context).
 
   None of them holds a key, a key file or a passphrase, or runs the tally tool with them. Nor are they election officers.
-- **The technical lead** holds no Election Committee Member role, which allows exporting ballots and entering totals.
+- **The technical lead** holds no Election Committee Member role, which allows exporting ballots and entering totals. *Amended 5 December 2026 (D76, #206):* no Super Administrator holds it, and no Election Committee Member is a Super Administrator; the database refuses either grant (`role_assignment_guard`, `EL015`).
 - **Keyholders:** two election committee members, from outside that group. Neither is a Super Administrator (D40) or a candidate (D62 already rules out candidates).
 - **An observer:** an election committee member who makes the checks in §6 and records them in the committee's minutes.
 - **No release reviewer** (decided 3 December 2026). The repository stays in the technical lead's personal account, and production deploys run only when the technical lead starts them by hand: that is the approval (`backups-and-rollback.md` row 1). No one else is a required reviewer on the `production` GitHub environment. So the technical lead alone reviews the voting release and the offline tool, and records the tool's hash (§3). What checks the technical lead is the observer's checks (§6), and what they can't catch is accepted in residual risks 1 and 6.

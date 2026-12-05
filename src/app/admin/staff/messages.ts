@@ -18,6 +18,8 @@ export const REFUSAL_MESSAGES: Record<StaffChangeRefusal, string> = {
     "This is the only active Super Administrator. Grant the role to someone else first.",
   needs_member_link: "Choose the person's member record, or say that they have none.",
   candidate: "This member is standing in an election, so they can't join the election committee.",
+  role_conflict:
+    "No one is both a Super Administrator and an Election Committee Member (D76). Revoke the other role first.",
 };
 
 export const INPUT_ERRORS: Record<"name" | "email" | "roles", Record<StaffInputError, string>> = {

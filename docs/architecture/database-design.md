@@ -677,7 +677,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`); #139 adds the election safeguards, §7.11 (migrations `0030` and `0031`). §7.5 sketches what later issues add; each settles its tables here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`); #139 adds the election safeguards, §7.11 (migrations `0030` and `0031`); #206 keeps Super Administrator and Election Committee Member apart, §7.12 (migration `0032`). §7.5 sketches what later issues add; each settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -917,7 +917,7 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 | Enter the public key; record the fingerprint confirmation; count and export ballots; enter and confirm online totals; see a pilot's comparison with paper; record the key's destruction (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
 | Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
 | Print an HBC's or department's list, record its list check, and see the integrity report (#139, D58, D62) | Election Committee Member only |
-| Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |
+| Grant and revoke Election Committee Member, naming the member record or recording that there is none; never to a Super Administrator, and Super Administrator never to a committee member (D76, §7.12) | Super Administrator |
 
 A Super Administrator does not satisfy Election Committee Member, unlike Membership Administrator.
 
@@ -1379,3 +1379,34 @@ GRANT EXECUTE ON FUNCTION public.phone_change_needs_approval(uuid) TO app_runtim
 ```
 
 The full function and trigger bodies are in migration `0031`.
+
+### 7.12 Super Administrator and Election Committee Member apart (#206, D76)
+
+ADR 0004 §5 keeps people with access to production data away from the election key, the ballots and the totals. D59 stopped a Super Administrator granting Election Committee Member to themselves; D76 stops anyone holding both roles at once, whoever grants them. Migration `0032` replaces `role_assignment_guard` (§7.2, migration `0018`) with the same function plus this check.
+
+| Rule | Where |
+|---|---|
+| A new active grant of Election Committee Member is refused if the staff user has an active Super Administrator grant, and a new active grant of Super Administrator is refused if they have an active Election Committee Member grant. Revoking one, then granting the other, is allowed; both are audited (BR-12) | `role_assignment_guard`, `EL015` |
+| Two grants for the same staff user, in two transactions, queue: the guard takes a transaction-scoped advisory lock on the user's id first (`pg_advisory_xact_lock(hashtextextended('role_assignment:' \|\| user_id, 0))`), so neither can miss the other's insert. An advisory lock needs no privilege on the user table | `role_assignment_guard` |
+| The access module answers `EL015` as the refusal `role_conflict`; the staff page says which role to revoke first | `grantRole`, `grantElectionCommitteeMember` |
+
+```sql
+-- Added to role_assignment_guard, for an INSERT, before the candidate check:
+IF NEW.revoked_at IS NULL AND NEW.role IN ('SUPER_ADMIN', 'ELECTION_COMMITTEE_MEMBER') THEN
+  PERFORM pg_advisory_xact_lock(hashtextextended('role_assignment:' || NEW.user_id, 0));
+  IF EXISTS (SELECT 1 FROM public.role_assignment r
+              WHERE r.user_id = NEW.user_id AND r.revoked_at IS NULL
+                AND r.role = CASE NEW.role WHEN 'SUPER_ADMIN' THEN 'ELECTION_COMMITTEE_MEMBER'
+                                           ELSE 'SUPER_ADMIN' END) THEN
+    RAISE EXCEPTION 'a Super Administrator is never an election committee member' USING ERRCODE = 'EL015';
+  END IF;
+END IF;
+```
+
+New refusal:
+
+| SQLSTATE | Meaning |
+|---|---|
+| `EL015` | One person can't be both a Super Administrator and an Election Committee Member (D76) |
+
+Grants already made are not changed by the migration. Before deploying it, a Super Administrator checks on the staff page that no one holds both roles, and revokes one if anyone does.

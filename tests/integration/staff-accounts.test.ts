@@ -4,6 +4,7 @@ import type { Transaction } from "../../src/db";
 import {
   changeOwnPassword,
   createStaffUser,
+  grantElectionCommitteeMember,
   grantRole,
   listStaff,
   requireEnrollingStaff,
@@ -306,6 +307,72 @@ describe("roles (GLOBAL in Release 1)", () => {
         ok: false,
         reason: "last_super_admin",
       });
+    });
+  });
+});
+
+describe("Super Administrator and Election Committee Member apart (D76, #206)", () => {
+  it("refuses either role to someone who holds the other, whoever grants it", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const actor = await superAdmin(tx);
+      const otherSuper = await superAdmin(tx);
+      const committee = await staffUser(tx, ["ELECTION_COMMITTEE_MEMBER"]);
+
+      // The committee role to a Super Administrator, granted by another (D59 stops their own).
+      expect(
+        await grantElectionCommitteeMember(tx, {
+          userId: otherSuper.userId,
+          memberId: null,
+          actor,
+        }),
+      ).toEqual({ ok: false, reason: "role_conflict" });
+      // Super Administrator to an Election Committee Member.
+      expect(await grantRole(tx, { userId: committee.id, actor, role: "SUPER_ADMIN" })).toEqual({
+        ok: false,
+        reason: "role_conflict",
+      });
+      // Nothing was granted or audited.
+      expect((await entries(tx, otherSuper.userId)).map((e) => e.action)).toEqual([]);
+      expect((await entries(tx, committee.id)).map((e) => e.action)).toEqual([]);
+
+      // Other roles still go with either.
+      expect(
+        await grantRole(tx, { userId: committee.id, actor, role: "REGISTRATION_OFFICER" }),
+      ).toEqual({ ok: true });
+
+      // Revoke one, then the other may be granted.
+      expect(
+        await revokeRole(tx, { userId: otherSuper.userId, actor, role: "SUPER_ADMIN" }),
+      ).toEqual({ ok: true });
+      expect(
+        await grantElectionCommitteeMember(tx, {
+          userId: otherSuper.userId,
+          memberId: null,
+          actor,
+        }),
+      ).toEqual({ ok: true });
+    });
+  });
+
+  it("is enforced by the database for any insert, as EL015", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const actor = await superAdmin(tx);
+      let code: string | undefined;
+      try {
+        // As the application, without the module: the guard still refuses it.
+        await tx.transaction((savepoint) =>
+          savepoint.execute(sql`INSERT INTO role_assignment
+                                  (user_id, role, granted_by_user_id, no_member_record)
+                                VALUES (${actor.userId}, 'ELECTION_COMMITTEE_MEMBER',
+                                        ${actor.userId}, true)`),
+        );
+      } catch (error) {
+        const e = error as { code?: string; cause?: { code?: string } };
+        code = e.cause?.code ?? e.code;
+      }
+      expect(code).toBe("EL015");
     });
   });
 });
