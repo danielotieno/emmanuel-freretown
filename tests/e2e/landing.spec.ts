@@ -61,6 +61,22 @@ test("links to registration with a plain link (Turnstile's CSP is per page load)
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.reg_title);
 });
 
+test("the footer links to online voting with a plain link (#226)", async ({ page }) => {
+  await page.goto("/");
+  const link = page.getByRole("contentinfo").getByRole("link", { name: en.vote_title });
+  await expect(link).toHaveAttribute("href", "/vote");
+  // As for registration: /vote loads Turnstile, so it needs its own document and policy.
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().resourceType() === "document" && new URL(r.url()).pathname === "/vote",
+    ),
+    link.click(),
+  ]);
+  expect(response.headers()["content-security-policy"]).toContain(
+    "frame-src https://challenges.cloudflare.com",
+  );
+});
+
 test("the Register link shows at once that the next page is loading (#96)", async ({ page }) => {
   await page.goto("/");
   // Cancel the navigation after the link has handled the click (a window listener runs last), so
@@ -98,6 +114,8 @@ test.describe("without JavaScript", () => {
 });
 
 test("has no WCAG 2.2 AA violations", async ({ page }) => {
+  // The online-voting band (#226) is here only while vote.spec.ts has a pilot open; that spec
+  // scans the homepage with it.
   await page.goto("/");
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

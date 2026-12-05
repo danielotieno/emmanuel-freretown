@@ -8,7 +8,9 @@ import { ArrowIcon, BellIcon, FacebookIcon, YouTubeIcon } from "@/components/ico
 import { PendingLink } from "@/components/pending-link";
 import { Photo } from "@/components/photo";
 import { SiteHeader } from "@/components/site-header";
+import type { Locale } from "@/i18n/locale";
 import { CHURCH_OFFICE } from "@/lib/church-office";
+import { onlineVotingState, type OnlineVotingState } from "@/modules/elections";
 import { listActiveHbcs } from "@/modules/organisation";
 import { m } from "@/paraglide/messages";
 import arches from "./images/arches-720.webp";
@@ -22,23 +24,41 @@ import front from "./images/front-640.webp";
  * activities, the theme of the year, the ministries, the Home Based Cells, registration and how
  * to reach us. Content from the church's earlier site, without clergy, sermons or named people.
  * The theme of the year is in the messages (`home_theme_*`): update it each year. The fuller
- * history is on /about.
+ * history is on /about. While an online election is coming or open, a band under the welcome
+ * leads to /vote (#226); the footer links there always.
  */
 export default async function HomePage() {
   const locale = await getLocale();
   const o = { locale };
   // The HBC names come from Cloudflare's cache when it has them, so most views don't touch the
   // database (#88). The page never fails or waits long because the list can't load: after
-  // HBC_TIMEOUT_MS it renders the section without names, and nothing is cached.
-  const hbcs = await cachedJson(defaultEdgeCache(), await hbcCacheKey(), HBC_CACHE_SECONDS, () =>
-    withTimeout(
-      getDb().then((db) => listActiveHbcs(db)),
-      HBC_TIMEOUT_MS,
-    ),
-  ).catch(async (error: unknown) => {
-    (await getLogger()).error("home.hbcs_failed", error);
-    return [];
-  });
+  // DB_TIMEOUT_MS it renders the section without names, and nothing is cached.
+  // Online voting's state is cached the same way, for a time that depends on the answer (#226).
+  // On any failure the band is left out: the footer still links to /vote.
+  const [hbcs, voting] = await Promise.all([
+    cachedJson(defaultEdgeCache(), await cacheKey("hbcs-active/v1"), HBC_CACHE_SECONDS, () =>
+      withTimeout(
+        getDb().then((db) => listActiveHbcs(db)),
+        DB_TIMEOUT_MS,
+      ),
+    ).catch(async (error: unknown) => {
+      (await getLogger()).error("home.hbcs_failed", error);
+      return [];
+    }),
+    cachedJson(
+      defaultEdgeCache(),
+      await cacheKey("online-voting/v1"),
+      (state) => VOTING_CACHE_SECONDS[state],
+      () =>
+        withTimeout(
+          getDb().then((db) => onlineVotingState(db)),
+          DB_TIMEOUT_MS,
+        ),
+    ).catch(async (error: unknown): Promise<OnlineVotingState> => {
+      (await getLogger()).error("home.voting_state_failed", error);
+      return "none";
+    }),
+  ]);
 
   const services = [
     [m.home_time_english1({}, o), m.home_service_english1({}, o)],
@@ -135,6 +155,8 @@ export default async function HomePage() {
             </picture>
           </figure>
         </section>
+
+        {voting !== "none" && <VotingBand state={voting} locale={locale} />}
 
         {/* Our story: one sentence at title size, then the bell that named the place. */}
         <section aria-labelledby="story-heading" className={`${SHELL} ${SECTION}`}>
@@ -509,22 +531,64 @@ const YOUTUBE_URL = "https://www.youtube.com/@ACKCONTROLROOM/streams";
 
 // Long enough for a Neon compute to wake from suspend, short enough that a hung database
 // doesn't hold the homepage.
-const HBC_TIMEOUT_MS = 5000;
+const DB_TIMEOUT_MS = 5000;
 
 // HBCs change only when an administrator adds or retires one, so a new name can take up to six
 // hours to appear on the homepage. The registration form reads the register directly.
 const HBC_CACHE_SECONDS = 6 * 60 * 60;
 
+// How long each answer about online voting is kept (#226). Between elections, the usual state,
+// "none" is kept as long as the HBC list, so the homepage doesn't wake Neon (#88): a new
+// election's band can take up to six hours to appear after its nominations open, days before
+// voting. "coming" is kept an hour, so the open band can be an hour late; until then the coming
+// band already leads to /vote, which always reads the database. "open" is kept five minutes, so
+// the band goes soon after voting closes; Neon is awake on voting day anyway.
+const VOTING_CACHE_SECONDS: Record<OnlineVotingState, number> = {
+  none: 6 * 60 * 60,
+  coming: 60 * 60,
+  open: 5 * 60,
+};
+
 /**
- * The cache key for the active HBC list, on this request's own host, so staging and production
- * (one Cloudflare zone) never share an entry. Bump the version if the cached shape changes, or to
- * refresh the list everywhere at once (docs/operations/environments.md).
+ * A cache key on this request's own host, so staging and production (one Cloudflare zone) never
+ * share an entry. Bump a name's version if the cached shape changes, or to refresh it everywhere
+ * at once (docs/operations/environments.md).
  */
-async function hbcCacheKey(): Promise<string> {
+async function cacheKey(name: string): Promise<string> {
   // Hostname only, without a port or trailing dot, so odd forms of one host share one entry.
   const host = (await headers()).get("host") ?? "localhost";
   const hostname = new URL(`https://${host}`).hostname.replace(/\.$/, "");
-  return `https://${hostname}/_cache/hbcs-active/v1`;
+  return `https://${hostname}/_cache/${name}`;
+}
+
+/**
+ * The way in to online voting while an election that takes online votes is coming or open
+ * (#226): a Mist notice under the welcome, with one action. The link is a plain `<a>`, never
+ * `<Link>`: /vote loads Turnstile, whose CSP is set per page load (src/lib/csp.ts).
+ */
+function VotingBand({ state, locale }: { state: "open" | "coming"; locale: Locale }) {
+  const o = { locale };
+  const open = state === "open";
+  return (
+    <section aria-labelledby="vote-heading" className={`${SHELL} pt-10 sm:pt-14`}>
+      <div className="grid gap-6 rounded-[1.75rem] bg-mist p-7 sm:p-10 lg:grid-cols-12 lg:items-center lg:gap-8">
+        <div className="lg:col-span-8">
+          <h2 id="vote-heading" className="text-subtitle">
+            {open ? m.home_vote_open_title({}, o) : m.home_vote_coming_title({}, o)}
+          </h2>
+          <p className="mt-3 max-w-[56ch] text-card">
+            {open ? m.home_vote_open_body({}, o) : m.home_vote_coming_body({}, o)}
+          </p>
+        </div>
+        <div className="lg:col-span-4 lg:justify-self-end">
+          <PendingLink href="/vote" className="btn-dark w-full sm:w-auto">
+            {open ? m.vote_title({}, o) : m.home_vote_coming_link({}, o)}
+            <ArrowIcon />
+          </PendingLink>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 /** Rejects if the promise hasn't settled in time. The query itself carries on, unawaited. */

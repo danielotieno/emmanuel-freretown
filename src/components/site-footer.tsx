@@ -9,7 +9,7 @@ import { m } from "@/paraglide/messages";
  * members come for, the church office (so help is one call away on registration too), the
  * parish's name set large, and the privacy notice, terms and cookies (NFR-10). No prefetching:
  * these pages are rarely opened, and members are often on mobile data. Links into /registration
- * are plain `<a>`: Turnstile's CSP is set per page load (src/lib/csp.ts).
+ * and /vote are plain `<a>`: Turnstile's CSP is set per page load (src/lib/csp.ts).
  */
 export function SiteFooter({ locale }: { locale: Locale }) {
   const o = { locale };
@@ -24,6 +24,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
   const members = [
     ["/registration", m.reg_title({}, o)],
     ["/registration/status", m.status_title({}, o)],
+    ["/vote", m.vote_title({}, o)],
   ] as const;
   const legal = [
     ["/privacy", m.footer_privacy({}, o)],

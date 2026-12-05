@@ -451,5 +451,10 @@
   "vote_err_choices": "The ballot has changed since you opened it. Please go through it again.",
   "vote_err_cannot": "We couldn't record your vote. Please speak to the election officer.",
   "vote_err_choose": "Choose a candidate, or leave this position blank.",
-  "vote_help_body": "The election officer or the church office can help. Call {phone}."
+  "vote_help_body": "The election officer or the church office can help. Call {phone}.",
+  "home_vote_open_title": "Online voting is open in a church election",
+  "home_vote_open_body": "If you are in an election that takes online votes, vote from your own phone with your FWO number. Not sure? Ask the election officer or the church office.",
+  "home_vote_coming_title": "Church elections are coming",
+  "home_vote_coming_body": "Some church elections will take online votes. See which elections are coming and when voting opens.",
+  "home_vote_coming_link": "See the dates"
 }
