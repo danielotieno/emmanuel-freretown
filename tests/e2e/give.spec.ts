@@ -23,7 +23,9 @@ for (const [locale, messages] of [
     ]) {
       await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
     }
-    await expect(page.getByRole("main").getByText("5175731", { exact: true })).toBeVisible();
+    const main = page.getByRole("main");
+    await expect(main.getByText("5175731", { exact: true })).toBeVisible();
+    await expect(main.getByText("ACK EMMANUEL CHURCH KENGELENI", { exact: true })).toBeVisible();
     const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(pageWidth).toBeLessThanOrEqual(page.viewportSize()!.width);
     const results = await new AxeBuilder({ page })

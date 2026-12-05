@@ -23,12 +23,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function GivePage() {
   const locale = await getLocale();
   const o = { locale };
-  const { paybill } = CHURCH_OFFICE;
+  const { paybill, paybillName } = CHURCH_OFFICE;
   const steps = [
     m.give_mpesa_step_1({}, o),
     m.give_mpesa_step_2({ paybill }, o),
     m.give_mpesa_step_3({}, o),
-    m.give_mpesa_step_4({}, o),
+    m.give_mpesa_step_4({ name: paybillName }, o),
   ];
   const otherWays = [
     [m.give_other_service_title({}, o), m.give_other_service_body({}, o)],
@@ -69,6 +69,10 @@ export default async function GivePage() {
                 <div className="border-b border-night-soft py-5">
                   <dt className="text-small text-sky">{m.give_mpesa_paybill({}, o)}</dt>
                   <dd className="mt-1 text-title text-paper tabular-nums">{paybill}</dd>
+                </div>
+                <div className="border-b border-night-soft py-5">
+                  <dt className="text-small text-sky">{m.give_mpesa_name({}, o)}</dt>
+                  <dd className="mt-2 text-subtitle text-paper">{paybillName}</dd>
                 </div>
                 <div className="border-b border-night-soft py-5">
                   <dt className="text-small text-sky">{m.give_mpesa_account({}, o)}</dt>
