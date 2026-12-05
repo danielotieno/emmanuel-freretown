@@ -662,7 +662,7 @@ export async function editMemberDetails(
       }
 
       if (held) {
-        if (details.phoneE164 && (await phoneWaitingByOther(tx, memberId, details.phoneE164))) {
+        if (details.phoneE164 && (await phoneHeldByOther(tx, memberId, details.phoneE164))) {
           throw new Refused("phone_held");
         }
         const [request] = await tx
@@ -701,7 +701,7 @@ export async function editMemberDetails(
 }
 
 /** Whether another active or inactive member holds this phone (D20), checked before holding it. */
-async function phoneWaitingByOther(tx: Transaction, memberId: string, phoneE164: string) {
+async function phoneHeldByOther(tx: Transaction, memberId: string, phoneE164: string) {
   const [row] = await tx
     .select({ id: member.id })
     .from(member)

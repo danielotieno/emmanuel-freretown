@@ -127,7 +127,7 @@ export default async function ReviewRegistrationPage({
       `Another open registration, waiting for review or for a correction, has this FWO number: ${reg.live.fwoInOpenRegistrations.join(", ")}. Compare them and reject or withdraw the duplicate with a reason first (BR-03, D33).`,
     );
   }
-  if (reg.live.phoneWaitingByMember) {
+  if (reg.live.phoneHeldByMember) {
     blocks.push(
       "This phone number belongs to another member. Call both people to agree who keeps it (D28), then have the registration corrected.",
     );

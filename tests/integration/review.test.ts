@@ -197,7 +197,7 @@ describe("openRegistrationForReview (FR-4, D31)", () => {
         details: { fullName: "Test Person", noPersonalPhone: false },
         evidence: [{ kind: "IN_PERSON", actorUserId: OFFICER.userId }],
         decisions: [],
-        live: { fwoHeldByMember: false, phoneWaitingByMember: false, fwoInOpenRegistrations: [] },
+        live: { fwoHeldByMember: false, phoneHeldByMember: false, fwoInOpenRegistrations: [] },
       });
       expect(opened!.details.departmentIds).toHaveLength(1);
       const { rows } = await tx.execute<Record<string, unknown>>(sql`
@@ -477,7 +477,7 @@ describe("approveRegistration (FR-4, BR-08)", () => {
       const opened = await openRegistrationForReview(tx, { registrationId: id, actor: ADMIN });
       expect(opened!.live).toEqual({
         fwoHeldByMember: false,
-        phoneWaitingByMember: false,
+        phoneHeldByMember: false,
         fwoInOpenRegistrations: [],
         phoneInOpenRegistrations: [],
       });
