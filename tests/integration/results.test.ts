@@ -272,6 +272,12 @@ describe("an official election's results (§7.9)", () => {
       // Online totals: two officers, as on paper.
       const totals = { votes: { [a]: 0, [b]: 2, [c]: 0 }, abstentions: 0 };
       ok(await enterOnlineTally(tx, OFFICER, { ...e, totals }));
+      // The audit log is the Super Administrator's: the ballots only, never the votes (D57).
+      const entered = (await audits(tx, electionId)).at(-1)!;
+      expect(entered).toEqual({
+        action: "election.enter_online_tally",
+        after: { positionId: e.positionId, ballots: 2 },
+      });
       expect(await confirmOnlineTally(tx, OFFICER, { ...e, seen: totals })).toEqual({
         ok: false,
         reason: "same_officer",

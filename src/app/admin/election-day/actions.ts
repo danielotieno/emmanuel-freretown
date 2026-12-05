@@ -219,12 +219,6 @@ const ONLINE_REFUSALS: Partial<Record<ElectionRefusal, string>> = {
     "These totals changed after you opened the page. Check the figures shown now against the tally sheet, then confirm.",
 };
 
-/** Online totals from the offline tally sheet (#36): `votes.<candidate id>` and `abstentions`. */
-function onlineTotalsIn(form: FormData) {
-  const { votes, abstentions } = totalsIn(form);
-  return { votes, abstentions };
-}
-
 export async function enterOnlineTotalsAction(
   _previous: TotalsState,
   form: FormData,
@@ -233,7 +227,7 @@ export async function enterOnlineTotalsAction(
   const result = await enterOnlineTally(await getDb(), actor, {
     electionId: text(form, "electionId"),
     positionId: text(form, "positionId"),
-    totals: onlineTotalsIn(form),
+    totals: totalsIn(form),
   });
   (await getLogger()).info("election.online_tally_entered", {
     outcome: result.ok ? "saved" : result.reason,
@@ -263,7 +257,7 @@ export async function confirmOnlineTotalsAction(
   const result = await confirmOnlineTally(await getDb(), actor, {
     electionId: text(form, "electionId"),
     positionId: text(form, "positionId"),
-    seen: onlineTotalsIn(form),
+    seen: totalsIn(form),
   });
   (await getLogger()).info("election.online_tally_confirmed", {
     outcome: result.ok ? "confirmed" : result.reason,
@@ -287,8 +281,9 @@ export async function keyDestroyedAction(form: FormData): Promise<void> {
   (await getLogger()).info("election.key_destroyed", {
     outcome: result.ok ? "recorded" : result.reason,
   });
-  const page = UUID_TEXT.test(electionId) ? `/election-day/${electionId}/online` : "/election-day";
+  // Only these come after the election was found, so only then is the id one to put in a URL.
+  const found =
+    result.ok || result.reason === "wrong_status" || result.reason === "already_recorded";
+  const page = found ? `/election-day/${electionId}/online` : "/election-day";
   redirect(`${page}?${result.ok ? "done=key" : `refused=${result.reason}`}`);
 }
-
-const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

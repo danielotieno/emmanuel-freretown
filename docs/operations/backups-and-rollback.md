@@ -102,7 +102,9 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
 
 `ack_backup` can read every table, the cast box included, so its login is disabled from the moment voting opens until every election of that sitting is shuffled. Neon's restore history covers recovery meanwhile; voting lasts a few hours (E2). On **production** for the pilot and official elections, and on **staging** for the rehearsal (D37). The technical lead runs these as the database owner (the environment's owner string as `DATABASE_URL`), with the observer (a committee member) watching, and the observer records the times.
 
-1. **Before voting opens**, after the last nightly backup, disable the login:
+The observer's drift check (ADR 0004 §6, **Actions → Schema drift check**) connects as `ack_backup`, so it can't run while the login is disabled: run it with the observer just before step 1, and again just after step 4.
+
+1. **Before voting opens**, after the last nightly backup and the observer's drift check, disable the login:
 
    ```bash
    psql "$DATABASE_URL" -c 'ALTER ROLE ack_backup NOLOGIN'
@@ -128,7 +130,7 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
    psql "$DATABASE_URL" -c 'ALTER ROLE ack_backup LOGIN'
    ```
 
-   Check step 2's query now says `t`. Then run **Actions → Nightly backup → Run workflow** by hand: it is the fresh recovery point ADR 0004 §4's history step starts from.
+   Check step 2's query now says `t`. Then run **Actions → Nightly backup → Run workflow** by hand: it is the fresh recovery point ADR 0004 §4's history step starts from. Run the drift check with the observer too: it is the check "after shuffling" (ADR 0004 §6).
 
 The password isn't changed by any of this, so `BACKUP_DATABASE_URL` stays as it is.
 

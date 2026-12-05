@@ -8,7 +8,7 @@ name: Nightly backup
 # jurisdiction and deletes objects after 35 days, so data redacted under BR-14 does not live
 # on in old dumps. Decrypting needs the age private key, which is held offline, never here.
 # The cast box's rows (ballot_cast) are never dumped, whatever the time or the election's status
-# (ADR 0004 §2, #36): its table is, empty. During voting the ack_backup login is disabled, so a
+# (ADR 0004 §2, #36): the table is dumped empty. During voting the ack_backup login is disabled, so a
 # run then fails; see docs/operations/backups-and-rollback.md, "During voting".
 
 on:

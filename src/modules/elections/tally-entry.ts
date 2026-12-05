@@ -147,14 +147,21 @@ export async function enterTally(
         );
       }
     }
-    const figures = (rows: { line: string; candidateId: string | null; votes: number }[]) => ({
-      votes: Object.fromEntries(
-        rows.filter((l) => l.candidateId).map((l) => [l.candidateId!, l.votes]),
-      ),
-      abstentions: rows.find((l) => l.line === "ABSTAIN")?.votes ?? 0,
-      ...(kind === "paper" ? { spoilt: rows.find((l) => l.line === "SPOILT")?.votes ?? 0 } : {}),
-    });
-    // Per-candidate counts: removed from the audit log with the tally's candidate lines (D52, #121).
+    // Paper: the figures, whose per-candidate counts #121 removes with the candidate lines (D52).
+    // Online: only the ballots they account for. The votes per candidate are the committee's
+    // alone (D57), and the audit log is the Super Administrator's (§7.9).
+    const figures = (
+      rows: { line: string; candidateId: string | null; votes: number }[],
+    ): audit.AuditValues =>
+      kind === "paper"
+        ? {
+            votes: Object.fromEntries(
+              rows.filter((l) => l.candidateId).map((l) => [l.candidateId!, l.votes]),
+            ),
+            abstentions: rows.find((l) => l.line === "ABSTAIN")?.votes ?? 0,
+            spoilt: rows.find((l) => l.line === "SPOILT")?.votes ?? 0,
+          }
+        : { ballots: rows.reduce((sum, l) => sum + l.votes, 0) };
     await audit.write(tx, {
       actor: staff(actor),
       action: `election.enter_${AUDIT_NOUN[kind]}`,
