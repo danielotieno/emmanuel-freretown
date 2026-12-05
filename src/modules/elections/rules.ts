@@ -241,8 +241,12 @@ export interface RemovalState {
   nominationsRemovedAt: Date | null;
   /** A complaint about the result is open (D53, D74). */
   complaintOpen: boolean;
-  /** A candidate is TIED: a re-run decides, and its result is the final one (D51, #228). */
+  /**
+   * A candidate is TIED. At an official election a re-run decides, and its result is the final
+   * one (D51, #228). At a pilot the paper rules settled it, so the declared result is final.
+   */
   tied: boolean;
+  isPilot: boolean;
 }
 
 export type RemovalStep = "records" | "nominations";
@@ -252,7 +256,7 @@ export type RemovalPlan =
   | { kind: "due"; steps: RemovalStep[] }
   /** Due, but a complaint holds it until it is settled (D53). */
   | { kind: "held"; steps: RemovalStep[] }
-  /** Waits for the re-run's result: nothing is due from this one (D51). */
+  /** An official election's tie waits for the re-run's result: nothing is due from this one (D51). */
   | { kind: "awaiting_rerun" }
   /** Nothing is due yet; the next removal falls due at `next`. */
   | { kind: "not_yet"; next: Date }
@@ -268,13 +272,14 @@ export function removalDueAt(resultsDeclaredAt: Date, step: RemovalStep): Date {
 /**
  * What the removal does with a declared election at `now`, by the rules
  * `remove_election_records` and `remove_election_nominations` enforce themselves (§7.10): the
- * one-week removal when the result is more than 7 days old, no complaint is open and no
- * candidate is tied; the two-week one after it, when the result is more than 14 days old and no
- * complaint is open. Both may fall due together, when a hold ends after two weeks.
+ * one-week removal when the result is more than 7 days old, no complaint is open and, at an
+ * official election, no candidate is tied; the two-week one after it, when the result is more
+ * than 14 days old and no complaint is open. Both may fall due together, when a hold ends after
+ * two weeks.
  */
 export function removalPlan(state: RemovalState, now: Date): RemovalPlan {
   if (state.recordsRemovedAt && state.nominationsRemovedAt) return { kind: "done" };
-  if (!state.recordsRemovedAt && state.tied) return { kind: "awaiting_rerun" };
+  if (!state.recordsRemovedAt && state.tied && !state.isPilot) return { kind: "awaiting_rerun" };
   const past = (step: RemovalStep) =>
     now.getTime() > removalDueAt(state.resultsDeclaredAt, step).getTime();
   const steps: RemovalStep[] = [];

@@ -29,7 +29,10 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM public.election_turnout t WHERE t.election_id = e.id)
      OR EXISTS (SELECT 1 FROM public.election_complaint c
                  WHERE c.election_id = e.id AND c.settled_at IS NULL)
-     OR EXISTS (SELECT 1 FROM public.candidate c WHERE c.election_id = e.id AND c.status = 'TIED') THEN
+     -- An official election's tie waits for its re-run, from whose result D51 counts. A pilot's
+     -- tie was settled on paper (the paper result is official), so its declared result is final.
+     OR (NOT e.is_pilot
+         AND EXISTS (SELECT 1 FROM public.candidate c WHERE c.election_id = e.id AND c.status = 'TIED')) THEN
     RAISE EXCEPTION 'election % is not due for removal', p_election_id USING ERRCODE = 'EL011';
   END IF;
 
@@ -142,28 +145,31 @@ BEGIN
   DELETE FROM public.candidate WHERE election_id = e.id AND status IN ('NOT_ELECTED', 'WITHDRAWN');
   GET DIAGNOSTICS v_removed = ROW_COUNT;
 
-  -- Who was elected is kept (D52), without who nominated and seconded them.
+  -- Who was elected is kept (D52), and a pilot's tied candidates, so that its result still reads
+  -- as a tie; without who nominated and seconded them. (An official election's tie never gets
+  -- here: its records wait for the re-run.)
   UPDATE public.audit_entry
      SET before = before - ARRAY['nominatedByMemberId', 'secondedByMemberId'],
          after = after - ARRAY['nominatedByMemberId', 'secondedByMemberId'],
          redacted_at = now()
    WHERE entity_type = 'candidate' AND action = 'candidate.nominate'
      AND entity_id IN (SELECT c.id::text FROM public.candidate c
-                        WHERE c.election_id = e.id AND c.status = 'ELECTED');
+                        WHERE c.election_id = e.id AND c.status IN ('ELECTED', 'TIED'));
   UPDATE public.candidate
      SET nominated_by_member_id = NULL, seconded_by_member_id = NULL
-   WHERE election_id = e.id AND status = 'ELECTED';
+   WHERE election_id = e.id AND status IN ('ELECTED', 'TIED');
   GET DIAGNOSTICS v_kept = ROW_COUNT;
 
   INSERT INTO public.audit_entry (actor_type, action, entity_type, entity_id, after)
   VALUES ('SYSTEM', 'election.remove_nominations', 'election', e.id::text,
-          jsonb_build_object('removed', v_removed, 'elected', v_kept));
+          jsonb_build_object('removed', v_removed, 'kept', v_kept));
 END $$;
 --> statement-breakpoint
 
 -- ---------------------------------------------------------------- candidate_guard
--- As in 0018, with one exception: an elected candidate's nominator and seconder are cleared,
--- both at once and nothing else, once its election's nominations are removed (D52).
+-- As in 0018, with one exception: an elected (or a pilot's tied) candidate's nominator and
+-- seconder are cleared, both at once and nothing else, once its election's nominations are
+-- removed (D52).
 -- app_runtime can't do it anyway: it may update only a candidate's status, updated_at, version.
 CREATE OR REPLACE FUNCTION public.candidate_guard()
 RETURNS trigger
@@ -187,7 +193,7 @@ BEGIN
       RAISE EXCEPTION 'nominations are entered only while nominations are open' USING ERRCODE = 'EL001';
     END IF;
   ELSE
-    IF OLD.status = 'ELECTED' AND NEW.status = 'ELECTED'
+    IF OLD.status IN ('ELECTED', 'TIED') AND NEW.status = OLD.status
        AND OLD.nominated_by_member_id IS NOT NULL
        AND NEW.nominated_by_member_id IS NULL AND NEW.seconded_by_member_id IS NULL
        AND NEW.position_id IS NOT DISTINCT FROM OLD.position_id

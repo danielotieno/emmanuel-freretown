@@ -155,9 +155,15 @@ interface Declared {
  * for Secretary. Two members voted online (two ballots), one of them also on paper at a pilot,
  * and one was checked in. Paper elects a (5, 2, 1, one abstention, one spoilt); at a pilot the
  * online totals (0, 2, 0) are entered after the declaration, so they don't agree; at an official
- * election they are entered before the tally (1, 0, 1), and a wins with 6.
+ * election they are entered before the tally (1, 0, 1), and a wins with 6. With `tie`, a and b
+ * tie for Chairperson: 5 each on paper (and 1 each online at an official election).
  */
-async function declared(tx: Transaction, official = false, tie = false): Promise<Declared> {
+async function declared(
+  tx: Transaction,
+  official = false,
+  tie = false,
+  checkInOnly = false,
+): Promise<Declared> {
   const members: string[] = [];
   for (let i = 0; i < 9; i++) members.push(await aMember(tx, `Test Voter ${i}`));
   const roundId = official
@@ -180,6 +186,7 @@ async function declared(tx: Transaction, official = false, tie = false): Promise
       details: {
         votingOpensAt: new Date(Date.now() - 3_600_000),
         votingClosesAt: new Date(Date.now() + 3_600_000),
+        ...(checkInOnly ? { onlineVoting: false } : {}),
       },
     }),
   );
@@ -207,19 +214,21 @@ async function declared(tx: Transaction, official = false, tie = false): Promise
   ];
   const unopposed = await stand(secretary.id, members[3]!);
   ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
-  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
-    "deriveBits",
-  ])) as CryptoKeyPair;
-  const { fingerprint } = ok(
-    await setPublicKey(tx, OFFICER, {
-      electionId,
-      version: await versionOf(tx, electionId),
-      publicKey: new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
-    }),
-  );
-  ok(await confirmKeyFingerprint(tx, OFFICER, { electionId, fingerprint }));
+  if (!checkInOnly) {
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+      "deriveBits",
+    ])) as CryptoKeyPair;
+    const { fingerprint } = ok(
+      await setPublicKey(tx, OFFICER, {
+        electionId,
+        version: await versionOf(tx, electionId),
+        publicKey: new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+      }),
+    );
+    ok(await confirmKeyFingerprint(tx, OFFICER, { electionId, fingerprint }));
+  }
   ok(await advance(tx, electionId, "VOTING_OPEN"));
-  for (const [i, memberId] of [members[4]!, members[5]!].entries()) {
+  for (const [i, memberId] of (checkInOnly ? [] : [members[4]!, members[5]!]).entries()) {
     await tx.execute(sql`
       INSERT INTO voter_participation (election_id, member_id, channel)
       VALUES (${electionId}, ${memberId}, 'ONLINE')`);
@@ -242,18 +251,21 @@ async function declared(tx: Transaction, official = false, tie = false): Promise
     abstentions: 1,
     spoilt: 1,
   };
+  // Entered wrong first, then re-entered: the re-entry's audit entry has the votes in `before`.
+  const wrong = { ...paper, votes: { [a]: 4, [b]: 3, [c]: 1 } };
+  ok(await enterPaperTally(tx, OFFICER, { ...e, totals: wrong }));
   ok(await enterPaperTally(tx, OFFICER, { ...e, totals: paper }));
   ok(await confirmPaperTally(tx, SECOND, { ...e, seen: paper }));
   const online = official
-    ? { votes: { [a]: 1, [b]: 0, [c]: 1 }, abstentions: 0 }
+    ? { votes: { [a]: 1, [b]: tie ? 1 : 0, [c]: 1 }, abstentions: 0 }
     : { votes: { [a]: 0, [b]: 2, [c]: 0 }, abstentions: 0 };
-  if (official) {
+  if (official && !checkInOnly) {
     ok(await enterOnlineTally(tx, OFFICER, { ...e, totals: online }));
     ok(await confirmOnlineTally(tx, SECOND, { ...e, seen: online }));
   }
   ok(await advance(tx, electionId, "TALLIED"));
   ok(await advance(tx, electionId, "RESULTS_DECLARED"));
-  if (!official && !tie) {
+  if (!official && !tie && !checkInOnly) {
     ok(await enterOnlineTally(tx, OFFICER, { ...e, totals: online }));
     ok(await confirmOnlineTally(tx, SECOND, { ...e, seen: online }));
   }
@@ -315,8 +327,14 @@ describe("a pilot's records after its paper result (D51, D52, D53)", () => {
       expect(await count(tx, "paper_tally", electionId, "line = 'CANDIDATE'")).toBe(0);
       expect(await count(tx, "paper_tally", electionId, "line <> 'CANDIDATE'")).toBe(2);
       expect(await count(tx, "online_tally", electionId)).toBe(0);
-      const paperEntry = entries.find((x) => x.action === "election.enter_paper_tally")!;
-      expect(paperEntry.after).toEqual({ positionId: e.positionId, abstentions: 1, spoilt: 1 });
+      const paperEntries = entries.filter((x) => x.action === "election.enter_paper_tally");
+      expect(paperEntries.map((x) => [x.before, x.after])).toEqual([
+        [null, { positionId: e.positionId, abstentions: 1, spoilt: 1 }],
+        [
+          { positionId: e.positionId, abstentions: 1, spoilt: 1 },
+          { positionId: e.positionId, abstentions: 1, spoilt: 1 },
+        ],
+      ]);
       // And the ballots (ADR 0004 §7).
       expect(await count(tx, "ballot", electionId)).toBe(0);
       expect(await count(tx, "ballot_cast", electionId)).toBe(0);
@@ -454,7 +472,7 @@ describe("a pilot's records after its paper result (D51, D52, D53)", () => {
       expect((await audits(tx, electionId)).at(-1)).toMatchObject({
         action: "election.remove_nominations",
         actor_type: "SYSTEM",
-        after: { removed: 2, elected: 2 },
+        after: { removed: 2, kept: 2 },
       });
       const final = ok(await getResults(tx, SUPER, electionId));
       expect(final.removal!.plan).toEqual({ kind: "done" });
@@ -498,6 +516,55 @@ describe("an official election's records (D51, D52, D72)", () => {
     });
   });
 
+  it("removes a check-in-only election's records: paper alone, no ballots (D37)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const e = await declared(tx, true, false, true);
+      const [a] = e.candidates;
+      await declaredAgo(tx, e.electionId, "8 days");
+      expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, records: 1 });
+      expect(await count(tx, "electorate_entry", e.electionId)).toBe(0);
+      expect(await count(tx, "voter_participation", e.electionId)).toBe(0);
+      expect(await count(tx, "paper_tally", e.electionId, "line = 'CANDIDATE'")).toBe(0);
+      const { rows } = await tx.execute(
+        sql`SELECT paper_ballots, online_ballots, online_agrees FROM position_totals
+             WHERE election_id = ${e.electionId}`,
+      );
+      expect(rows).toEqual([{ paper_ballots: 10, online_ballots: null, online_agrees: null }]);
+      const chair = ok(await getResults(tx, OFFICER, e.electionId)).results!.find(
+        (r) => r.title === "Chairperson",
+      )!;
+      expect(chair).toMatchObject({ outcome: { kind: "elected", elected: a }, ballots: 10 });
+      const checkIn = (await audits(tx, e.electionId)).find(
+        (x) => x.action === "election.check_in",
+      )!;
+      expect(checkIn.after).not.toHaveProperty("memberId");
+    });
+  });
+
+  it("counts a removal the database refuses as failed, with its SQLSTATE, and goes on", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const broken = await declared(tx, true);
+      const fine = await declared(tx, true);
+      // Without its turnout, the database won't remove an election's records (D53).
+      await asOwner(tx, () =>
+        tx.execute(sql`DELETE FROM election_turnout WHERE election_id = ${broken.electionId}`),
+      );
+      await declaredAgo(tx, broken.electionId, "20 days");
+      await declaredAgo(tx, fine.electionId, "8 days");
+      expect(await removeDueElectionRecords(tx)).toEqual({
+        ...NOTHING,
+        records: 1,
+        failed: 1,
+        firstFailure: "EL011",
+      });
+      // The failed one's records are all still there, and its nominations weren't tried.
+      expect(await count(tx, "electorate_entry", broken.electionId)).toBe(9);
+      expect(await count(tx, "electorate_entry", fine.electionId)).toBe(0);
+    });
+  });
+
   it("does both in order when a whole fortnight went by", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
@@ -513,10 +580,44 @@ describe("an official election's records (D51, D52, D72)", () => {
 });
 
 describe("a tie (D51, #228)", () => {
-  it("removes nothing: the re-run's result is the final one, and reuses the electorate", async () => {
+  it("removes a tied pilot on time, keeping the tied candidates so it still reads as a tie", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const e = await declared(tx, false, true);
+      const [a, b, c] = e.candidates;
+      await declaredAgo(tx, e.electionId, "8 days");
+      expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, records: 1 });
+      expect(await count(tx, "electorate_entry", e.electionId)).toBe(0);
+      const chair = () =>
+        getResults(tx, OFFICER, e.electionId).then((r) =>
+          ok(r).results!.find((p) => p.title === "Chairperson")!,
+        );
+      const tied = { kind: "tied", tied: expect.arrayContaining([a, b]) };
+      expect(await chair()).toMatchObject({ outcome: tied, ballots: 13 });
+      expect((await chair()).candidates.map((x) => x.candidateId).sort()).toEqual([a, b].sort());
+      // The online totals were never entered: the comparison is kept as not compared.
+      expect(ok(await getOnlineTally(tx, OFFICER, e.electionId)).keptComparison).toMatchObject([
+        { agree: null },
+      ]);
+
+      await declaredAgo(tx, e.electionId, "15 days");
+      expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, nominations: 1 });
+      expect((await chair()).outcome).toEqual(tied);
+      expect(await count(tx, "candidate", e.electionId, "nominated_by_member_id IS NOT NULL")).toBe(
+        0,
+      );
+      expect(await count(tx, "candidate", e.electionId, `id = '${c}'`)).toBe(0);
+      expect((await audits(tx, e.electionId)).at(-1)).toMatchObject({
+        action: "election.remove_nominations",
+        after: { removed: 1, kept: 3 },
+      });
+    });
+  });
+
+  it("removes nothing of an official election's tie: the re-run's result is the final one", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const e = await declared(tx, true, true);
       await declaredAgo(tx, e.electionId, "30 days");
       expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, awaitingRerun: 1 });
       expect(

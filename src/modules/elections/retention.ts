@@ -32,7 +32,10 @@ export interface ElectionRemovalResult {
   nominations: number;
   /** Due, but held by an open complaint (D53). */
   held: number;
-  /** Tied: waiting for the re-run's result (D51). */
+  /**
+   * An official election's tie, waiting for the re-run's result (D51): its records are kept past
+   * the week the privacy notice promises, so the daily job raises it for the operator.
+   */
   awaitingRerun: number;
   failed: number;
   /** The SQLSTATE of the first failure, to diagnose it without any personal data. */
@@ -61,6 +64,7 @@ export async function removeDueElectionRecords(db: DbOrTx): Promise<ElectionRemo
       nominations_ms: number | null;
       complaint_open: boolean;
       tied: boolean;
+      is_pilot: boolean;
       now_ms: number;
     }>(sql`
       SELECT e.id,
@@ -71,6 +75,7 @@ export async function removeDueElectionRecords(db: DbOrTx): Promise<ElectionRemo
                       WHERE c.election_id = e.id AND c.settled_at IS NULL) AS complaint_open,
              EXISTS (SELECT 1 FROM candidate c
                       WHERE c.election_id = e.id AND c.status = 'TIED') AS tied,
+             e.is_pilot,
              (extract(epoch FROM now()) * 1000)::float8 AS now_ms
         FROM election e
        WHERE e.status = 'RESULTS_DECLARED'
@@ -94,6 +99,7 @@ export async function removeDueElectionRecords(db: DbOrTx): Promise<ElectionRemo
         nominationsRemovedAt: date(row.nominations_ms),
         complaintOpen: row.complaint_open,
         tied: row.tied,
+        isPilot: row.is_pilot,
       },
       date(row.now_ms)!,
     );

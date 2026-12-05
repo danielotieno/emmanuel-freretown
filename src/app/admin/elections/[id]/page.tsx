@@ -287,6 +287,7 @@ export default async function ElectionPage({
           results={results.results}
           declared={e.status === "RESULTS_DECLARED"}
           paperOnly={e.isPilot || !e.onlineVoting}
+          isPilot={e.isPilot}
           turnout={results.turnout}
           countsRemoved={Boolean(results.removal?.recordsRemovedAt)}
         />
@@ -494,11 +495,12 @@ function Results(props: {
   declared: boolean;
   /** A pilot, or check-in only: the votes are paper alone. */
   paperOnly: boolean;
+  isPilot: boolean;
   turnout: ElectionResults["turnout"];
   /** A week after the declaration: who was elected and the totals only (D52). */
   countsRemoved: boolean;
 }) {
-  const { results, declared, paperOnly, turnout, countsRemoved } = props;
+  const { results, declared, paperOnly, isPilot, turnout, countsRemoved } = props;
   return (
     <section aria-labelledby="results-heading" className="mt-12">
       <h2 id="results-heading" className="text-subtitle">
@@ -530,7 +532,7 @@ function Results(props: {
         {results.map((r) => (
           <div key={r.positionId} className="px-5 py-4">
             <h3 className="text-xl">{r.title}</h3>
-            <p className="text-small text-brand">{outcomeText(r)}</p>
+            <p className="text-small text-brand">{outcomeText(r, isPilot)}</p>
             {r.outcome.kind !== "vacant" && r.outcome.kind !== "unopposed" && (
               <table className="mt-2 w-full text-left">
                 <caption className="sr-only">Votes for {r.title}</caption>
@@ -624,7 +626,10 @@ function Removal(props: {
       <p className="mt-1 text-ink-muted">
         Removed automatically, as the privacy notice says. A complaint or appeal about the result
         must be raised within 5 days of the declaration; while one is recorded here as open, nothing
-        about this election is removed.
+        more about this election is removed.
+        {removal.recordsRemovedAt &&
+          !removal.nominationsRemovedAt &&
+          " The votes and who voted are already removed: a complaint recorded now keeps the nominations until it is settled."}
       </p>
       <dl className="in-card mt-4 divide-y divide-line rounded-2xl border border-line bg-paper">
         <div className="px-5 py-4">
@@ -686,7 +691,7 @@ function Removal(props: {
   );
 }
 
-function outcomeText(r: PositionResult): string {
+function outcomeText(r: PositionResult, isPilot: boolean): string {
   const name = (id: string) =>
     r.candidates.find((c) => c.candidateId === id)?.name ?? "Name removed";
   switch (r.outcome.kind) {
@@ -697,6 +702,8 @@ function outcomeText(r: PositionResult): string {
     case "elected":
       return `${name(r.outcome.elected)}, elected`;
     case "tied":
-      return `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
+      return isPilot
+        ? `Tied: ${r.outcome.tied.map(name).join(", ")}. Settled on paper, by the paper rules`
+        : `Tied: ${r.outcome.tied.map(name).join(", ")}. A re-run between them decides`;
   }
 }

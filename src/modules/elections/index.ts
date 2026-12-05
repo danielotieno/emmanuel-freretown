@@ -30,12 +30,7 @@ export {
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
 export { writeBallotExport, type BallotExport } from "./ballot-export";
-export {
-  openComplaint,
-  removeDueElectionRecords,
-  settleComplaint,
-  type ElectionRemovalResult,
-} from "./retention";
+export { openComplaint, removeDueElectionRecords, settleComplaint } from "./retention";
 export {
   confirmOnlineTally,
   enterOnlineTally,

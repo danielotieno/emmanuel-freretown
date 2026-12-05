@@ -131,8 +131,6 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "cannot_vote";
     case "EL010":
       return "totals_pending";
-    case "EL011":
-      return "wrong_status";
     case "EL005":
     case "EL006":
       return "wrong_status";

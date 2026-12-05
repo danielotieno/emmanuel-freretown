@@ -5,6 +5,7 @@ import { getDb } from "@/app/_lib/db";
 import { AlertIcon, CheckIcon } from "@/components/icons";
 import {
   getOnlineTally,
+  removalDueAt,
   type Comparison,
   type KeptComparison,
   type Outcome,
@@ -177,6 +178,16 @@ export default async function OnlinePage({
             them; confirmed totals can&apos;t change. If any ballot failed to open or was a copy,
             say so in the minutes before entering anything.
           </p>
+          {election.isPilot && election.resultsDeclaredAt && (
+            <p className="mt-3 flex gap-2">
+              <AlertIcon className="mt-1" />
+              <span>
+                Confirm them by {formatTime(removalDueAt(election.resultsDeclaredAt, "records"))}. A
+                week after the paper result the online result is removed, and a position not
+                confirmed by then is kept as not compared.
+              </span>
+            </p>
+          )}
           {positions.length === 0 ? (
             <p className="in-card mt-6 rounded-2xl border border-line bg-paper p-5">
               No position was contested, so there are no totals to enter.

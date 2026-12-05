@@ -46,7 +46,7 @@ export interface PositionTallies {
   title: string;
   /**
    * Standing candidates (not withdrawn), by name. Once the per-candidate counts are removed,
-   * only who was elected: unsuccessful candidates leave the results then (D52).
+   * only who was elected (at a pilot, who tied): unsuccessful candidates leave the results then (D52).
    */
   candidates: { candidateId: string; name: string | null }[];
   paper: TallyLineRow[];
@@ -57,7 +57,7 @@ export interface PositionTallies {
 
 /**
  * Every position of the election in its order, with its standing candidates and both tallies,
- * or, once the election's records are removed (§7.10), who was elected and the kept totals.
+ * or, once the election's records are removed (§7.10), who was elected (or tied) and the kept totals.
  */
 export async function readTallies(db: DbOrTx, electionId: string): Promise<PositionTallies[]> {
   const lineColumns = (t: typeof paperTally | typeof onlineTally) => ({
@@ -92,7 +92,7 @@ export async function readTallies(db: DbOrTx, electionId: string): Promise<Posit
         and(
           eq(candidate.electionId, electionId),
           removed
-            ? eq(candidate.status, "ELECTED")
+            ? inArray(candidate.status, ["ELECTED", "TIED"])
             : inArray(candidate.status, [...STANDING_STATUSES]),
         ),
       )
@@ -229,9 +229,8 @@ export function resultsOf(
       };
     }
     if (p.kept) {
-      // The counts are removed (D52): who was elected, and the totals.
+      // The counts are removed (D52): who was elected (or, at a pilot, who tied), and the totals.
       const k = p.kept;
-      const elected = p.candidates[0]?.candidateId;
       return {
         positionId: p.positionId,
         title: p.title,
@@ -239,7 +238,7 @@ export function resultsOf(
         abstentions: k.paperAbstentions + (withOnline ? (k.onlineAbstentions ?? 0) : 0),
         spoilt: k.paperSpoilt,
         ballots: k.paperBallots + (withOnline ? (k.onlineBallots ?? 0) : 0),
-        outcome: elected ? { kind: "elected", elected } : { kind: "vacant" },
+        outcome: keptOutcome(ids),
       };
     }
     const paper = totalsOf(p.paper);
@@ -260,4 +259,10 @@ export function resultsOf(
       outcome: outcomeOf(ids, votes),
     };
   });
+}
+
+/** Who a position's kept candidates say came first: the one elected, those tied, or nobody. */
+function keptOutcome(ids: string[]): Outcome {
+  if (ids.length === 0) return { kind: "vacant" };
+  return ids.length === 1 ? { kind: "elected", elected: ids[0]! } : { kind: "tied", tied: ids };
 }

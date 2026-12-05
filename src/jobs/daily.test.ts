@@ -60,6 +60,21 @@ describe("runDailyJobs", () => {
     expect(JSON.stringify(lines)).not.toMatch(/Wanjiku|712345678/);
   });
 
+  it("raises an alert, without failing the job, when it reports something needing attention", async () => {
+    const { deps, lines } = harness();
+    const reports: { error: unknown; tags: Record<string, string> }[] = [];
+    deps.report = (error, tags) => void reports.push({ error, tags });
+    const failed = await runDailyJobs(
+      [ok("e.remove", { records: 0, awaitingRerun: 1, attention: 1, failed: 0 })],
+      deps,
+    );
+    expect(failed).toEqual([]);
+    expect(lines[0]).toMatchObject({ level: "info", event: "job.completed", attention: 1 });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.tags).toEqual({ job: "e.remove" });
+    expect(safeErrorFields(reports[0]!.error)).toMatchObject({ errorCode: "job_needs_attention" });
+  });
+
   it("counts a job that reports failures as failed, and raises an alert", async () => {
     const { deps, lines, reported } = harness();
     const tags: Record<string, string>[] = [];

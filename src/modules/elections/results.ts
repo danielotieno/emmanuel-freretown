@@ -1,6 +1,6 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { safeQuery, type DbOrTx } from "../../db";
-import { candidate, election, electionComplaint, electionTurnout } from "../../db/schema";
+import { election, electionComplaint, electionTurnout } from "../../db/schema";
 import * as audit from "../audit";
 import {
   lockElection,
@@ -331,13 +331,14 @@ async function removalOf(
       .from(electionComplaint)
       .where(and(eq(electionComplaint.electionId, row.id), isNull(electionComplaint.settledAt))),
   );
-  const [tied] = await safeQuery(() =>
-    db
-      .select({ id: candidate.id })
-      .from(candidate)
-      .where(and(eq(candidate.electionId, row.id), eq(candidate.status, "TIED")))
-      .limit(1),
+  // The database's clock, as the removal functions use (§7.10), not the Worker's.
+  const { rows } = await safeQuery(() =>
+    db.execute<{ tied: boolean; now_ms: number }>(sql`
+      SELECT EXISTS (SELECT 1 FROM candidate c
+                      WHERE c.election_id = ${row.id} AND c.status = 'TIED') AS tied,
+             (extract(epoch FROM now()) * 1000)::float8 AS now_ms`),
   );
+  const { tied, now_ms } = rows[0]!;
   return {
     recordsRemovedAt: row.recordsRemovedAt,
     nominationsRemovedAt: row.nominationsRemovedAt,
@@ -348,9 +349,10 @@ async function removalOf(
         recordsRemovedAt: row.recordsRemovedAt,
         nominationsRemovedAt: row.nominationsRemovedAt,
         complaintOpen: Boolean(complaint),
-        tied: Boolean(tied),
+        tied,
+        isPilot: row.isPilot,
       },
-      new Date(),
+      new Date(Number(now_ms)),
     ),
   };
 }

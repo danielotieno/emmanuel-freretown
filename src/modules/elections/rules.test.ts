@@ -259,6 +259,7 @@ describe("removalPlan (D51–D53, database-design.md §7.10)", () => {
     nominationsRemovedAt: null,
     complaintOpen: false,
     tied: false,
+    isPilot: false,
     ...overrides,
   });
 
@@ -307,7 +308,17 @@ describe("removalPlan (D51–D53, database-design.md §7.10)", () => {
     });
   });
 
-  it("waits for a re-run's result when a position is tied (D51)", () => {
+  it("waits for a re-run's result when an official election's position is tied (D51)", () => {
     expect(removalPlan(state({ tied: true }), at(30))).toEqual({ kind: "awaiting_rerun" });
+  });
+
+  it("removes a tied pilot on time: the paper rules settled the tie", () => {
+    const pilot = state({ tied: true, isPilot: true });
+    expect(removalPlan(pilot, at(6))).toEqual({ kind: "not_yet", next: at(7) });
+    expect(removalPlan(pilot, at(7, 1))).toEqual({ kind: "due", steps: ["records"] });
+    expect(removalPlan({ ...pilot, recordsRemovedAt: at(8) }, at(14, 1))).toEqual({
+      kind: "due",
+      steps: ["nominations"],
+    });
   });
 });

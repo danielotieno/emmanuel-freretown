@@ -196,7 +196,7 @@ export const candidate = pgTable(
     check("candidate_source_check", sql`${t.source} IN ('PRE','FLOOR')`),
     check(
       "candidate_nomination_check",
-      sql`(${t.nominatedByMemberId} IS NOT NULL AND ${t.secondedByMemberId} IS NOT NULL) OR (${t.nominatedByMemberId} IS NULL AND ${t.secondedByMemberId} IS NULL AND ${t.status} = 'ELECTED')`,
+      sql`(${t.nominatedByMemberId} IS NOT NULL AND ${t.secondedByMemberId} IS NOT NULL) OR (${t.nominatedByMemberId} IS NULL AND ${t.secondedByMemberId} IS NULL AND ${t.status} IN ('ELECTED', 'TIED'))`,
     ),
     check(
       "candidate_status_check",

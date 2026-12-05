@@ -37,7 +37,7 @@ export const DONE_MESSAGES: Record<string, string> = {
   withdrawn: "Recorded: the nomination is withdrawn.",
   round: "Round created. Elections can now be added to it.",
   complaint_open:
-    "Recorded: a complaint is open. Nothing about this election is removed until it is settled.",
+    "Recorded: a complaint is open. Nothing more about this election is removed until it is settled.",
   complaint_settled:
     "Recorded: the complaint is settled. What has fallen due is removed at the next daily run.",
 };

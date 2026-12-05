@@ -113,6 +113,43 @@ describe("seedDemoElections", () => {
     });
   });
 
+  it("is removed with whatever its declaration and removal left (#121)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const tables = ["online_tally", "election_turnout", "position_totals", "election_complaint"];
+      const counts = () =>
+        asOwner(tx, async () => {
+          const n: number[] = [];
+          for (const t of tables) n.push(await count(tx, t)); // one query at a time on the client
+          return n;
+        });
+      const before = await counts();
+      await asOwner(tx, () => seedDemoElections(client, WINDOW));
+      // A row in each table a declared and partly removed election has, put there directly as
+      // the owner: driving the demo election through its results is election-removal.test.ts's.
+      await asOwner(tx, () =>
+        tx.execute(sql`
+          ALTER TABLE online_tally DISABLE TRIGGER online_tally_guard;
+          ALTER TABLE election_complaint DISABLE TRIGGER election_complaint_guard;
+          WITH p AS (SELECT p.id, p.election_id FROM position p JOIN election e ON e.id = p.election_id
+                      WHERE e.title LIKE 'Demo: %' ORDER BY p.id LIMIT 1),
+               t AS (INSERT INTO election_turnout (election_id, eligible, voted_online, voted_manual)
+                     SELECT election_id, 12, 3, 4 FROM p),
+               o AS (INSERT INTO online_tally (election_id, position_id, line, votes, entered_by_user_id)
+                     SELECT election_id, id, 'ABSTAIN', 1, 'test-committee-seed' FROM p),
+               k AS (INSERT INTO position_totals (position_id, election_id, paper_ballots,
+                                                  paper_abstentions, paper_spoilt)
+                     SELECT id, election_id, 7, 1, 0 FROM p)
+          INSERT INTO election_complaint (election_id, opened_by_user_id)
+          SELECT election_id, 'test-committee-seed' FROM p;
+          ALTER TABLE online_tally ENABLE TRIGGER online_tally_guard;
+          ALTER TABLE election_complaint ENABLE TRIGGER election_complaint_guard;`),
+      );
+      await asOwner(tx, () => removeDemoElections(client));
+      expect(await counts()).toEqual(before);
+    });
+  });
+
   it("refuses a database that looks like production", () => {
     expect(() => refuseProduction(new URL("postgres://u@ep-x.neon.tech/ack_production"))).toThrow();
     expect(() => refuseProduction(new URL("postgres://u@prod-db.example/ack"))).toThrow();

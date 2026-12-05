@@ -1161,7 +1161,7 @@
         },
         "candidate_nomination_check": {
           "name": "candidate_nomination_check",
-          "value": "(\"candidate\".\"nominated_by_member_id\" IS NOT NULL AND \"candidate\".\"seconded_by_member_id\" IS NOT NULL) OR (\"candidate\".\"nominated_by_member_id\" IS NULL AND \"candidate\".\"seconded_by_member_id\" IS NULL AND \"candidate\".\"status\" = 'ELECTED')"
+          "value": "(\"candidate\".\"nominated_by_member_id\" IS NOT NULL AND \"candidate\".\"seconded_by_member_id\" IS NOT NULL) OR (\"candidate\".\"nominated_by_member_id\" IS NULL AND \"candidate\".\"seconded_by_member_id\" IS NULL AND \"candidate\".\"status\" IN ('ELECTED', 'TIED'))"
         },
         "candidate_status_check": {
           "name": "candidate_status_check",
