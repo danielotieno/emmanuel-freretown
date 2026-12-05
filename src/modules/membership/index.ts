@@ -22,6 +22,7 @@ export {
   openMember,
   searchMembers,
   transferMemberHbc,
+  type MemberChangeDone,
   type MemberChangeRefusal,
   type MemberChangeResult,
   type MemberDetailsFields,
@@ -30,6 +31,17 @@ export {
   type MemberListItem,
   type MemberStatus,
 } from "./records";
+export {
+  approvePhoneChange,
+  getPendingPhoneChange,
+  listPendingPhoneChanges,
+  rejectPhoneChange,
+  withdrawPhoneChange,
+  type PendingPhoneChange,
+  type PendingPhoneChangeItem,
+  type PhoneChangeRefusal,
+  type PhoneChangeResult,
+} from "./phone-change";
 export { decodeCsvFile } from "./csv";
 export { exportActiveMembers } from "./export";
 export {

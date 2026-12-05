@@ -211,6 +211,20 @@
       "when": 1796472539007,
       "tag": "0029_election_removal_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796478311531,
+      "tag": "0030_election_safeguards",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796478326073,
+      "tag": "0031_election_safeguards_rules",
+      "breakpoints": true
     }
   ]
 }

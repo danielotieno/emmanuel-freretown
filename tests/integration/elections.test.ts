@@ -22,6 +22,7 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { testDatabaseUrl } from "./env";
 import { asOwner, staffUser } from "./staff";
 
@@ -97,6 +98,8 @@ async function electionRow(tx: Transaction, electionId: string) {
 }
 
 async function advance(tx: Transaction, electionId: string, to: string, actor = COMMITTEE) {
+  // D58: an HBC or department election closes nominations only after its list check.
+  if (to === "NOMINATIONS_CLOSED") await recordTestListCheck(tx, electionId);
   return advanceElection(tx, actor, {
     electionId,
     version: await versionOf(tx, electionId),

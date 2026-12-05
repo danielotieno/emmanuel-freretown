@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Locale } from "../../i18n/locale";
 import { m } from "../../paraglide/messages";
 import { SafeError } from "../observability";
-import { renderOtpSms, renderSms, SMS_TEMPLATES, validateSmsParams } from "./templates";
+import {
+  renderOtpSms,
+  renderSms,
+  SMS_TEMPLATES,
+  smsTemplateHasReference,
+  validateSmsParams,
+} from "./templates";
 
 // One SMS part is 160 GSM-7 characters; anything longer is billed as two or more (and counts
 // more than once against nothing: the cap counts messages). Keep every template to one part,
@@ -17,11 +23,13 @@ const from = (locale: Locale) => `${m.site_name({}, { locale })}: `;
 describe("SMS templates (FR-8, NFR-5)", () => {
   for (const template of SMS_TEMPLATES) {
     for (const locale of ["en", "sw"] as const) {
-      it(`${template} (${locale}) names the church, fits one plain SMS and carries the reference`, () => {
-        const text = renderSms(template, { reference: "REG-7K3M9" }, locale);
+      it(`${template} (${locale}) names the church, fits one plain SMS and carries only its parameters`, () => {
+        const params = smsTemplateHasReference(template) ? { reference: "REG-7K3M9" } : {};
+        const text = renderSms(template, params, locale);
         expect(text.length).toBeLessThanOrEqual(ONE_PART);
         expect(text).toMatch(PLAIN);
-        expect(text).toContain("REG-7K3M9");
+        if (smsTemplateHasReference(template)) expect(text).toContain("REG-7K3M9");
+        else expect(text).not.toMatch(/REG-|[0-9]/);
         expect(text.slice(0, from(locale).length)).toBe(from(locale));
       });
     }
@@ -29,8 +37,14 @@ describe("SMS templates (FR-8, NFR-5)", () => {
 
   it("has Kiswahili text different from English for every template", () => {
     for (const template of SMS_TEMPLATES) {
-      const p = { reference: "REG-7K3M9" };
+      const p = smsTemplateHasReference(template) ? { reference: "REG-7K3M9" } : {};
       expect(renderSms(template, p, "sw")).not.toBe(renderSms(template, p, "en"));
+    }
+  });
+
+  it("refuses any parameter on the old number's SMS (D58)", () => {
+    for (const params of [{ reference: "REG-7K3M9" }, { phone: "+254700000001" }, null]) {
+      expect(() => validateSmsParams("member.phone_changed", params)).toThrow(SafeError);
     }
   });
 

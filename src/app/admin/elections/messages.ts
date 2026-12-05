@@ -1,4 +1,9 @@
-import type { ElectionDetail, ElectionRefusal, ElectionStatus } from "@/modules/elections";
+import type {
+  ElectionDetail,
+  ElectionRefusal,
+  ElectionStatus,
+  SignerRole,
+} from "@/modules/elections";
 
 /** An election's status in words. Staff screens are English-only (NFR-5). */
 export const STATUS_NAMES: Record<ElectionStatus, string> = {
@@ -54,6 +59,8 @@ export const REFUSAL_MESSAGES: Partial<Record<ElectionRefusal, string>> = {
     "Nominations can't close yet: a nomination is still waiting for the nominee's answer. Record that they accepted, or withdraw it.",
   candidate_not_eligible:
     "Nominations can't close yet: an accepted candidate isn't in this election's list of voters. Withdraw that nomination first.",
+  list_check_pending:
+    "Nominations can't close yet: the list check isn't recorded. Print the list, have it checked and signed, and record it (D58).",
   not_ready:
     "Voting can't open yet. It needs the voting window, and with online voting the committee must enter the public key and confirm its fingerprint.",
   committee_member: "This member is on the election committee, so they can't be a candidate.",
@@ -64,6 +71,15 @@ export const REFUSAL_MESSAGES: Partial<Record<ElectionRefusal, string>> = {
   totals_pending:
     "Every contested position's totals must be entered and confirmed before the election is tallied.",
   already_recorded: "A complaint about this election is already open.",
+};
+
+/** Who signed a list check (D58, D62). */
+export const SIGNER_ROLE_NAMES: Record<SignerRole, string> = {
+  HBC_CHAIR: "The HBC's chairperson",
+  ALL_HBC_CHAIR: "The chairperson for all HBCs (the HBC's chairperson is standing)",
+  DEPARTMENT_LEADER: "The department's leader",
+  PATRON_OR_MATRON: "The department's Patron or Matron (the leader is standing)",
+  COMMITTEE_MEMBER: "An election committee member (the others are standing, or there is none)",
 };
 
 export const refusalMessage = (reason: ElectionRefusal): string =>

@@ -67,7 +67,13 @@ async function person(name: string) {
 test.afterAll(async () => {
   await disableCreatedStaff();
   await asOwner(async (client) => {
-    for (const table of ["electorate_entry", "candidate", "position"]) {
+    for (const table of [
+      "electorate_entry",
+      "election_list_removal",
+      "election_list_check",
+      "candidate",
+      "position",
+    ]) {
       await client.query(`DELETE FROM ${table} WHERE election_id = ANY($1)`, [elections]);
     }
     await client.query("DELETE FROM election WHERE id = ANY($1)", [elections]);
@@ -249,6 +255,34 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   expect(page.url()).toBe(`${ADMIN}/elections/${electionId}?refused=nominations_pending`);
   await page.getByRole("button", { name: `Accepted by ${baraka.name}` }).click();
   await expect(page.getByText("Recorded: the nominee accepted.")).toBeVisible();
+  // Nor before the HBC's list is checked (D58, #139).
+  await page.getByLabel(/nominations can't be opened again/).check();
+  await page.getByRole("button", { name: "Close nominations" }).click();
+  await expect(page.getByText(/Nominations can't close yet: the list check/)).toBeVisible();
+  expect(page.url()).toBe(`${ADMIN}/elections/${electionId}?refused=list_check_pending`);
+
+  // The list: names only, numbered, printed and checked on paper, then recorded.
+  await page.getByRole("link", { name: /List check \(D58\)/ }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "List check: Zion Freretown" }),
+  ).toBeVisible();
+  await expect(page.getByRole("cell", { name: achieng.name })).toBeVisible();
+  await expect(page.getByText(achieng.fwoNumber)).toHaveCount(0);
+  await expectNoAxeViolations(page);
+  await page.getByRole("button", { name: "Record the list check" }).click();
+  await expect(page.getByText("Choose who signed the list.")).toBeVisible();
+  await page.getByLabel("The HBC's chairperson", { exact: true }).check();
+  await page.getByLabel("Their name").fill("Test Chairperson");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+  await page.getByLabel("Date signed").fill(today);
+  await page.getByLabel(/This matches the signed list/).check();
+  await page.getByRole("button", { name: "Record the list check" }).click();
+  await expect(page.getByText(/List check recorded\./)).toBeVisible();
+  // Nothing typed reaches the address bar (rule 2).
+  expect(page.url()).toBe(`${ADMIN}/elections/${electionId}/list?done=recorded`);
+  await expect(page.getByText("Test Chairperson", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "The election" }).click();
+
   await page.getByLabel(/nominations can't be opened again/).check();
   await page.getByRole("button", { name: "Close nominations" }).click();
   await expect(page.getByText(/Nominations are closed\./)).toBeVisible();

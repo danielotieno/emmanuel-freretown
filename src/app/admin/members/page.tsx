@@ -4,15 +4,18 @@ import type { ReactNode } from "react";
 import { getDb } from "@/app/_lib/db";
 import { requireStaff } from "@/app/_lib/staff";
 import { ChevronIcon } from "@/components/icons";
+import { staffNames } from "@/modules/access";
 import {
   listMembers,
+  listPendingPhoneChanges,
   MEMBER_STATUSES,
   type MemberListFilters,
   type MemberStatus,
 } from "@/modules/membership";
 import { listActiveDepartments, listActiveHbcs, unitNames } from "@/modules/organisation";
+import { formatDateTime } from "../review/format";
 import { MemberList } from "./member-list";
-import { STATUS_NAMES } from "./names";
+import { REMOVED_NAME, STATUS_NAMES } from "./names";
 import { SearchForm } from "./search-form";
 import { StaffShell } from "../_components/staff-shell";
 
@@ -47,12 +50,17 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
   const staff = await requireStaff("MEMBERSHIP_ADMIN");
   const filters = filtersOf(await searchParams);
   const db = await getDb();
-  const [{ items, total }, hbcs, departments, units] = await Promise.all([
+  const [{ items, total }, hbcs, departments, units, phoneChanges] = await Promise.all([
     listMembers(db, filters),
     listActiveHbcs(db),
     listActiveDepartments(db),
     unitNames(db),
+    listPendingPhoneChanges(db),
   ]);
+  const requesters = await staffNames(
+    db,
+    phoneChanges.map((p) => p.requestedByUserId),
+  );
   const filtered = Object.values(filters).some(Boolean);
   // A link from the overview or the units page may name a unit that has since been deactivated:
   // it is still listed, so the filter shows what it is filtering by.
@@ -78,6 +86,34 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
         The official registry. Open a record to view it, correct the details, move the member to
         another HBC or change their status.
       </p>
+
+      {phoneChanges.length > 0 && (
+        <section aria-labelledby="phone-changes-heading" className="mt-8">
+          <h2 id="phone-changes-heading" className="text-subtitle">
+            Phone changes waiting for approval
+          </h2>
+          <p className="mt-2 text-ink-muted">
+            An election that counts these members is under way, so a second staff user approves each
+            change of mobile number (D58). Open the record to approve or reject it.
+          </p>
+          <ul className="in-card mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-paper text-card">
+            {phoneChanges.map((p) => (
+              <li key={p.id}>
+                <Link
+                  href={`/members/${p.memberId}`}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-5 py-3 hover:bg-mist"
+                >
+                  <span>{p.fullName ?? REMOVED_NAME}</span>
+                  <span className="text-small text-ink-muted">
+                    Asked for by {requesters.get(p.requestedByUserId) ?? "a staff member"},{" "}
+                    {formatDateTime(p.requestedAt)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <SearchForm />
 

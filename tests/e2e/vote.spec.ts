@@ -84,6 +84,7 @@ async function removeElection(electionId: string, members: string[] = []) {
       "pilot_paper_checkin",
       "voter_participation",
       "electorate_entry",
+      "election_list_check",
       "candidate",
       "position",
     ]) {
@@ -175,6 +176,13 @@ async function pilotWithVotingOpen(electionId: string): Promise<Setup> {
         );
       }
     }
+    // D58: the HBC's list is checked before nominations close (#139). A synthetic signer.
+    await client.query(
+      `INSERT INTO election_list_check (election_id, signer_name, signer_role, signed_on,
+                                        recorded_by_user_id)
+       VALUES ($1, 'Test Signer', 'HBC_CHAIR', (now() AT TIME ZONE 'Africa/Nairobi')::date, 'e2e')`,
+      [electionId],
+    );
     await client.query(`UPDATE election SET status = 'NOMINATIONS_CLOSED' WHERE id = $1`, [
       electionId,
     ]);

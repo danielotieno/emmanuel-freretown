@@ -11,6 +11,7 @@ import {
   transferMemberHbc,
   type MemberDetailsFields,
 } from "../../src/modules/membership";
+import { RATE_LIMIT_SECRET } from "./env";
 import { connectTestDrizzle, rolledBack } from "./db";
 import { asOwner } from "./staff";
 
@@ -231,6 +232,7 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
       const id = await aMember(tx, { fullName: "Test Misspelt Person", phone: "+254700229101" });
       const choir = await idOf(tx, "department", "Kiswahili Choir");
       const result = await editMemberDetails(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         memberId: id,
         version: await versionOf(tx, id),
         fields: details({
@@ -243,7 +245,7 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
         actor: ADMIN,
         requestId: "req-22-edit",
       });
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual({ ok: true, smsId: expect.any(String) });
       expect(await memberRow(tx, id)).toMatchObject({
         full_name: "Test Corrected Person",
         phone_e164: "+254700229102",
@@ -281,13 +283,14 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
       const id = await aMember(tx, { phone: "+254700229111" });
       const english = await idOf(tx, "department", "English Choir");
       const result = await editMemberDetails(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         memberId: id,
         version: 0,
         fields: details({ noPersonalPhone: true, phone: "0700 229 111", departmentIds: [english] }),
         reason: "Shares the family phone (D28)",
         actor: ADMIN,
       });
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual({ ok: true, smsId: expect.any(String) });
       expect((await memberRow(tx, id)).phone_e164).toBeNull();
       const [entry] = await auditOf(tx, id);
       expect(entry!.before).toEqual({ phoneE164: "+254700229111" });
@@ -303,6 +306,7 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
       const same = details({ phone: "0700229121", departmentIds: [english] });
       const edit = (over: Partial<Parameters<typeof editMemberDetails>[1]>) =>
         editMemberDetails(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
           memberId: id,
           version: 0,
           fields: same,
@@ -341,6 +345,7 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
       await aMember(tx, { phone: "+254700229131", status: "INACTIVE" });
       const id = await aMember(tx, { phone: "+254700229132" });
       const result = await editMemberDetails(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         memberId: id,
         version: 0,
         fields: details({ phone: "0700229131" }),
@@ -365,6 +370,7 @@ describe("editMemberDetails (FR-6: every edit needs a reason and is audited)", (
 
       const edit = (departmentIds: string[], fullName = "Test Person") =>
         editMemberDetails(tx, {
+          rateLimitSecret: RATE_LIMIT_SECRET,
           memberId: id,
           version: 0,
           fields: details({ fullName, phone: "0700229141", departmentIds }),
@@ -452,6 +458,7 @@ describe("changeMemberStatus (FR-6, domain-model.md §3)", () => {
         expect(await phoneBelongsToMember(tx, phone)).toBe(false);
         expect(
           await editMemberDetails(tx, {
+            rateLimitSecret: RATE_LIMIT_SECRET,
             memberId: other,
             version: 0,
             fields: details({
@@ -461,7 +468,7 @@ describe("changeMemberStatus (FR-6, domain-model.md §3)", () => {
             reason: "Inherited the phone",
             actor: ADMIN,
           }),
-        ).toEqual({ ok: true });
+        ).toMatchObject({ ok: true });
 
         // Closed: nothing about the record changes any more.
         const version = await versionOf(tx, id);
@@ -472,6 +479,7 @@ describe("changeMemberStatus (FR-6, domain-model.md §3)", () => {
         });
         expect(
           await editMemberDetails(tx, {
+            rateLimitSecret: RATE_LIMIT_SECRET,
             ...base,
             fields: details({ fullName: "Test Changed", noPersonalPhone: true }),
           }),

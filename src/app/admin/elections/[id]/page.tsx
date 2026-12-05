@@ -132,6 +132,8 @@ export default async function ElectionPage({
   const next = NEXT[e.status];
   const nominating = e.status === "NOMINATIONS_OPEN";
   const committee = mayDo(staff.grants, "keysAndBallots");
+  const safeguards =
+    mayDo(staff.grants, "safeguards") && e.status !== "DRAFT" && e.electorate !== null;
 
   return (
     <StaffShell staff={staff} current="elections" width="prose">
@@ -299,6 +301,44 @@ export default async function ElectionPage({
           declaredAt={results.resultsDeclaredAt}
           removal={results.removal}
         />
+      )}
+
+      {safeguards && (
+        <section aria-labelledby="safeguards-heading" className="mt-12">
+          <h2 id="safeguards-heading" className="text-subtitle">
+            Safeguards
+          </h2>
+          <ul className="in-card mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-paper">
+            {e.listCheckRecorded !== null && (
+              <li>
+                <Link
+                  href={`/elections/${e.id}/list`}
+                  prefetch={false}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-5 py-3 hover:bg-mist"
+                >
+                  <span>List check (D58)</span>
+                  <span className="text-small text-ink-muted">
+                    {e.listCheckRecorded
+                      ? "Recorded"
+                      : nominating
+                        ? "Not recorded yet: needed before nominations close"
+                        : "Not recorded"}
+                  </span>
+                </Link>
+              </li>
+            )}
+            <li>
+              <Link
+                href={`/elections/${e.id}/integrity`}
+                prefetch={false}
+                className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-5 py-3 hover:bg-mist"
+              >
+                <span>Integrity report (D58)</span>
+                <span className="text-small text-ink-muted">Read it before voting opens</span>
+              </Link>
+            </li>
+          </ul>
+        </section>
       )}
 
       {e.electorate && (

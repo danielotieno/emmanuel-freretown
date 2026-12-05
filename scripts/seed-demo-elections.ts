@@ -156,6 +156,13 @@ export async function seedDemoElections(client: ClientBase, window: Window): Pro
       `UPDATE election SET voting_opens_at = $2, voting_closes_at = $3 WHERE id = $1`,
       [electionId, window.opensAt, window.closesAt],
     );
+    // D58: the HBC's list is checked before nominations close (#139). A synthetic signer.
+    await client.query(
+      `INSERT INTO election_list_check (election_id, signer_name, signer_role, signed_on,
+                                        recorded_by_user_id)
+       VALUES ($1, 'Demo Signer', 'HBC_CHAIR', (now() AT TIME ZONE 'Africa/Nairobi')::date, $2)`,
+      [electionId, ACTOR],
+    );
     await client.query(`UPDATE election SET status = 'NOMINATIONS_CLOSED' WHERE id = $1`, [
       electionId,
     ]);
@@ -210,12 +217,15 @@ export async function removeDemoElections(client: ClientBase): Promise<Removed> 
     "pilot_paper_checkin",
     "voter_participation",
     "electorate_entry",
+    "election_list_removal",
+    "election_list_check",
     "candidate",
     "position",
   ]) {
     await client.query(`DELETE FROM ${table} WHERE election_id = ANY($1)`, [electionIds]);
   }
   await client.query("DELETE FROM election WHERE id = ANY($1)", [electionIds]);
+  await client.query("DELETE FROM phone_change_request WHERE member_id = ANY($1)", [memberIds]);
   await client.query("DELETE FROM department_membership WHERE member_id = ANY($1)", [memberIds]);
   await client.query("DELETE FROM member_hbc_assignment WHERE member_id = ANY($1)", [memberIds]);
   await client.query("DELETE FROM member WHERE id = ANY($1)", [memberIds]);

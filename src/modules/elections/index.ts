@@ -29,6 +29,21 @@ export {
   type Nomination,
 } from "./admin";
 export { countBallots, exportBallots } from "./ballots";
+export {
+  getElectionList,
+  getIntegrityReport,
+  hasListCheck,
+  nairobiDay,
+  recordListCheck,
+  SIGNER_ROLES,
+  type ElectionList,
+  type IntegrityReport,
+  type ListCheck,
+  type ListCheckField,
+  type ListCheckResult,
+  type PerStaff,
+  type SignerRole,
+} from "./safeguards";
 export { writeBallotExport, type BallotExport } from "./ballot-export";
 export { openComplaint, removeDueElectionRecords, settleComplaint } from "./retention";
 export {
