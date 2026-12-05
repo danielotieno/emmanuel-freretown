@@ -11,7 +11,8 @@ import {
   transferMemberHbc,
   type MemberDetailsFields,
 } from "../../src/modules/membership";
-import { connectTestDrizzle, rolledBack, withOwner } from "./db";
+import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 
 // Member records (issue #22, FR-6, D20, D31) against real Postgres, as app_runtime. Every
 // person is synthetic; staff are made-up user ids. FWO numbers and phones start 22 so they
@@ -49,7 +50,7 @@ async function aMember(
   const judea = await idOf(tx, "hbc", "Judea");
   const choir = await idOf(tx, "department", "English Choir");
   // As the owner: app_runtime can't date a period back (#219).
-  return withOwner(tx, async () => {
+  return asOwner(tx, async () => {
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO member (fwo_number, full_name, phone_e164, language, status, status_reason)
       VALUES (${fwo}, ${over.fullName ?? "Test Person"}, ${phone}, 'en', ${status},

@@ -29,12 +29,23 @@ export async function asApp(tx: Transaction) {
   await tx.execute(sql`SET LOCAL ROLE app_runtime`);
 }
 
+/**
+ * Runs `fn` as the owner, then returns to the role the transaction had (`app_runtime` after
+ * `asApp`). Helpers that date a member's approval or membership periods back use it: the owner
+ * may, app_runtime can't (#219, database-design.md §4). `fn` runs in a savepoint, so if it fails
+ * the role can still be set back and its own error is the one reported.
+ */
 export async function asOwner<T>(tx: Transaction, fn: () => Promise<T>): Promise<T> {
+  const { rows } = await tx.execute<{ role: string; owner: boolean }>(
+    sql`SELECT current_user AS role, current_user = session_user AS owner`,
+  );
+  const { role, owner } = rows[0]!;
+  if (owner) return fn();
   await tx.execute(sql`RESET ROLE`);
   try {
-    return await fn();
+    return await tx.transaction(() => fn());
   } finally {
-    await asApp(tx);
+    await tx.execute(sql`SET LOCAL ROLE ${sql.identifier(role)}`);
   }
 }
 

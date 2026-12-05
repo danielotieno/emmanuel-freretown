@@ -21,7 +21,7 @@ import {
   withdrawCandidacy,
   type ElectionActor,
 } from "../../src/modules/elections";
-import { connectTestDrizzle, rolledBack, withOwner } from "./db";
+import { connectTestDrizzle, rolledBack } from "./db";
 import { testDatabaseUrl } from "./env";
 import { asOwner, staffUser } from "./staff";
 
@@ -64,7 +64,7 @@ async function aMember(
   const createdAt = options.approved === "now" ? sql`now()` : sql`now() - interval '1 day'`;
   const hbc = await hbcId(tx, options.hbc ?? "Jerusalem");
   // As the owner: app_runtime can't date an approval or a period back (#219).
-  return withOwner(tx, async () => {
+  return asOwner(tx, async () => {
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
       VALUES (${`32${String(counter).padStart(4, "0")}`}, ${name}, ${phone}, 'en', ${createdAt})
@@ -658,7 +658,7 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
    */
   async function transfer(tx: Transaction, memberId: string, to: string) {
     const hbc = await hbcId(tx, to);
-    await withOwner(tx, async () => {
+    await asOwner(tx, async () => {
       await tx.execute(sql`
         UPDATE member_hbc_assignment SET valid_to = now() + interval '1 hour'
          WHERE member_id = ${memberId} AND valid_to IS NULL`);

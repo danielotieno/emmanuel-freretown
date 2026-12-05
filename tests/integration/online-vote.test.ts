@@ -28,7 +28,8 @@ import {
   verifyPhoneChallenge,
   type OtpPurpose,
 } from "../../src/modules/verification";
-import { connectTestDrizzle, rolledBack, withOwner } from "./db";
+import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 
 // Online voting at /vote (#34, D27, D57, D71, E1, ADR 0004, database-design.md §7.8) against
 // real Postgres, as app_runtime. Every person is synthetic. FWO numbers start 34 and phones
@@ -71,7 +72,7 @@ async function aMember(
   const fwoNumber = `34${n}`;
   const phoneE164 = `+25470034${n}`;
   // As the owner: app_runtime can't date an approval or a period back (#219).
-  const { rows } = await withOwner(tx, () =>
+  const { rows } = await asOwner(tx, () =>
     tx.execute<{ id: string }>(sql`
       WITH m AS (
         INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)

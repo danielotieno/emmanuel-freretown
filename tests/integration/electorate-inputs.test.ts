@@ -99,6 +99,7 @@ describe("member.created_at (D22)", () => {
   it("can't be updated by app_runtime", async () => {
     await rolledBack(db, async (tx) => {
       const memberId = await aMember(tx);
+      await asApp(tx);
       expect(
         await sqlState(
           tx,

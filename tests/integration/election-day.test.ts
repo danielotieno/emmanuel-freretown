@@ -23,7 +23,8 @@ import {
   updateElection,
   type ElectionActor,
 } from "../../src/modules/elections";
-import { connectTestDrizzle, rolledBack, withOwner } from "./db";
+import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 import { testDatabaseUrl } from "./env";
 
 // Election day (#35, database-design.md §7.7, D38, D71, D72) against real Postgres, as
@@ -55,7 +56,7 @@ async function aMember(tx: Transaction, name = "Test Voter", hbc = "Jerusalem") 
   counter++;
   const n = String(counter).padStart(4, "0");
   // As the owner: app_runtime can't date an approval or a period back (#219).
-  const { rows } = await withOwner(tx, () =>
+  const { rows } = await asOwner(tx, () =>
     tx.execute<{ id: string }>(sql`
       WITH m AS (
         INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)

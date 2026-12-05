@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { TransactionRollbackError } from "drizzle-orm/errors";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Client, DatabaseError } from "pg";
@@ -31,25 +30,6 @@ export async function rolledBack(db: Database, fn: (tx: Transaction) => Promise<
     });
   } catch (error) {
     if (!(error instanceof TransactionRollbackError)) throw error;
-  }
-}
-
-/**
- * Runs `fn` as the owner, then returns to the role the transaction had (`app_runtime` after
- * `SET LOCAL ROLE`). Test helpers that date a member's approval or membership periods back use
- * it: the owner may, app_runtime can't (#219, database-design.md §4).
- */
-export async function withOwner<T>(tx: Transaction, fn: () => Promise<T>): Promise<T> {
-  const { rows } = await tx.execute<{ role: string; owner: boolean }>(
-    sql`SELECT current_user AS role, current_user = session_user AS owner`,
-  );
-  const { role, owner } = rows[0]!;
-  if (owner) return fn();
-  await tx.execute(sql`RESET ROLE`);
-  try {
-    return await fn();
-  } finally {
-    await tx.execute(sql`SET LOCAL ROLE ${sql.identifier(role)}`);
   }
 }
 

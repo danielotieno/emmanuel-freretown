@@ -25,7 +25,8 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { readBallotExport } from "../../src/modules/elections/ballot-export";
-import { connectTestDrizzle, rolledBack, withOwner } from "./db";
+import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 
 // Results (#36, database-design.md §7.9, ADR 0004 §3, §7, D38, D52, D53) against real Postgres,
 // as app_runtime. Every person is synthetic. FWO numbers start 36 and phones +25470036, so they
@@ -57,7 +58,7 @@ async function aMember(tx: Transaction, name: string) {
   counter++;
   const n = String(counter).padStart(4, "0");
   // As the owner: app_runtime can't date an approval or a period back (#219).
-  const { rows } = await withOwner(tx, () =>
+  const { rows } = await asOwner(tx, () =>
     tx.execute<{ id: string }>(sql`
       WITH m AS (
         INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
