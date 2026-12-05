@@ -114,6 +114,8 @@ test.describe("without JavaScript", () => {
 });
 
 test("has no WCAG 2.2 AA violations", async ({ page }) => {
+  // The online-voting band (#226) is here only while vote.spec.ts has a pilot open; that spec
+  // scans the homepage with it.
   await page.goto("/");
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

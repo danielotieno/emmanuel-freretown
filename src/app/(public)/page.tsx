@@ -33,8 +33,8 @@ export default async function HomePage() {
   // The HBC names come from Cloudflare's cache when it has them, so most views don't touch the
   // database (#88). The page never fails or waits long because the list can't load: after
   // DB_TIMEOUT_MS it renders the section without names, and nothing is cached.
-  // Online voting's state is cached the same way, for a few minutes (#226). On any failure the
-  // band is left out: the footer still links to /vote.
+  // Online voting's state is cached the same way, for a time that depends on the answer (#226).
+  // On any failure the band is left out: the footer still links to /vote.
   const [hbcs, voting] = await Promise.all([
     cachedJson(defaultEdgeCache(), await cacheKey("hbcs-active/v1"), HBC_CACHE_SECONDS, () =>
       withTimeout(
@@ -45,11 +45,15 @@ export default async function HomePage() {
       (await getLogger()).error("home.hbcs_failed", error);
       return [];
     }),
-    cachedJson(defaultEdgeCache(), await cacheKey("online-voting/v1"), VOTING_CACHE_SECONDS, () =>
-      withTimeout(
-        getDb().then((db) => onlineVotingState(db)),
-        DB_TIMEOUT_MS,
-      ),
+    cachedJson(
+      defaultEdgeCache(),
+      await cacheKey("online-voting/v1"),
+      (state) => VOTING_CACHE_SECONDS[state],
+      () =>
+        withTimeout(
+          getDb().then((db) => onlineVotingState(db)),
+          DB_TIMEOUT_MS,
+        ),
     ).catch(async (error: unknown): Promise<OnlineVotingState> => {
       (await getLogger()).error("home.voting_state_failed", error);
       return "none";
@@ -533,10 +537,17 @@ const DB_TIMEOUT_MS = 5000;
 // hours to appear on the homepage. The registration form reads the register directly.
 const HBC_CACHE_SECONDS = 6 * 60 * 60;
 
-// Online voting opens and closes at set times, so the band may be up to five minutes late to
-// appear or go; /vote itself always reads the database. At most one query per five minutes per
-// Cloudflare data centre, so Neon can still sleep between elections' busy hours.
-const VOTING_CACHE_SECONDS = 5 * 60;
+// How long each answer about online voting is kept (#226). Between elections, the usual state,
+// "none" is kept as long as the HBC list, so the homepage doesn't wake Neon (#88): a new
+// election's band can take up to six hours to appear after its nominations open, days before
+// voting. "coming" is kept an hour, so the open band can be an hour late; until then the coming
+// band already leads to /vote, which always reads the database. "open" is kept five minutes, so
+// the band goes soon after voting closes; Neon is awake on voting day anyway.
+const VOTING_CACHE_SECONDS: Record<OnlineVotingState, number> = {
+  none: 6 * 60 * 60,
+  coming: 60 * 60,
+  open: 5 * 60,
+};
 
 /**
  * A cache key on this request's own host, so staging and production (one Cloudflare zone) never

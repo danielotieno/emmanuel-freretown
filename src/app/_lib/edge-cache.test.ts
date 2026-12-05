@@ -31,6 +31,16 @@ describe("cachedJson", () => {
     expect(store.get(KEY)?.cacheControl).toBe("public, max-age=21600");
   });
 
+  it("can keep each answer for its own time", async () => {
+    const { cache, store } = fakeCache();
+    const ttl = (state: string) => (state === "open" ? 300 : 21600);
+    await cachedJson(cache, KEY, ttl, async () => "none");
+    expect(store.get(KEY)?.cacheControl).toBe("public, max-age=21600");
+    store.clear();
+    await cachedJson(cache, KEY, ttl, async () => "open");
+    expect(store.get(KEY)?.cacheControl).toBe("public, max-age=300");
+  });
+
   it("serves a hit without loading", async () => {
     const { cache } = fakeCache();
     await cachedJson(cache, KEY, 60, async () => HBCS);
