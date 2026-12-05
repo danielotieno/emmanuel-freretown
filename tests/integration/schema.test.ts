@@ -428,11 +428,10 @@ describe("readonly_ops privileges", () => {
 describe("privilege coverage", () => {
   // Every table needs a deliberate privilege decision. A new table that is not listed here
   // fails this test until its grants are added to a migration and recorded below.
+  // Tables app_runtime may update in every column. Others get column grants, tested below.
   const RUNTIME_UPDATE = new Set([
     "hbc",
     "department",
-    "member_hbc_assignment",
-    "department_membership",
     "phone_challenge",
     "sms_outbox",
     "sms_setting",
@@ -514,6 +513,18 @@ describe("privilege coverage", () => {
       "status_reason",
       "updated_at",
       "version",
+    ]);
+  });
+
+  it("lets app_runtime change only the period columns its work changes (#219)", async () => {
+    // Closing a period (an HBC transfer, a department removed in a member edit) and confirming
+    // a department period in place (#171). Never the member, the unit or the start.
+    expect(await runtimeUpdateColumns("member_hbc_assignment")).toEqual(["valid_to"]);
+    expect(await runtimeUpdateColumns("department_membership")).toEqual([
+      "confirmed_at",
+      "confirmed_by_user_id",
+      "state",
+      "valid_to",
     ]);
   });
 

@@ -12,6 +12,7 @@ import {
   type MemberDetailsFields,
 } from "../../src/modules/membership";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 
 // Member records (issue #22, FR-6, D20, D31) against real Postgres, as app_runtime. Every
 // person is synthetic; staff are made-up user ids. FWO numbers and phones start 22 so they
@@ -46,20 +47,24 @@ async function aMember(
   const phone =
     over.phone === undefined ? `+2547002200${String(counter).padStart(2, "0")}` : over.phone;
   const status = over.status ?? "ACTIVE";
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    INSERT INTO member (fwo_number, full_name, phone_e164, language, status, status_reason)
-    VALUES (${fwo}, ${over.fullName ?? "Test Person"}, ${phone}, 'en', ${status},
-            ${status === "ACTIVE" ? null : "Synthetic reason"})
-    RETURNING id`);
-  const id = rows[0]!.id;
-  await tx.execute(sql`
-    INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    VALUES (${id}, ${await idOf(tx, "hbc", "Judea")}, now() - interval '1 day')`);
-  await tx.execute(sql`
-    INSERT INTO department_membership (member_id, department_id, state, valid_from)
-    VALUES (${id}, ${await idOf(tx, "department", "English Choir")}, 'DECLARED',
-            now() - interval '1 day')`);
-  return id;
+  const judea = await idOf(tx, "hbc", "Judea");
+  const choir = await idOf(tx, "department", "English Choir");
+  // As the owner: app_runtime can't date a period back (#219).
+  return asOwner(tx, async () => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO member (fwo_number, full_name, phone_e164, language, status, status_reason)
+      VALUES (${fwo}, ${over.fullName ?? "Test Person"}, ${phone}, 'en', ${status},
+              ${status === "ACTIVE" ? null : "Synthetic reason"})
+      RETURNING id`);
+    const id = rows[0]!.id;
+    await tx.execute(sql`
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      VALUES (${id}, ${judea}, now() - interval '1 day')`);
+    await tx.execute(sql`
+      INSERT INTO department_membership (member_id, department_id, state, valid_from)
+      VALUES (${id}, ${choir}, 'DECLARED', now() - interval '1 day')`);
+    return id;
+  });
 }
 
 async function versionOf(tx: Transaction, id: string): Promise<number> {

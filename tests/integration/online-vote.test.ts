@@ -29,6 +29,7 @@ import {
   type OtpPurpose,
 } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { asOwner } from "./staff";
 
 // Online voting at /vote (#34, D27, D57, D71, E1, ADR 0004, database-design.md §7.8) against
 // real Postgres, as app_runtime. Every person is synthetic. FWO numbers start 34 and phones
@@ -70,16 +71,19 @@ async function aMember(
   const n = String(counter).padStart(4, "0");
   const fwoNumber = `34${n}`;
   const phoneE164 = `+25470034${n}`;
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    WITH m AS (
-      INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
-      VALUES (${fwoNumber}, ${name}, ${options.noPhone ? null : phoneE164}, 'en',
-              now() - interval '1 day')
-      RETURNING id)
-    INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
-    SELECT m.id, (SELECT id FROM hbc WHERE name = ${options.hbc ?? "Jerusalem"}),
-           now() - interval '1 day' FROM m
-    RETURNING member_id AS id`);
+  // As the owner: app_runtime can't date an approval or a period back (#219).
+  const { rows } = await asOwner(tx, () =>
+    tx.execute<{ id: string }>(sql`
+      WITH m AS (
+        INSERT INTO member (fwo_number, full_name, phone_e164, language, created_at)
+        VALUES (${fwoNumber}, ${name}, ${options.noPhone ? null : phoneE164}, 'en',
+                now() - interval '1 day')
+        RETURNING id)
+      INSERT INTO member_hbc_assignment (member_id, hbc_id, valid_from)
+      SELECT m.id, (SELECT id FROM hbc WHERE name = ${options.hbc ?? "Jerusalem"}),
+             now() - interval '1 day' FROM m
+      RETURNING member_id AS id`),
+  );
   return { id: rows[0]!.id, fwoNumber, phoneE164 };
 }
 
