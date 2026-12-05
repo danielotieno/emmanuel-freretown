@@ -677,7 +677,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`); #139 adds the election safeguards, §7.11 (migrations `0030` and `0031`); #206 keeps Super Administrator and Election Committee Member apart, §7.12 (migration `0032`). §7.5 sketches what later issues add; each settles its tables here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`); #139 adds the election safeguards, §7.11 (migrations `0030` and `0031`); #206 keeps Super Administrator and Election Committee Member apart, §7.12 (migration `0032`); #228 adds re-runs and writes office holders, §7.13 (migrations `0033` and `0034`). §7.5 sketches what later issues add; each settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -885,8 +885,8 @@ The table-wide grants of migration `0002` covered only the tables that existed t
 
 ```sql
 GRANT SELECT, INSERT ON election_round, election, position, candidate TO app_runtime;
--- Read only until #36 writes it, adding then the composite foreign key to position and the
--- round copied from the election, as candidate has.
+-- Read only: written by record_office_holder() (#228, §7.13), which also adds its composite
+-- foreign key to position.
 GRANT SELECT ON office_holder TO app_runtime;
 GRANT UPDATE (title, status, online_voting, voting_opens_at, voting_closes_at, public_key,
               key_confirmed_by_user_id, key_confirmed_at, updated_at, version)
@@ -914,6 +914,7 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 |---|---|
 | Create rounds and elections; edit an election up to NOMINATIONS_CLOSED; open and close nominations; enter nominations, including floor nominations as presiding officer; record acceptance and withdrawal; open and close voting; find a member to pick as candidate, nominator, seconder or a committee member's own record, by FWO number or name, never by phone and with no phone returned (#204; each search is recorded with its count, D31) | Election Committee Member or Super Administrator |
 | Tally an election and declare its results (#36), seeing the result it declares | Election Committee Member or Super Administrator |
+| Create a re-run for an official election's tied position (#228, D77) | Election Committee Member or Super Administrator |
 | Enter the public key; record the fingerprint confirmation; count and export ballots; enter and confirm online totals; see a pilot's comparison with paper; record the key's destruction (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
 | Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
 | Print an HBC's or department's list, record its list check, and see the integrity report (#139, D58, D62) | Election Committee Member only |
@@ -926,7 +927,7 @@ A Super Administrator does not satisfy Election Committee Member, unlike Members
 - **`online_tally` and `election_turnout` (#36):** settled in §7.9.
 - **The online vote (#34):** settled in §7.8.
 - **`election_complaint` and a pilot's kept comparison (#121):** settled in §7.10 (`election_complaint`, `position_totals`).
-- **Re-runs and office holders (#228):** `election.parent_election_id`, reusing the parent's electorate (D51); #228 changes `freeze_electorate` (§7.6) to copy the parent's entries for a re-run instead of reading membership again, and writes `office_holder` with an official election's declared result (the final-result date then becomes the last re-run's).
+- **Re-runs and office holders (#228):** settled in §7.13 (`election.kind`, `parent_election_id`, `rerun_position_id`; `electorate_members` returns the parent's electorate for a re-run, so the freeze copies it; `office_holder` written by the database).
 
 ### 7.6 The electorate (#33)
 
@@ -1410,3 +1411,71 @@ New refusal:
 | `EL015` | One person can't be both a Super Administrator and an Election Committee Member (D76) |
 
 Grants already made are not changed by the migration: if any staff user already holds both roles, it stops with `EL015` before replacing the function, so the deploy stops before the upload with the old code still live. A Super Administrator revokes one of the two roles on the staff page, and the deploy is run again.
+
+### 7.13 Re-runs and office holders (#228, D77)
+
+A tie for first place at an official election is decided by a re-run (E3, D77): an election of its own, for that one position, between only the candidates who tied, using the original's frozen electorate. Its result settles the original's tied candidates, and the final result D51–D53 count from is the last re-run's. Who was elected goes to `office_holder`, which the database writes itself. Migrations `0033` (columns) and `0034` (rules).
+
+```sql
+ALTER TABLE election
+  ADD COLUMN kind               text NOT NULL DEFAULT 'REGULAR' CHECK (kind IN ('REGULAR','RERUN')),
+  ADD COLUMN parent_election_id uuid REFERENCES election(id),   -- the election whose tie it decides
+  ADD COLUMN rerun_position_id  uuid,                           -- that election's tied position
+  ADD CONSTRAINT election_rerun_check CHECK (
+    (kind = 'RERUN') = (parent_election_id IS NOT NULL)
+    AND (parent_election_id IS NULL) = (rerun_position_id IS NULL)
+    AND (kind = 'REGULAR' OR NOT is_pilot)),                    -- a pilot has none (D75)
+  ADD CONSTRAINT election_rerun_position_fk FOREIGN KEY (rerun_position_id, parent_election_id)
+    REFERENCES position (id, election_id);
+-- One re-run per tie; a re-run that ties again gets its own, of its own position.
+CREATE UNIQUE INDEX election_rerun_position_uq ON election (rerun_position_id)
+  WHERE rerun_position_id IS NOT NULL;
+
+-- A re-run's candidate continues the tied candidacy, which already holds the member's one
+-- candidacy in the round (D56): it isn't counted again.
+ALTER TABLE candidate ADD COLUMN in_rerun boolean NOT NULL DEFAULT false;  -- set by candidate_guard
+DROP INDEX candidate_one_per_round_uq;
+CREATE UNIQUE INDEX candidate_one_per_round_uq ON candidate (round_id, member_id)
+  WHERE round_id IS NOT NULL AND NOT in_rerun
+    AND status IN ('NOMINATED','ACCEPTED','TIED','ELECTED');
+
+-- D52: who was elected, kept permanently, also after D45 removes the member's name.
+ALTER TABLE office_holder
+  ADD COLUMN member_name text NOT NULL,
+  ADD CONSTRAINT office_holder_position_election_fk FOREIGN KEY (position_id, election_id)
+    REFERENCES position (id, election_id);
+```
+
+New refusal:
+
+| SQLSTATE | Meaning |
+|---|---|
+| `EL016` | A re-run's voting can't open on the day it was created (ADR 0004 §1: its own key pair and pinned release, never on its election's day) |
+
+| Rule | Where |
+|---|---|
+| A re-run is created only as `RERUN` of an official election in RESULTS_DECLARED, for a position of it with two or more TIED candidates, in that election's round and scope; one per tie. Its kind, parent and position never change | `election_guard` (insert, update), `EL001`; `election_rerun_position_uq` |
+| It has one position, sort order 1, with the tied position's title | `position_guard`, `EL001` |
+| Its candidates are the members TIED for that position, entered ACCEPTED while its nominations are open, with the tied candidacy's source, nominator and seconder; nobody else. `in_rerun` comes from the election's kind and never changes | `candidate_guard`, `EL001`; `createRerun` copies the tied candidates |
+| A re-run's candidate is left out of `candidate_one_per_round_uq` and of the office-holder check (`EL003`): the tied candidacy it continues already counts for D56 | `candidate_one_per_round_uq`; `candidate_guard` |
+| A tied candidate becomes ELECTED only when the same member's candidate in the declared re-run of that position is ELECTED; NOT_ELECTED when that one is NOT_ELECTED in the declared re-run, or WITHDRAWN (at once, D56). Nothing else changes a TIED candidate, and only in RESULTS_DECLARED | `candidate_guard`, `EL001`; the module makes the change and its audit entry, up the chain of re-runs |
+| Its electorate is the parent's frozen electorate, member for member with `remote_allowed`: `electorate_members` returns it for a re-run, so the committee's preview, the phone-change hold (D58) and the freeze all use it. The parent's electorate is still there: a TIED candidate holds the parent's removal (below) | `electorate_members` (§7.6, §7.11) |
+| No list check and no integrity report for a re-run (D58, D77): nominations close without one, none can be recorded, and the report is the parent's | `election_list_check_required` (`WHEN` also `NEW.kind = 'REGULAR'`), `election_list_check_guard`, `EL001`; `getElectionList`, `recordListCheck`, `getIntegrityReport` refuse |
+| A re-run's voting window can't open on the Nairobi day the re-run was created, whenever it is set | `election_guard`, `EL016` |
+| The election's other rules are a regular election's: two committee members for the paper totals, its own key and fingerprint confirmation, the shuffle, online totals, the tally (EL010), the declaration and its turnout | §7.2–§7.9 |
+| `office_holder` is written by the database when a candidate of a regular official election becomes ELECTED, at its declaration (unopposed included, E3) or by its re-run: the election, the position, the round, the member, and the member's name at that moment. Never for a pilot (no round) or for a re-run's own candidate (the original's position is the office). Never changed or removed: D45's removal leaves it, and the two-week removal keeps elected candidates | `candidate_record_office_holder`, an `AFTER UPDATE OF status` trigger running `record_office_holder()` (`SECURITY DEFINER`); `app_runtime` only reads `office_holder` |
+| **The family's final result (D51, D77).** An election, its re-runs and theirs are one family. It is settled when every election in it is RESULTS_DECLARED and, unless it is a pilot, none of its candidates is TIED; its final result is then the latest `results_declared_at` in it. A complaint about any election in it is open for all of them | `election_family(p_election_id)` (the root, then each re-run down) and `election_final_result(p_election_id)` → `(final_at, settled, complaint_open)`, both `LANGUAGE sql STABLE` |
+| The one-week and two-week removals (§7.10) are due from the family's final result, when it is settled and no complaint in it is open; each election is still removed by its own call. Each locks every election of the family (in id order), so a complaint about any of them and a removal queue | `remove_election_records`, `remove_election_nominations`, replaced in `0034`; `EL011` |
+| The daily job finds the elections due with the same function, and reports an official election waiting for a re-run (not settled) past its own week as `awaitingRerun`, with the daily alert (D75) | `removeDueElectionRecords` |
+| Audit: `election.create` (with `kind`, `parentElectionId` and `rerunPositionId`), `election.open_nominations` and one `candidate.nominate` per tied candidate (with `rerunOfCandidateId`), all in the transaction that creates the re-run; `candidate.settle_by_rerun` on each original candidate the re-run settles (`before` TIED, `after` the status and `rerunElectionId`) | Elections module, same transaction (rule 4) |
+
+```sql
+GRANT SELECT ON office_holder TO app_runtime, readonly_ops;   -- written only by record_office_holder()
+REVOKE ALL ON FUNCTION public.record_office_holder() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.election_family(uuid), public.election_final_result(uuid)
+  TO app_runtime, readonly_ops;
+```
+
+**Creating a re-run** (`createRerun`, Election Committee Member or Super Administrator, as other election administration is, §7.4): in one transaction, the re-run is inserted as DRAFT with the parent's round, scope and online voting, its position added, its nominations opened, and each tied candidate entered as ACCEPTED. The committee then sets its voting window (from the next day on) and, for online voting, its key and fingerprint, and a release pins the key, as for any election. While its nominations are open a tied candidate may withdraw; closing them freezes the parent's electorate as the re-run's. At its declaration each candidate's outcome is set as usual (§7.9), and the module settles the original's tied candidates from it, up the chain when the re-run's own parent is itself a re-run.
+
+The full function and trigger bodies are in migration `0034`.

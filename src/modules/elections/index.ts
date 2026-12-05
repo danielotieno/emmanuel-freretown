@@ -43,6 +43,7 @@ export {
   type PerStaff,
   type SignerRole,
 } from "./safeguards";
+export { createRerun, rerunTitle } from "./reruns";
 export { writeBallotExport, type BallotExport } from "./ballot-export";
 export { openComplaint, removeDueElectionRecords, settleComplaint } from "./retention";
 export {

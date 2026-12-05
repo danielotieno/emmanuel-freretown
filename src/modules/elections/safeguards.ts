@@ -30,9 +30,12 @@ export const SIGNER_ROLES = {
 } as const;
 export type SignerRole = (typeof electionListCheck.$inferSelect)["signerRole"];
 
-/** Whether an election has a list check: HBC and department elections; not the parish (D58). */
-export function hasListCheck(scopeType: ElectionSummary["scopeType"]): boolean {
-  return scopeType === "HBC" || scopeType === "DEPARTMENT";
+/**
+ * Whether an election has a list check: HBC and department elections; not the parish (D58), and
+ * not a re-run, whose electorate is its parent's, already checked (D77).
+ */
+export function hasListCheck(e: Pick<ElectionSummary, "scopeType" | "kind">): boolean {
+  return e.kind === "REGULAR" && (e.scopeType === "HBC" || e.scopeType === "DEPARTMENT");
 }
 
 /** A calendar day in Nairobi, as `YYYY-MM-DD`. */
@@ -122,7 +125,7 @@ export async function getElectionList(
       tx.select().from(election).where(eq(election.id, electionId)),
     );
     if (!row) throw new Refused("not_found");
-    if (!hasListCheck(row.scopeType)) throw new Refused("wrong_status");
+    if (!hasListCheck(row)) throw new Refused("wrong_status");
     const rows = row.status === "NOMINATIONS_OPEN" ? await currentList(tx, row.id) : null;
     if (rows) {
       await audit.write(tx, {
@@ -184,7 +187,7 @@ export async function recordListCheck(
   let invalid: ListCheckField[] = [];
   const result = await run(db, actor, "safeguards", async (tx) => {
     const current = await lockElection(tx, input.electionId);
-    if (!hasListCheck(current.scopeType) || current.status !== "NOMINATIONS_OPEN") {
+    if (!hasListCheck(current) || current.status !== "NOMINATIONS_OPEN") {
       throw new Refused("wrong_status");
     }
     const [already] = await safeQuery(() =>
@@ -323,7 +326,8 @@ export async function getIntegrityReport(
     db.select().from(election).where(eq(election.id, electionId)),
   );
   if (!row) return { ok: false, reason: "not_found" };
-  if (!row.nominationsOpenedAt || row.recordsRemovedAt)
+  // A re-run has none of its own: its electorate is its parent's, whose report applies (D77).
+  if (!row.nominationsOpenedAt || row.recordsRemovedAt || row.kind === "RERUN")
     return { ok: false, reason: "wrong_status" };
 
   const { rows } = await safeQuery(() =>

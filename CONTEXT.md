@@ -75,9 +75,10 @@ Use these terms exactly, in conversation, code, tests and docs.
 | **Abstain** | Leaving a position blank while voting on others |
 | **Online totals** | The offline tally's figures per position (each candidate, abstentions), entered on the staff portal by one election committee member and confirmed by another, as paper totals are (ADR 0004 §3). At a pilot, only after the paper result is declared |
 | **Tallied** | Every contested position's totals are confirmed, and the result is worked out for the committee to check. Not yet declared |
-| **Results declared** | The final result: each candidate recorded as elected, not elected or tied. Its date is the one D51–D53 count from; at a pilot, it is the paper result's |
+| **Results declared** | Each candidate recorded as elected, not elected or tied. The final result is the last re-run's where a tie needed one (D77); its date is the one D51–D53 count from. At a pilot, it is the paper result's |
 | **Unopposed** | The only candidate for a position; elected without a vote |
-| **Re-run** | A new vote for one position between only the candidates tied for first place |
+| **Re-run** | A new vote for one position between only the candidates tied for first place at an official election. An election of its own, with the original's voters, created by the election committee once the result is declared. Its result decides the original's tie; a tied candidate may withdraw before its nominations close (D77) |
+| **Office holder** | A member elected to a position at an official election, kept permanently with their name as it was when elected (D52, D77) |
 | **Pilot** | A non-binding election run alongside paper; paper is official and electronic results stay sealed until the paper result is declared |
 | **Turnout** | How many members could vote in an election, and how many voted online, manually, and at a pilot both. Kept after the records of who voted are removed (D53) |
 | **Complaint** | A challenge to an election's result, raised within 5 days of the final result. While one is recorded as open, nothing more of that election is removed (D53, D74) |

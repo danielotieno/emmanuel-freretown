@@ -16,7 +16,8 @@ import { removalPlan, type RemovalStep } from "./rules";
 /**
  * Removal after the result, and complaints (#121, D51–D53, D74, database-design.md §7.10).
  *
- * One week after an election's final result, the database removes who could vote and who voted,
+ * One week after an election's final result (the last re-run's, D77), the database removes who
+ * could vote and who voted,
  * every per-candidate count and the ballots, keeping the totals per position, who was elected and
  * the turnout; two weeks after it, the nominations and unsuccessful candidates. While a complaint
  * is open, nothing of that election is removed. `remove_election_records` and
@@ -33,8 +34,8 @@ export interface ElectionRemovalResult {
   /** Due, but held by an open complaint (D53). */
   held: number;
   /**
-   * An official election's tie, waiting for the re-run's result (D51): its records are kept past
-   * the week the privacy notice promises, so the daily job raises it for the operator.
+   * An official election's tie, waiting for its re-run's result (D51, D77): its records are kept
+   * past the week the privacy notice promises, so the daily job raises it for the operator.
    */
   awaitingRerun: number;
   failed: number;
@@ -57,27 +58,27 @@ export async function removeDueElectionRecords(db: DbOrTx): Promise<ElectionRemo
   const { rows } = await safeQuery(() =>
     // Times as epoch milliseconds: a raw query returns timestamps as text, in the session's
     // zone, which Date doesn't reliably parse.
+    // The final result is the family's (the election and its re-runs, D77), as the functions
+    // read it: `election_final_result`. An election's own declaration can only be earlier, so
+    // one less than a week old is never due.
     db.execute<{
       id: string;
-      declared_ms: number;
+      final_ms: number;
       records_ms: number | null;
       nominations_ms: number | null;
       complaint_open: boolean;
-      tied: boolean;
-      is_pilot: boolean;
+      settled: boolean;
       now_ms: number;
     }>(sql`
       SELECT e.id,
-             (extract(epoch FROM e.results_declared_at) * 1000)::float8 AS declared_ms,
+             (extract(epoch FROM coalesce(f.final_at, e.results_declared_at)) * 1000)::float8 AS final_ms,
              (extract(epoch FROM e.records_removed_at) * 1000)::float8 AS records_ms,
              (extract(epoch FROM e.nominations_removed_at) * 1000)::float8 AS nominations_ms,
-             EXISTS (SELECT 1 FROM election_complaint c
-                      WHERE c.election_id = e.id AND c.settled_at IS NULL) AS complaint_open,
-             EXISTS (SELECT 1 FROM candidate c
-                      WHERE c.election_id = e.id AND c.status = 'TIED') AS tied,
-             e.is_pilot,
+             coalesce(f.complaint_open, false) AS complaint_open,
+             coalesce(f.settled, false) AS settled,
              (extract(epoch FROM now()) * 1000)::float8 AS now_ms
         FROM election e
+        CROSS JOIN LATERAL public.election_final_result(e.id) f
        WHERE e.status = 'RESULTS_DECLARED'
          AND e.nominations_removed_at IS NULL
          AND e.results_declared_at < now() - interval '7 days'
@@ -94,12 +95,11 @@ export async function removeDueElectionRecords(db: DbOrTx): Promise<ElectionRemo
   for (const row of rows) {
     const plan = removalPlan(
       {
-        resultsDeclaredAt: date(row.declared_ms)!,
+        finalResultAt: date(row.final_ms)!,
         recordsRemovedAt: date(row.records_ms),
         nominationsRemovedAt: date(row.nominations_ms),
         complaintOpen: row.complaint_open,
-        tied: row.tied,
-        isPilot: row.is_pilot,
+        awaitingRerun: !row.settled,
       },
       date(row.now_ms)!,
     );

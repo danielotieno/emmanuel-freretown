@@ -17,7 +17,8 @@ import {
 // round, creates a pilot, enters nominations, closes them, and enters the public key and
 // confirms its fingerprint; a Super Administrator administers but never sees the key's forms,
 // and grants Election Committee Member with a member record; Membership Administrators and
-// Registration Officers see nothing. Synthetic staff, members and elections only, removed with
+// Registration Officers see nothing. A tie at a declared official election gets its re-run
+// (#228, D77). Synthetic staff, members and elections only, removed with
 // the owner's credentials.
 //
 // Chromium only, like the other staff journeys: admin.localhost resolves in Chromium alone.
@@ -67,16 +68,25 @@ async function person(name: string) {
 test.afterAll(async () => {
   await disableCreatedStaff();
   await asOwner(async (client) => {
-    for (const table of [
-      "electorate_entry",
-      "election_list_removal",
-      "election_list_check",
-      "candidate",
-      "position",
-    ]) {
-      await client.query(`DELETE FROM ${table} WHERE election_id = ANY($1)`, [elections]);
+    // Re-runs first: each names its original's tied position (D77).
+    const { rows } = await client.query<{ id: string }>(
+      "SELECT id FROM election WHERE id = ANY($1) ORDER BY kind = 'RERUN' DESC",
+      [elections],
+    );
+    for (const { id } of rows) {
+      for (const table of [
+        "election_turnout",
+        "paper_tally",
+        "electorate_entry",
+        "election_list_removal",
+        "election_list_check",
+        "candidate",
+        "position",
+      ]) {
+        await client.query(`DELETE FROM ${table} WHERE election_id = $1`, [id]);
+      }
+      await client.query("DELETE FROM election WHERE id = $1", [id]);
     }
-    await client.query("DELETE FROM election WHERE id = ANY($1)", [elections]);
     await client.query("DELETE FROM election_round WHERE title = ANY($1)", [rounds]);
     // Another worker's election may have frozen these members into its list of voters: those
     // stay until a later run finds them free.
@@ -373,4 +383,118 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
     }
     await other.context.close();
   }
+});
+
+/**
+ * A declared official election for Zion Freretown HBC, check-in only, in which two synthetic
+ * candidates tie for Chairperson on paper. The triggers run the lifecycle as for any election;
+ * the tied statuses are set as the module sets them at the declaration.
+ */
+async function declaredTie(tag: string) {
+  const a = await person(`Tie Candidate ${tag} Amani`);
+  const b = await person(`Tie Candidate ${tag} Baraka`);
+  const proposer = await person(`Tie Proposer ${tag}`);
+  const round = `E2E round ${tag}`;
+  rounds.push(round);
+  const title = `E2E tie ${tag}`;
+  return asOwner(async (client) => {
+    await client.query("BEGIN");
+    const { rows: r } = await client.query<{ id: string }>(
+      `INSERT INTO election_round (title, created_by_user_id) VALUES ($1, 'e2e') RETURNING id`,
+      [round],
+    );
+    const { rows: e } = await client.query<{ id: string }>(
+      `INSERT INTO election (round_id, title, scope_type, hbc_id, online_voting,
+                             created_by_user_id, voting_opens_at, voting_closes_at)
+       VALUES ($1, $2, 'HBC', (SELECT id FROM hbc WHERE name = 'Zion Freretown'), false, 'e2e',
+               now() - interval '1 hour', now() + interval '1 hour')
+       RETURNING id`,
+      [r[0]!.id, title],
+    );
+    const electionId = e[0]!.id;
+    elections.push(electionId);
+    const { rows: p } = await client.query<{ id: string }>(
+      `INSERT INTO position (election_id, title, sort_order) VALUES ($1, 'Chairperson', 1)
+       RETURNING id`,
+      [electionId],
+    );
+    const positionId = p[0]!.id;
+    await client.query(`UPDATE election SET status = 'NOMINATIONS_OPEN' WHERE id = $1`, [
+      electionId,
+    ]);
+    const candidates: string[] = [];
+    for (const m of [a, b]) {
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO candidate (position_id, election_id, member_id, source,
+                                nominated_by_member_id, seconded_by_member_id, status,
+                                entered_by_user_id)
+         VALUES ($1, $2, $3, 'PRE', $4, $4, 'ACCEPTED', 'e2e') RETURNING id`,
+        [positionId, electionId, m.id, proposer.id],
+      );
+      candidates.push(rows[0]!.id);
+    }
+    await client.query(
+      `INSERT INTO election_list_check (election_id, signer_name, signer_role, signed_on,
+                                        recorded_by_user_id)
+       VALUES ($1, 'Test Signer', 'HBC_CHAIR', (now() AT TIME ZONE 'Africa/Nairobi')::date, 'e2e')`,
+      [electionId],
+    );
+    for (const status of ["NOMINATIONS_CLOSED", "VOTING_OPEN", "VOTING_CLOSED"]) {
+      await client.query(`UPDATE election SET status = $2 WHERE id = $1`, [electionId, status]);
+    }
+    for (const id of candidates) {
+      await client.query(
+        `INSERT INTO paper_tally (election_id, position_id, line, candidate_id, votes, entered_by_user_id)
+         VALUES ($1, $2, 'CANDIDATE', $3, 4, 'e2e-a')`,
+        [electionId, positionId, id],
+      );
+    }
+    for (const line of ["ABSTAIN", "SPOILT"]) {
+      await client.query(
+        `INSERT INTO paper_tally (election_id, position_id, line, votes, entered_by_user_id)
+         VALUES ($1, $2, $3, 0, 'e2e-a')`,
+        [electionId, positionId, line],
+      );
+    }
+    await client.query(
+      `UPDATE paper_tally SET confirmed_by_user_id = 'e2e-b' WHERE election_id = $1`,
+      [electionId],
+    );
+    for (const status of ["TALLIED", "RESULTS_DECLARED"]) {
+      await client.query(`UPDATE election SET status = $2 WHERE id = $1`, [electionId, status]);
+    }
+    await client.query(`UPDATE candidate SET status = 'TIED' WHERE election_id = $1`, [electionId]);
+    await client.query("COMMIT");
+    return { electionId, title, a, b };
+  });
+}
+
+test("the committee creates the re-run for an official election's tie", async ({ page }) => {
+  const tag = randomDigits(6);
+  const tie = await declaredTie(tag);
+  await signIn(page, ["ELECTION_COMMITTEE_MEMBER"], "Committee Member");
+  await page.goto(`${ADMIN}/elections/${tie.electionId}`);
+  await expect(page.getByText(/A re-run between them decides/)).toBeVisible();
+  await expect(page.getByText(/A tie waits for its re-run/)).toBeVisible();
+  await expectNoAxeViolations(page);
+
+  await page.getByRole("button", { name: "Create the re-run for Chairperson" }).click();
+  await expect(page.getByText(/Re-run created, with its nominations open/)).toBeVisible();
+  const rerunTitle = `${tie.title}: Chairperson re-run`;
+  await expect(page.getByRole("heading", { level: 1, name: rerunTitle })).toBeVisible();
+  await expect(page.getByRole("link", { name: tie.title })).toBeVisible();
+  elections.push(page.url().split("/elections/")[1]!.split("?")[0]!);
+  // Only the tied candidates stand: no nominations, no list check of its own.
+  for (const name of [tie.a.name, tie.b.name]) {
+    await expect(page.getByRole("button", { name: `Withdraw ${name}` })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: /Withdraw/ })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: /Enter a nomination/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Safeguards" })).toHaveCount(0);
+  await expectNoAxeViolations(page);
+
+  // The original links to it, and creates no second one.
+  await page.getByRole("link", { name: tie.title }).click();
+  await expect(page.getByRole("link", { name: rerunTitle })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Create the re-run/ })).toHaveCount(0);
 });

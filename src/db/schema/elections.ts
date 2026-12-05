@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  type PgTableExtraConfigValue,
   boolean,
   check,
   customType,
@@ -100,12 +102,21 @@ export const election = pgTable(
     recordsRemovedAt: tz("records_removed_at"),
     /** Set only by remove_election_nominations(): D52's two-week removal (#121). */
     nominationsRemovedAt: tz("nominations_removed_at"),
+    /** A re-run decides one tied position of another election (E3, D77, #228). */
+    kind: text("kind", { enum: ["REGULAR", "RERUN"] })
+      .notNull()
+      .default("REGULAR"),
+    /** A re-run's: the election whose tie it decides. */
+    parentElectionId: uuid("parent_election_id").references((): AnyPgColumn => election.id),
+    /** A re-run's: that election's tied position. */
+    rerunPositionId: uuid("rerun_position_id"),
     createdByUserId: text("created_by_user_id").notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     version: integer("version").notNull().default(0),
   },
-  (t) => [
+  // Annotated: the re-run foreign key names `position`, which names `election` (D77).
+  (t): PgTableExtraConfigValue[] => [
     check("election_title_check", sql`length(btrim(${t.title})) BETWEEN 2 AND 120`),
     check("election_scope_type_check", sql`${t.scopeType} IN ('HBC','DEPARTMENT','PARISH')`),
     check(
@@ -142,6 +153,20 @@ export const election = pgTable(
       "election_key_destroyed_needs_key_check",
       sql`${t.keyDestroyedAt} IS NULL OR ${t.publicKey} IS NOT NULL`,
     ),
+    check("election_kind_check", sql`${t.kind} IN ('REGULAR','RERUN')`),
+    check(
+      "election_rerun_check",
+      sql`(${t.kind} = 'RERUN') = (${t.parentElectionId} IS NOT NULL) AND (${t.parentElectionId} IS NULL) = (${t.rerunPositionId} IS NULL) AND (${t.kind} = 'REGULAR' OR NOT ${t.isPilot})`,
+    ),
+    foreignKey({
+      name: "election_rerun_position_fk",
+      columns: [t.rerunPositionId, t.parentElectionId],
+      foreignColumns: [position.id, position.electionId],
+    }),
+    // One re-run per tie.
+    uniqueIndex("election_rerun_position_uq")
+      .on(t.rerunPositionId)
+      .where(sql`${t.rerunPositionId} IS NOT NULL`),
     check(
       "election_ready_to_vote_check",
       sql`${t.status} IN ('DRAFT','NOMINATIONS_OPEN','NOMINATIONS_CLOSED') OR (${t.votingOpensAt} IS NOT NULL AND ${t.votingClosesAt} IS NOT NULL AND (NOT ${t.onlineVoting} OR ${t.keyConfirmedAt} IS NOT NULL))`,
@@ -156,7 +181,7 @@ export const position = pgTable(
     id: id(),
     electionId: uuid("election_id")
       .notNull()
-      .references(() => election.id),
+      .references((): AnyPgColumn => election.id),
     title: text("title").notNull(),
     sortOrder: integer("sort_order").notNull(),
     seats: integer("seats").notNull().default(1),
@@ -189,6 +214,11 @@ export const candidate = pgTable(
     secondedByMemberId: uuid("seconded_by_member_id").references(() => member.id),
     status: text("status", { enum: CANDIDATE_STATUSES }).notNull().default("NOMINATED"),
     enteredByUserId: text("entered_by_user_id").notNull(),
+    /**
+     * A re-run's candidate, continuing a tied candidacy (D77): set by candidate_guard from the
+     * election's kind, never changed.
+     */
+    inRerun: boolean("in_rerun").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     version: integer("version").notNull().default(0),
@@ -214,7 +244,7 @@ export const candidate = pgTable(
     uniqueIndex("candidate_one_per_round_uq")
       .on(t.roundId, t.memberId)
       .where(
-        sql`${t.roundId} IS NOT NULL AND ${t.status} IN ('NOMINATED','ACCEPTED','TIED','ELECTED')`,
+        sql`${t.roundId} IS NOT NULL AND NOT ${t.inRerun} AND ${t.status} IN ('NOMINATED','ACCEPTED','TIED','ELECTED')`,
       ),
     index("candidate_election_idx").on(t.electionId),
     // For paper_tally's composite key: a tally line's candidate stands for that position.
@@ -222,7 +252,10 @@ export const candidate = pgTable(
   ],
 );
 
-/** D52: who was elected, kept permanently. Written with the results (#36). */
+/**
+ * D52: who was elected, kept permanently. Written only by record_office_holder() when a candidate
+ * of a regular official election is elected (#228, database-design.md §7.13).
+ */
 export const officeHolder = pgTable(
   "office_holder",
   {
@@ -240,9 +273,18 @@ export const officeHolder = pgTable(
     memberId: uuid("member_id")
       .notNull()
       .references(() => member.id),
+    /** The member's name when elected: kept after D45 removes it from the member record (D77). */
+    memberName: text("member_name").notNull(),
     declaredAt: tz("declared_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("office_holder_one_per_round_uq").on(t.roundId, t.memberId)],
+  (t) => [
+    uniqueIndex("office_holder_one_per_round_uq").on(t.roundId, t.memberId),
+    foreignKey({
+      name: "office_holder_position_election_fk",
+      columns: [t.positionId, t.electionId],
+      foreignColumns: [position.id, position.electionId],
+    }),
+  ],
 );
 
 /**

@@ -9,6 +9,7 @@ import {
   advanceElection,
   confirmKeyFingerprint,
   createElection,
+  createRerun,
   createRound,
   ELECTION_STATUSES,
   findMembers,
@@ -227,6 +228,27 @@ export async function complaintAction(form: FormData): Promise<void> {
     outcome: result.ok ? "done" : result.reason,
   });
   redirect(`${page(electionId)}?${result.ok ? `done=${done}` : `refused=${result.reason}`}`);
+}
+
+/**
+ * Creates the re-run for a tied position of a declared official election (E3, D77), then opens
+ * it. The elections module checks the role, the status and the tie again. Ids and codes only.
+ */
+export async function rerunAction(form: FormData): Promise<void> {
+  const { actor } = await electionsStaff();
+  const electionId = text(form, "electionId", 40);
+  const result = await createRerun(await getDb(), actor, {
+    electionId,
+    positionId: text(form, "positionId", 40),
+  });
+  (await getLogger()).info("election.create_rerun", {
+    outcome: result.ok ? "created" : result.reason,
+  });
+  redirect(
+    result.ok
+      ? `${page(result.electionId)}?done=rerun`
+      : `${page(electionId)}?refused=${result.reason}`,
+  );
 }
 
 export interface MemberSearchState {
