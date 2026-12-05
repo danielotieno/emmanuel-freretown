@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
 import { hmacSha256Hex } from "../../src/lib/crypto";
+import { grantRole, requireStaff } from "../../src/modules/access";
 import { createMember } from "../../src/modules/membership";
 import {
   approveRegistration,
@@ -21,6 +22,7 @@ import {
 import { consumeRateLimit, OTP_LIMITS, type RateLimit } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
 import { RATE_LIMIT_SECRET } from "./env";
+import { enrolled, refusal, staffUser } from "./staff";
 
 // The review queue and decisions (issue #19, FR-4) against real Postgres, as app_runtime.
 // Registrations are made at the desk (#18) with IN_PERSON evidence, so no OTP is needed. All
@@ -30,6 +32,8 @@ const db = connectTestDrizzle();
 const OTP_SECRET = "test-otp-secret-0123456789abcdef";
 const OFFICER = { type: "STAFF", userId: "test-officer-19" } as const;
 const ADMIN = { type: "STAFF", userId: "test-admin-19" } as const;
+/** A second Membership Administrator: Release 1 may have several (D73). */
+const SECOND_ADMIN = { type: "STAFF", userId: "test-second-admin-19" } as const;
 
 async function asApp(tx: Transaction) {
   await tx.execute(sql`SET LOCAL ROLE app_runtime`);
@@ -330,7 +334,7 @@ describe("approveRegistration (FR-4, BR-08)", () => {
     });
   });
 
-  it("refuses the officer who captured it (BR-10); another administrator approves (D36)", async () => {
+  it("refuses the officer who captured it (BR-10); a Super Administrator approves (D73)", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const id = await registered(tx, {}, ADMIN);
@@ -339,6 +343,66 @@ describe("approveRegistration (FR-4, BR-08)", () => {
       expect(await counts(tx)).toEqual(before);
       const superAdmin = { type: "STAFF", userId: "test-super-admin-19" } as const;
       expect((await approve(tx, id, superAdmin)).ok).toBe(true);
+    });
+  });
+
+  it("lets a second Membership Administrator approve what the first captured (BR-10, D73)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const id = await registered(tx, {}, ADMIN);
+      expect(await approve(tx, id, ADMIN)).toEqual({ ok: false, reason: "captured_by_you" });
+
+      const result = await approve(tx, id, SECOND_ADMIN);
+      expect(result).toMatchObject({ ok: true });
+      const memberId = result.ok ? result.memberId : undefined;
+      expect(memberId).toBeTruthy();
+
+      // The decision and the audit entry name the second administrator, not the officer.
+      const decision = await tx.execute<{ actor_user_id: string }>(
+        sql`SELECT actor_user_id FROM registration_decision
+            WHERE registration_id = ${id} AND action = 'APPROVE'`,
+      );
+      expect(decision.rows).toEqual([{ actor_user_id: SECOND_ADMIN.userId }]);
+      const audited = await tx.execute<{ actor_id: string }>(
+        sql`SELECT actor_id FROM audit_entry
+            WHERE action = 'registration.approve' AND entity_id = ${id}`,
+      );
+      expect(audited.rows).toEqual([{ actor_id: SECOND_ADMIN.userId }]);
+    });
+  });
+
+  it("lets several signed-in Membership Administrators review; the second approves the first's capture (D73)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      // The Church Secretary holds both roles; a Warden is made a Membership Administrator by a
+      // Super Administrator while the Secretary already holds it: nothing limits it to one.
+      const secretary = await enrolled(tx, ["REGISTRATION_OFFICER", "MEMBERSHIP_ADMIN"]);
+      const warden = await enrolled(tx, ["REGISTRATION_OFFICER"]);
+      const officerOnly = await enrolled(tx, ["REGISTRATION_OFFICER"]);
+      const superAdmin = await staffUser(tx, ["SUPER_ADMIN"]);
+      expect(
+        await grantRole(tx, {
+          userId: warden.user.id,
+          role: "MEMBERSHIP_ADMIN",
+          actor: { type: "STAFF", userId: superAdmin.id },
+        }),
+      ).toEqual({ ok: true });
+
+      // What the approve action checks first (CLAUDE.md rule 1): both administrators pass, a
+      // Registration Officer alone doesn't.
+      const first = await requireStaff(secretary.browser.request(), "MEMBERSHIP_ADMIN");
+      const second = await requireStaff(warden.browser.request(), "MEMBERSHIP_ADMIN");
+      expect(await refusal(requireStaff(officerOnly.browser.request(), "MEMBERSHIP_ADMIN"))).toBe(
+        "forbidden",
+      );
+
+      const asActor = (userId: string) => ({ type: "STAFF", userId }) as const;
+      const id = await registered(tx, {}, asActor(first.userId));
+      expect(await approve(tx, id, asActor(first.userId))).toEqual({
+        ok: false,
+        reason: "captured_by_you",
+      });
+      expect(await approve(tx, id, asActor(second.userId))).toMatchObject({ ok: true });
     });
   });
 
