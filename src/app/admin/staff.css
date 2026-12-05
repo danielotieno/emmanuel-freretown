@@ -94,3 +94,14 @@
     @apply bg-brand text-paper;
   }
 }
+
+/* The list check's sheet (#139, D58) prints without the portal's navigation or forms. */
+@media print {
+  html.staff aside,
+  html.staff [data-print="hide"] {
+    display: none !important;
+  }
+  html.staff main {
+    padding: 0;
+  }
+}

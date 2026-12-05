@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  boolean,
   check,
   date,
   index,
@@ -157,5 +158,58 @@ export const departmentMembership = pgTable(
       "department_membership_confirmed_check",
       sql`(${t.state} = 'CONFIRMED') = (${t.confirmedAt} IS NOT NULL AND ${t.confirmedByUserId} IS NOT NULL)`,
     ),
+  ],
+);
+
+/**
+ * D58 (#139): a phone change held for a second staff user's approval, because the member counts
+ * in an election between nominations open and voting closed (`phone_change_needs_approval`).
+ * The number asked for is kept only while PENDING; the guard clears it at the decision
+ * (database-design.md §7.11).
+ */
+export const phoneChangeRequest = pgTable(
+  "phone_change_request",
+  {
+    id: id(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => member.id),
+    /** Null with `removePhone` for "no personal phone", and once decided. */
+    phoneE164: text("phone_e164"),
+    removePhone: boolean("remove_phone").notNull().default(false),
+    reason: text("reason").notNull(),
+    status: text("status", { enum: ["PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] })
+      .notNull()
+      .default("PENDING"),
+    requestedByUserId: text("requested_by_user_id").notNull(),
+    requestedAt: tz("requested_at").notNull().defaultNow(),
+    decidedByUserId: text("decided_by_user_id"),
+    decidedAt: tz("decided_at"),
+  },
+  (t) => [
+    check(
+      "phone_change_request_phone_check",
+      sql`${t.phoneE164} IS NULL OR ${t.phoneE164} ~ ${PHONE_E164_PATTERN}`,
+    ),
+    check("phone_change_request_reason_check", sql`length(btrim(${t.reason})) BETWEEN 3 AND 500`),
+    check(
+      "phone_change_request_status_check",
+      sql`${t.status} IN ('PENDING','APPROVED','REJECTED','WITHDRAWN')`,
+    ),
+    check(
+      "phone_change_request_decided_check",
+      sql`(${t.status} = 'PENDING') = (${t.decidedAt} IS NULL)`,
+    ),
+    check(
+      "phone_change_request_decider_check",
+      sql`(${t.decidedAt} IS NULL) = (${t.decidedByUserId} IS NULL)`,
+    ),
+    check(
+      "phone_change_request_number_check",
+      sql`CASE WHEN ${t.status} = 'PENDING' THEN (${t.phoneE164} IS NULL) = ${t.removePhone} ELSE ${t.phoneE164} IS NULL END`,
+    ),
+    uniqueIndex("phone_change_request_pending_uq")
+      .on(t.memberId)
+      .where(sql`${t.status} = 'PENDING'`),
   ],
 );

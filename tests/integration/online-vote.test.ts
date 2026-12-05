@@ -29,6 +29,7 @@ import {
   type OtpPurpose,
 } from "../../src/modules/verification";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { asOwner } from "./staff";
 
 // Online voting at /vote (#34, D27, D57, D71, E1, ADR 0004, database-design.md §7.8) against
@@ -95,6 +96,8 @@ async function versionOf(tx: Transaction, electionId: string) {
 }
 
 async function advance(tx: Transaction, electionId: string, to: string) {
+  // D58: an HBC or department election closes nominations only after its list check.
+  if (to === "NOMINATIONS_CLOSED") await recordTestListCheck(tx, electionId);
   return advanceElection(tx, OFFICER, {
     electionId,
     version: await versionOf(tx, electionId),
@@ -386,7 +389,16 @@ describe("the voter's elections (D57, E1, E3, rule 3)", () => {
       ).toEqual({ ok: true, voterName: null, elections: [] });
 
       const open = await votingOpen(tx);
-      // E1: no phone when the electorate was frozen, a phone now: still votes in person.
+      // E1: no phone when the electorate was frozen, a phone now: still votes in person. During
+      // the election the change needs a second staff user's approval (D58, #139).
+      await tx.execute(
+        sql`INSERT INTO phone_change_request (member_id, phone_e164, reason, requested_by_user_id)
+            VALUES (${open.noPhone.id}, ${open.noPhone.phoneE164}, 'Synthetic reason', 'test-a')`,
+      );
+      await tx.execute(
+        sql`UPDATE phone_change_request SET status = 'APPROVED', decided_by_user_id = 'test-b'
+             WHERE member_id = ${open.noPhone.id} AND status = 'PENDING'`,
+      );
       await tx.execute(
         sql`UPDATE member SET phone_e164 = ${open.noPhone.phoneE164} WHERE id = ${open.noPhone.id}`,
       );

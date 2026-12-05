@@ -26,6 +26,7 @@ import {
 } from "../../src/modules/elections";
 import { readBallotExport } from "../../src/modules/elections/ballot-export";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { asOwner } from "./staff";
 
 // Results (#36, database-design.md §7.9, ADR 0004 §3, §7, D38, D52, D53) against real Postgres,
@@ -79,6 +80,8 @@ async function versionOf(tx: Transaction, electionId: string) {
 }
 
 async function advance(tx: Transaction, electionId: string, to: string, actor = OFFICER) {
+  // D58: an HBC or department election closes nominations only after its list check.
+  if (to === "NOMINATIONS_CLOSED") await recordTestListCheck(tx, electionId);
   return advanceElection(tx, actor, {
     electionId,
     version: await versionOf(tx, electionId),

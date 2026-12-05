@@ -65,7 +65,9 @@ export function MemberForms(props: {
         Change the record
       </h2>
       <p className="mt-2 text-ink-muted">
-        Every change needs a reason and is recorded with your name. No SMS is sent.
+        Every change needs a reason and is recorded with your name. Changing the mobile number texts
+        the old number; while an election that counts the member is under way, it waits for a second
+        staff user&apos;s approval (D58).
       </p>
       <div className="in-card mt-3 space-y-4 rounded-2xl border border-line bg-paper p-5 sm:p-6">
         <Change id="details" title="Correct the details" state={edited}>

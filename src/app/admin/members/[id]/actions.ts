@@ -3,18 +3,27 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getDb } from "@/app/_lib/db";
+import { after } from "next/server";
+import { getDb, getDbOpener } from "@/app/_lib/db";
+import { getEnv, jobQueue, secret, smsProvider } from "@/app/_lib/env";
 import { getLogger } from "@/app/_lib/log";
 import { requireStaff } from "@/app/_lib/staff";
 import {
+  approvePhoneChange,
   changeMemberStatus,
   editMemberDetails,
+  rejectPhoneChange,
   transferMemberHbc,
+  withdrawPhoneChange,
   type MemberChangeRefusal,
   type MemberChangeResult,
   type MemberDetailsFields,
   type MemberFieldError,
+  type PhoneChangeRefusal,
+  type PhoneChangeResult,
 } from "@/modules/membership";
+import { sendNow } from "@/modules/notifications";
+import { OTP_LIMITS } from "@/modules/verification";
 
 /**
  * A Membership Administrator changes a member record (FR-6, #22): the details, the HBC or the
@@ -40,6 +49,23 @@ const REFUSALS: Record<Exclude<MemberChangeRefusal, "invalid">, string> = {
   units: "The HBC or a department chosen is no longer available. Choose another (BR-04).",
   phone_held:
     "This mobile number belongs to another member (D20). Each member needs a number of their own; agree with both who keeps it (D28).",
+  phone_change_pending:
+    "A phone change for this member is already waiting for approval (D58). Approve, reject or withdraw it first, then change the number again.",
+  sms_limit_staff: `Changing a mobile number texts the old number (D58), and you have reached your limit of ${OTP_LIMITS.staff.limit} SMS an hour. Nothing was changed. Please try again later.`,
+  sms_limit_phone: `Changing a mobile number texts the old number (D58), and that number has reached its limit of ${OTP_LIMITS.phoneHourly.limit} SMS an hour. Nothing was changed. Please try again later.`,
+};
+
+const PHONE_CHANGE_REFUSALS: Record<PhoneChangeRefusal, string> = {
+  not_found: "This phone change no longer exists.",
+  decided:
+    "Someone else already decided this phone change. Its outcome is in the audit trail below.",
+  own_request:
+    "You asked for this phone change, so another Membership Administrator or a Super Administrator must approve it (D58). You can withdraw it.",
+  closed: "This member is deceased or transferred out, so the record can't be changed.",
+  phone_held:
+    "This mobile number now belongs to another member (D20). Reject the change, and agree with both who keeps the number (D28).",
+  sms_limit_staff: REFUSALS.sms_limit_staff,
+  sms_limit_phone: REFUSALS.sms_limit_phone,
 };
 
 const FIELD_MESSAGES: Record<string, Partial<Record<MemberFieldError, string>>> = {
@@ -81,6 +107,26 @@ async function common(form: FormData) {
   };
 }
 
+/** Keys the hourly SMS limits the old number's SMS counts against (rule 8). */
+async function rateLimitSecret(): Promise<string> {
+  return secret(await getEnv(), "RATE_LIMIT_SECRET");
+}
+
+/** Sends the old number's SMS (D58) after the response, if the change queued one. */
+async function sendAfter(smsId: string | null | undefined): Promise<void> {
+  if (!smsId) return;
+  const log = await getLogger();
+  const env = await getEnv();
+  const openDb = await getDbOpener();
+  const provider = smsProvider(env);
+  const jobs = jobQueue(env);
+  after(() =>
+    sendNow(openDb, smsId, { provider, jobs }).catch((error: unknown) =>
+      log.error("member.sms_failed", error),
+    ),
+  );
+}
+
 /** Turns the module's answer into the form's state, or goes back to the record on success. */
 async function answer(
   result: MemberChangeResult<string>,
@@ -107,9 +153,10 @@ async function answer(
     }
     return { error: REFUSALS[result.reason], values };
   }
-  log.info("member.changed", { change: done });
+  log.info("member.changed", { change: done, phoneWaiting: result.phoneWaiting === true });
+  await sendAfter(result.smsId);
   // Back to the record, saying only what happened (rule 2).
-  redirect(`/members/${memberId}?done=${done}`);
+  redirect(`/members/${memberId}?done=${result.phoneWaiting ? "phone_waiting" : done}`);
 }
 
 export async function editDetailsAction(
@@ -135,6 +182,7 @@ export async function editDetailsAction(
     reason,
     actor: { type: "STAFF", userId: staff.userId },
     requestId,
+    rateLimitSecret: await rateLimitSecret(),
   });
   return answer(result, memberId, "details", { ...fields, reason });
 }
@@ -175,4 +223,76 @@ export async function changeStatusAction(
     requestId,
   });
   return answer(result, memberId, "status", { status, reason, confirmFinal });
+}
+
+export interface PhoneChangeState {
+  error?: string;
+}
+
+/** Turns a decision on a held phone change into the form's state, or goes back to the record. */
+async function decided(
+  result: PhoneChangeResult,
+  done: "phone_approved" | "phone_rejected" | "phone_withdrawn",
+): Promise<PhoneChangeState> {
+  const log = await getLogger();
+  if (!result.ok) {
+    log.info("member.phone_change_refused", { decision: done, reason: result.reason });
+    if (result.reason === "decided") refresh();
+    return { error: PHONE_CHANGE_REFUSALS[result.reason] };
+  }
+  log.info("member.phone_change_decided", { decision: done, sms: result.smsId !== null });
+  await sendAfter(result.smsId);
+  redirect(`/members/${result.memberId}?done=${done}`);
+}
+
+function phoneChangeOf(form: FormData) {
+  return text(form, "phoneChangeId", 64);
+}
+
+/**
+ * A Membership Administrator, or a Super Administrator, other than whoever asked, approves a
+ * held phone change (D58). The membership module refuses the requester (and so does the
+ * database, EL014).
+ */
+export async function approvePhoneChangeAction(
+  _previous: PhoneChangeState,
+  form: FormData,
+): Promise<PhoneChangeState> {
+  const staff = await requireStaff("MEMBERSHIP_ADMIN");
+  const phoneChangeId = phoneChangeOf(form);
+  const result = await approvePhoneChange(await getDb(), {
+    phoneChangeId,
+    actor: { type: "STAFF", userId: staff.userId },
+    requestId: (await headers()).get("x-request-id") ?? undefined,
+    rateLimitSecret: await rateLimitSecret(),
+  });
+  return decided(result, "phone_approved");
+}
+
+export async function rejectPhoneChangeAction(
+  _previous: PhoneChangeState,
+  form: FormData,
+): Promise<PhoneChangeState> {
+  const staff = await requireStaff("MEMBERSHIP_ADMIN");
+  const phoneChangeId = phoneChangeOf(form);
+  const result = await rejectPhoneChange(await getDb(), {
+    phoneChangeId,
+    actor: { type: "STAFF", userId: staff.userId },
+    requestId: (await headers()).get("x-request-id") ?? undefined,
+  });
+  return decided(result, "phone_rejected");
+}
+
+export async function withdrawPhoneChangeAction(
+  _previous: PhoneChangeState,
+  form: FormData,
+): Promise<PhoneChangeState> {
+  const staff = await requireStaff("MEMBERSHIP_ADMIN");
+  const phoneChangeId = phoneChangeOf(form);
+  const result = await withdrawPhoneChange(await getDb(), {
+    phoneChangeId,
+    actor: { type: "STAFF", userId: staff.userId },
+    requestId: (await headers()).get("x-request-id") ?? undefined,
+  });
+  return decided(result, "phone_withdrawn");
 }

@@ -1,16 +1,30 @@
 import { and, asc, desc, eq, exists, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import { isUniqueViolation, safeQuery, type DbOrTx, type Transaction } from "../../db";
+import {
+  isUniqueViolation,
+  safeQuery,
+  SafeDatabaseError,
+  type DbOrTx,
+  type Transaction,
+} from "../../db";
 import {
   departmentMembership,
   hbc,
   member,
   memberHbcAssignment,
   memberImport,
+  phoneChangeRequest,
 } from "../../db/schema";
 import * as audit from "../audit";
 import { checkUnitsForRegistration } from "../organisation";
 import { normalizeKenyanPhone } from "../verification";
 import { readFwoNumber } from "./fwo-number";
+import {
+  needsApproval,
+  SmsLimitReached,
+  textOldNumber,
+  withdrawPending,
+  type SmsLimitSecret,
+} from "./phone-change";
 
 /**
  * Member records (FR-6, #22): administrators find, open and maintain the official record. Every
@@ -399,12 +413,32 @@ export async function openMember(
  * - `unchanged`: nothing would change.
  * - `units`: the HBC or a department chosen isn't an active one (BR-04, BR-05).
  * - `phone_held`: the phone belongs to another active or inactive member (D20, BR-06).
+ * - `phone_change_pending`: a phone change for this member waits for approval already (D58).
+ * - `sms_limit_staff`, `sms_limit_phone`: the old number's SMS (D58) would pass the staff user's
+ *   or the number's hourly limit (rule 8). Nothing was changed.
  */
 export type MemberChangeRefusal =
-  "not_found" | "stale" | "closed" | "invalid" | "unchanged" | "units" | "phone_held";
+  | "not_found"
+  | "stale"
+  | "closed"
+  | "invalid"
+  | "unchanged"
+  | "units"
+  | "phone_held"
+  | "phone_change_pending"
+  | "sms_limit_staff"
+  | "sms_limit_phone";
+
+/** What a change did besides saving: a held phone change, or an SMS to send after the commit. */
+export interface MemberChangeDone {
+  /** The phone change waits for a second staff user's approval (D58); the rest was saved. */
+  phoneWaiting?: boolean;
+  /** The old number's SMS (D58), queued in the change's transaction: send it with `sendNow`. */
+  smsId?: string | null;
+}
 
 export type MemberChangeResult<Field extends string> =
-  | { ok: true }
+  | ({ ok: true } & MemberChangeDone)
   | { ok: false; reason: Exclude<MemberChangeRefusal, "invalid"> }
   | { ok: false; reason: "invalid"; errors: Partial<Record<Field, MemberFieldError>> };
 
@@ -432,7 +466,11 @@ interface Change<Field extends string> {
 async function changeMember<Field extends string>(
   db: DbOrTx,
   change: Change<Field>,
-  apply: (tx: Transaction, locked: LockedMember, reason: string) => Promise<void>,
+  apply: (
+    tx: Transaction,
+    locked: LockedMember,
+    reason: string,
+  ) => Promise<MemberChangeDone | void>,
 ): Promise<MemberChangeResult<Field>> {
   const errors: Partial<Record<Field | "reason", MemberFieldError>> = { ...change.errors };
   const reason = checkMemberReason(change.reason);
@@ -446,7 +484,7 @@ async function changeMember<Field extends string>(
   }
   if (!UUID.test(change.memberId)) return { ok: false, reason: "not_found" };
   try {
-    await safeQuery(() =>
+    const done = await safeQuery(() =>
       db.transaction(async (tx) => {
         const [locked] = await tx
           .select({
@@ -462,12 +500,18 @@ async function changeMember<Field extends string>(
         if (!locked) throw new Refused("not_found");
         if (isClosedStatus(locked.status)) throw new Refused("closed");
         if (locked.version !== change.version) throw new Refused("stale");
-        await apply(tx, locked, (reason as { value: string }).value);
+        return apply(tx, locked, (reason as { value: string }).value);
       }),
     );
-    return { ok: true };
+    return { ok: true, ...done };
   } catch (error) {
-    if (error instanceof Refused) return { ok: false, reason: error.reason };
+    if (error instanceof Refused || error instanceof SmsLimitReached) {
+      return { ok: false, reason: error.reason };
+    }
+    // The hold began between this change's check and its update (D58, EL013): try again.
+    if (error instanceof SafeDatabaseError && error.sqlState === "EL013") {
+      return { ok: false, reason: "stale" };
+    }
     throw error;
   }
 }
@@ -489,7 +533,15 @@ const bumped = { version: sql`${member.version} + 1`, updatedAt: sql`now()` };
  * changed values before and after and the reason (BR-12). Departments removed close their period
  * and departments added open a DECLARED one (BR-05); only active departments can be added, and
  * one the member already belongs to stays even if it has since been deactivated. A phone held by
- * another active or inactive member is refused (D20). No SMS is sent.
+ * another active or inactive member is refused (D20).
+ *
+ * The phone (D58, #139): while an election that counts the member is between nominations open
+ * and voting closed (`phone_change_needs_approval`), a new phone, or "no personal phone", isn't
+ * applied: the rest of the edit is saved and the phone change waits for another Membership
+ * Administrator or a Super Administrator (`approvePhoneChange`), with this edit's reason, as a
+ * `member.request_phone_change` entry. Otherwise it is applied, and the old number, if there was
+ * one, gets the `member.phone_changed` SMS, counted against the staff user's and the number's
+ * hourly limits (rule 8): send it after the commit with `smsId`.
  */
 export async function editMemberDetails(
   db: DbOrTx,
@@ -500,7 +552,7 @@ export async function editMemberDetails(
     reason: string;
     actor: audit.StaffActor;
     requestId?: string;
-  },
+  } & SmsLimitSecret,
 ): Promise<MemberChangeResult<MemberDetailsFieldName | "reason">> {
   const checked = checkMemberDetails(edit.fields);
   return changeMember<MemberDetailsFieldName | "reason">(
@@ -519,6 +571,23 @@ export async function editMemberDetails(
       const added = details.departmentIds.filter((d) => !current.includes(d));
       const removed = current.filter((d) => !details.departmentIds.includes(d));
 
+      const phoneChanges = details.phoneE164 !== locked.phoneE164;
+      if (phoneChanges) {
+        const [pending] = await tx
+          .select({ id: phoneChangeRequest.id })
+          .from(phoneChangeRequest)
+          .where(
+            and(
+              eq(phoneChangeRequest.memberId, memberId),
+              eq(phoneChangeRequest.status, "PENDING"),
+            ),
+          );
+        if (pending) throw new Refused("phone_change_pending");
+      }
+      // D58: held for a second staff user; the member keeps the old number until then.
+      const held = phoneChanges && (await needsApproval(tx, memberId));
+      const phoneE164 = held ? locked.phoneE164 : details.phoneE164;
+
       const diff = audit.changes(
         {
           fullName: locked.fullName,
@@ -528,12 +597,12 @@ export async function editMemberDetails(
         },
         {
           fullName: details.fullName,
-          phoneE164: details.phoneE164,
+          phoneE164,
           language: details.language,
           departmentIds: [...details.departmentIds].sort(),
         },
       );
-      if (Object.keys(diff.after).length === 0) throw new Refused("unchanged");
+      if (Object.keys(diff.after).length === 0 && !held) throw new Refused("unchanged");
 
       if (added.length > 0) {
         const units = await checkUnitsForRegistration(tx, { hbcId: null, departmentIds: added });
@@ -548,7 +617,7 @@ export async function editMemberDetails(
               .update(member)
               .set({
                 fullName: details.fullName,
-                phoneE164: details.phoneE164,
+                phoneE164,
                 language: details.language,
                 ...bumped,
               })
@@ -580,17 +649,71 @@ export async function editMemberDetails(
           );
       }
 
-      await audit.write(tx, {
-        actor: edit.actor,
-        action: "member.edit",
-        entityType: "member",
-        entityId: memberId,
-        before: diff.before,
-        after: { ...diff.after, reason },
-        requestId: edit.requestId,
-      });
+      if (Object.keys(diff.after).length > 0) {
+        await audit.write(tx, {
+          actor: edit.actor,
+          action: "member.edit",
+          entityType: "member",
+          entityId: memberId,
+          before: diff.before,
+          after: { ...diff.after, reason },
+          requestId: edit.requestId,
+        });
+      }
+
+      if (held) {
+        if (details.phoneE164 && (await phoneHeldByOther(tx, memberId, details.phoneE164))) {
+          throw new Refused("phone_held");
+        }
+        const [request] = await tx
+          .insert(phoneChangeRequest)
+          .values({
+            memberId,
+            phoneE164: details.phoneE164,
+            removePhone: details.phoneE164 === null,
+            reason,
+            requestedByUserId: edit.actor.userId,
+          })
+          .returning({ id: phoneChangeRequest.id });
+        await audit.write(tx, {
+          actor: edit.actor,
+          action: "member.request_phone_change",
+          entityType: "member",
+          entityId: memberId,
+          before: { phoneE164: locked.phoneE164 },
+          after: { phoneE164: details.phoneE164, phoneChangeId: request!.id, reason },
+          requestId: edit.requestId,
+        });
+        return { phoneWaiting: true };
+      }
+
+      if (phoneChanges && locked.phoneE164) {
+        const smsId = await textOldNumber(tx, {
+          oldPhoneE164: locked.phoneE164,
+          language: details.language,
+          staffUserId: edit.actor.userId,
+          rateLimitSecret: edit.rateLimitSecret,
+        });
+        return { smsId };
+      }
     },
   );
+}
+
+/** Whether another active or inactive member holds this phone (D20), checked before holding it. */
+async function phoneHeldByOther(tx: Transaction, memberId: string, phoneE164: string) {
+  const [row] = await tx
+    .select({ id: member.id })
+    .from(member)
+    .where(
+      and(
+        eq(member.phoneE164, phoneE164),
+        inArray(member.status, ["ACTIVE", "INACTIVE"]),
+        sql`${member.id} <> ${memberId}`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 /**
@@ -630,6 +753,14 @@ export async function changeMemberStatus(
         .update(member)
         .set({ status: status!, statusReason: reason, ...bumped })
         .where(eq(member.id, change.memberId));
+      // A closed record's held phone change can never be approved: withdraw it (D58).
+      if (isClosedStatus(status!)) {
+        await withdrawPending(tx, {
+          memberId: change.memberId,
+          actor: change.actor,
+          requestId: change.requestId,
+        });
+      }
       await audit.write(tx, {
         actor: change.actor,
         action: "member.change_status",

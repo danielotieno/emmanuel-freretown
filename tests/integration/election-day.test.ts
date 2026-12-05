@@ -24,6 +24,7 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { asOwner } from "./staff";
 import { testDatabaseUrl } from "./env";
 
@@ -77,6 +78,8 @@ async function versionOf(tx: Transaction, electionId: string) {
 }
 
 async function advance(tx: Transaction, electionId: string, to: string) {
+  // D58: an HBC or department election closes nominations only after its list check.
+  if (to === "NOMINATIONS_CLOSED") await recordTestListCheck(tx, electionId);
   return advanceElection(tx, OFFICER, {
     electionId,
     version: await versionOf(tx, electionId),
@@ -633,6 +636,11 @@ describe("the race between an online vote and a check-in (invariant 2)", () => {
         `UPDATE election SET voting_opens_at = now() - interval '1 hour',
                              voting_closes_at = now() + interval '1 hour' WHERE id = $1`,
         `UPDATE election SET status = 'NOMINATIONS_OPEN' WHERE id = $1`,
+        // D58: the list check before nominations close (#139).
+        `INSERT INTO election_list_check (election_id, signer_name, signer_role, signed_on,
+                                          recorded_by_user_id)
+         VALUES ($1, 'Test Signer', 'HBC_CHAIR', (now() AT TIME ZONE 'Africa/Nairobi')::date,
+                 'test-35')`,
         `UPDATE election SET status = 'NOMINATIONS_CLOSED' WHERE id = $1`,
       ]) {
         await owner.query(statement, [electionId]);
@@ -671,7 +679,12 @@ describe("the race between an online vote and a check-in (invariant 2)", () => {
     } finally {
       await voting.query("ROLLBACK").catch(() => undefined);
       if (electionId) {
-        for (const table of ["pilot_paper_checkin", "voter_participation", "electorate_entry"]) {
+        for (const table of [
+          "pilot_paper_checkin",
+          "voter_participation",
+          "electorate_entry",
+          "election_list_check",
+        ]) {
           await owner.query(`DELETE FROM ${table} WHERE election_id = $1`, [electionId]);
         }
         await owner.query(

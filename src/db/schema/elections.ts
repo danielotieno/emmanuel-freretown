@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -562,5 +563,62 @@ export const ballot = pgTable(
   (t) => [
     check("ballot_ciphertext_check", sql`length(${t.ciphertext}) BETWEEN 1 AND 8192`),
     index("ballot_election_idx").on(t.electionId),
+  ],
+);
+
+/**
+ * D58, D62 (#139): an HBC's or department's list of names, checked and signed on paper before
+ * the freeze, recorded once by an Election Committee Member. Removed with the electorate (D51,
+ * `remove_election_records`). Written only through `election_list_check_guard`
+ * (database-design.md §7.11).
+ */
+export const electionListCheck = pgTable(
+  "election_list_check",
+  {
+    electionId: uuid("election_id")
+      .primaryKey()
+      .references(() => election.id),
+    signerName: text("signer_name").notNull(),
+    signerRole: text("signer_role", {
+      enum: [
+        "HBC_CHAIR",
+        "ALL_HBC_CHAIR",
+        "DEPARTMENT_LEADER",
+        "PATRON_OR_MATRON",
+        "COMMITTEE_MEMBER",
+      ],
+    }).notNull(),
+    signedOn: date("signed_on", { mode: "string" }).notNull(),
+    recordedByUserId: text("recorded_by_user_id").notNull(),
+    recordedAt: tz("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "election_list_check_signer_name_check",
+      sql`length(btrim(${t.signerName})) BETWEEN 2 AND 120`,
+    ),
+    check(
+      "election_list_check_signer_role_check",
+      sql`${t.signerRole} IN ('HBC_CHAIR','ALL_HBC_CHAIR','DEPARTMENT_LEADER','PATRON_OR_MATRON','COMMITTEE_MEMBER')`,
+    ),
+  ],
+);
+
+/** Who the list check marked as not belonging: left out of the electorate (`electorate_members`). */
+export const electionListRemoval = pgTable(
+  "election_list_removal",
+  {
+    electionId: uuid("election_id").notNull(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => member.id),
+  },
+  (t) => [
+    primaryKey({ name: "election_list_removal_pkey", columns: [t.electionId, t.memberId] }),
+    foreignKey({
+      name: "election_list_removal_check_fk",
+      columns: [t.electionId],
+      foreignColumns: [electionListCheck.electionId],
+    }),
   ],
 );

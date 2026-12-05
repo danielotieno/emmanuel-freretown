@@ -8,6 +8,7 @@ import {
   previewImport,
   transferMemberHbc,
 } from "../../src/modules/membership";
+import { RATE_LIMIT_SECRET } from "./env";
 import { connectTestDrizzle, PG, rolledBack } from "./db";
 import { asApp, asOwner } from "./staff";
 
@@ -380,6 +381,7 @@ describe("the paths that write them still work as app_runtime", () => {
         sql`SELECT version FROM member WHERE id = ${memberId}`,
       );
       const result = await editMemberDetails(tx, {
+        rateLimitSecret: RATE_LIMIT_SECRET,
         memberId,
         version: before[0]!.version,
         fields: {

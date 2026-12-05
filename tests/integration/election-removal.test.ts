@@ -29,6 +29,7 @@ import {
   type ElectionActor,
 } from "../../src/modules/elections";
 import { connectTestDrizzle, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { asOwner } from "./staff";
 
 // Removal after the result, and complaints (#121, D51–D53, D74, database-design.md §7.10),
@@ -81,6 +82,8 @@ async function versionOf(tx: Transaction, electionId: string) {
 }
 
 async function advance(tx: Transaction, electionId: string, to: string, actor = OFFICER) {
+  // D58: an HBC or department election closes nominations only after its list check.
+  if (to === "NOMINATIONS_CLOSED") await recordTestListCheck(tx, electionId);
   return advanceElection(tx, actor, {
     electionId,
     version: await versionOf(tx, electionId),
@@ -296,6 +299,14 @@ describe("a pilot's records after its paper result (D51, D52, D53)", () => {
         ).toBe("EL011");
       }
       expect(await count(tx, "electorate_entry", electionId)).toBe(9);
+      // The list check went in before nominations closed (D58, #139); a removal's entry names
+      // the member, as the committee's record would.
+      expect(await count(tx, "election_list_check", electionId)).toBe(1);
+      await asOwner(tx, () =>
+        tx.execute(sql`INSERT INTO audit_entry (actor_type, actor_id, action, entity_type, entity_id, after)
+                       VALUES ('STAFF', 'test-committee', 'election.list_removal', 'election',
+                               ${electionId}, ${JSON.stringify({ memberId: e.members[4] })}::jsonb)`),
+      );
 
       // After a week: removed, once.
       await declaredAgo(tx, electionId, "7 days 1 minute");
@@ -313,9 +324,17 @@ describe("a pilot's records after its paper result (D51, D52, D53)", () => {
       expect(await count(tx, "pilot_paper_checkin", electionId)).toBe(0);
       const entries = await audits(tx, electionId);
       const about = entries.filter((x) =>
-        ["election.check_in", "election.pilot_paper_check_in", "election.vote"].includes(x.action),
+        [
+          "election.check_in",
+          "election.pilot_paper_check_in",
+          "election.vote",
+          "election.list_removal",
+        ].includes(x.action),
       );
-      expect(about).toHaveLength(4);
+      expect(about).toHaveLength(5);
+      // Who signed the list check, and who it removed, go with the electorate (D62, #139).
+      expect(await count(tx, "election_list_check", electionId)).toBe(0);
+      expect(await count(tx, "election_list_removal", electionId)).toBe(0);
       for (const x of about) {
         expect(x.after).not.toHaveProperty("memberId");
         expect(x.redacted_at).not.toBeNull();

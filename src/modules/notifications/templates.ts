@@ -6,11 +6,12 @@ import { SafeError } from "../observability";
 /** A registration reference, e.g. REG-7K3M9 (the CHECK on registration.reference). */
 const reference = z.string().regex(/^REG-[2-9A-HJ-NP-Z]{5}$/);
 const referenceOnly = z.strictObject({ reference });
+const none = z.strictObject({});
 
 /**
- * The SMS templates (FR-8, BR-16), each with the only parameters it may carry: the reference.
- * SMS text contains nothing beyond the reference and status, and never a name, FWO number or
- * department. Text lives in messages/en.json and messages/sw.json (rule 9, NFR-5). Every
+ * The SMS templates (FR-8, BR-16), each with the only parameters it may carry: the reference,
+ * or nothing. SMS text contains nothing beyond the reference and status, and never a name, FWO
+ * number or department. Text lives in messages/en.json and messages/sw.json (rule 9, NFR-5). Every
  * text opens with the church's name (the website's `site_name`) and a colon: SMS come from the
  * shared MOBILESASA sender (D43), so the opening words identify the church as the sender. They
  * don't prove it: anyone can send any text from a shared sender. Only our own sender ID would.
@@ -36,11 +37,20 @@ const TEMPLATES = {
     render: (p: { reference: string }, locale: Locale) =>
       m.sms_registration_approved(p, { locale }),
   },
+  /**
+   * D58 (#139): to the old number whenever a member's phone changes. It names no one: whoever
+   * has the old number now may not be the member.
+   */
+  "member.phone_changed": {
+    params: none,
+    render: (_p: Record<string, never>, locale: Locale) =>
+      m.sms_member_phone_changed({}, { locale }),
+  },
 } as const;
 
 export type SmsTemplate = keyof typeof TEMPLATES;
 export const SMS_TEMPLATES = Object.keys(TEMPLATES) as SmsTemplate[];
-export type SmsParams = { reference: string };
+export type SmsParams = { reference: string } | Record<string, never>;
 
 export function isSmsTemplate(value: string): value is SmsTemplate {
   return Object.hasOwn(TEMPLATES, value);
@@ -60,7 +70,8 @@ export function validateSmsParams(template: SmsTemplate, params: unknown): SmsPa
 
 /** The text of an outbox SMS in the member's language. */
 export function renderSms(template: SmsTemplate, params: unknown, locale: Locale): string {
-  return TEMPLATES[template].render(validateSmsParams(template, params), locale);
+  const render = TEMPLATES[template].render as (p: SmsParams, locale: Locale) => string;
+  return render(validateSmsParams(template, params), locale);
 }
 
 /**

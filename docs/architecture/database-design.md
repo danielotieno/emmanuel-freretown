@@ -677,7 +677,7 @@ The Worker entry is `src/jobs/worker.ts` (#10). The daily Cron Trigger (`0 1 * *
 
 ## 7. Elections (Release 2)
 
-Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`). §7.5 sketches what later issues add; each settles its tables here before its migration.
+Built from `domain-model.md` §4 and ADR 0004. #32 adds the tables in §7.1 (migrations `0017` and `0018`); #33 adds the electorate, §7.6 (migrations `0019` and `0020`); #35 adds participation, the pilot's paper check-in and paper totals, §7.7 (migrations `0021` and `0022`); #34 adds online voting, §7.8 (migrations `0023` and `0024`); #36 adds the pilot's results, §7.9 (migrations `0025` and `0026`); #121 adds the removal after the result and complaints, §7.10 (migrations `0028` and `0029`); #139 adds the election safeguards, §7.11 (migrations `0030` and `0031`). §7.5 sketches what later issues add; each settles its tables here before its migration.
 
 ### 7.1 Schema (#32)
 
@@ -916,6 +916,7 @@ Authorisation is checked in the module functions (rule 1), with `isAllowed`:
 | Tally an election and declare its results (#36), seeing the result it declares | Election Committee Member or Super Administrator |
 | Enter the public key; record the fingerprint confirmation; count and export ballots; enter and confirm online totals; see a pilot's comparison with paper; record the key's destruction (#36) | Election Committee Member only (ADR 0004 §5: the technical lead, a Super Administrator, holds no key role) |
 | Check a member in; enter and confirm paper totals (#35, D72) | Election Committee Member only |
+| Print an HBC's or department's list, record its list check, and see the integrity report (#139, D58, D62) | Election Committee Member only |
 | Grant and revoke Election Committee Member, naming the member record or recording that there is none | Super Administrator |
 
 A Super Administrator does not satisfy Election Committee Member, unlike Membership Administrator.
@@ -1004,7 +1005,7 @@ GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readon
 
 | Rule | Where |
 |---|---|
-| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open. A confirmation (#171) updates the member's open DECLARED period in place (`state`, `confirmed_by_user_id`, `confirmed_at`) and never starts a new period: a period begun after nominations opened can't count, so a confirmation entered during nominations, as D62's list check is, would otherwise drop the member. The application can't backdate any of these inputs: `created_at` and every period's start and end are the database clock's, and a closed period never changes (#219, §4 "The electorate's inputs") | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee how many are eligible, and which candidates, while nominations are open |
+| Eligible: a member created (approved from a registration, or imported, D47) before `nominations_opened_at` (D22), whose status is `ACTIVE` or `INACTIVE` (D71); for an HBC election, with an HBC period of that HBC covering `nominations_opened_at`; for a department election, with a `CONFIRMED` membership of that department covering it (E4, D62: a declared membership never votes, and one that began later can't count); for the parish, every such member (D54). Not a member the list check removed from this election (D58, §7.11). `remote_allowed` is `phone_e164 IS NOT NULL` (E1). Nothing before nominations open. A confirmation (#171) updates the member's open DECLARED period in place (`state`, `confirmed_by_user_id`, `confirmed_at`) and never starts a new period: a period begun after nominations opened can't count, so a confirmation entered during nominations, as D62's list check is, would otherwise drop the member. The application can't backdate any of these inputs: `created_at` and every period's start and end are the database clock's, and a closed period never changes (#219, §4 "The electorate's inputs") | `electorate_members(p_election_id)`: `LANGUAGE sql STABLE`, the caller's rights; the module reads it to show the committee how many are eligible, and which candidates, while nominations are open |
 | When the status moves from NOMINATIONS_OPEN to NOMINATIONS_CLOSED, in the same statement, the electorate is written from `electorate_members`; then, if an ACCEPTED candidate is not in it, the close is refused and undone (invariant 6, `EL007`). A candidate marked `DECEASED` or `TRANSFERRED_OUT` while nominations are open must be withdrawn first (D71) | `election_freeze_electorate`, an `AFTER UPDATE OF status` trigger, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED')`, running `freeze_electorate()` (`SECURITY DEFINER`) |
 | Written once: the status moves one step forward only, so the trigger fires once per election. Never changed after: `app_runtime` and `readonly_ops` may only read it. A member marked `DECEASED` or `TRANSFERRED_OUT` after the freeze stays in it (D71); #34 and #35 refuse their vote | Grants below |
 | The close's audit entry records the electorate's size: eligible, online (`remote_allowed`) and manual counts, never who | Elections module, `advanceElection` |
@@ -1016,7 +1017,7 @@ REVOKE ALL ON FUNCTION public.electorate_members(uuid), public.freeze_electorate
 GRANT EXECUTE ON FUNCTION public.electorate_members(uuid) TO app_runtime, readonly_ops;
 ```
 
-The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after. While nominations are open it also marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries; after the freeze every accepted candidate is in it (invariant 6). Who is in it is not listed there: the printed list for the list check comes with #139 (D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.
+The committee's election page (`getElection`) carries the electorate's size, a preview while nominations are open and the frozen counts after. While nominations are open it also marks each candidate in it or not, so a candidate who would refuse the close shows before anyone tries; after the freeze every accepted candidate is in it (invariant 6). Who is in it is not listed there: the printed list for the list check is its own page (§7.11, D58, D62). `testing:seed-elections` dates its demo members' approval a day back, so they are in the demo electorates, and `--remove` deletes the electorates with the elections.
 
 ### 7.7 Election day: participation, check-in and paper totals (#35)
 
@@ -1255,7 +1256,7 @@ The complaint holds no text: what it is about, and who raised it, stays on the c
 | **One week (D51, D52).** Due when the election is RESULTS_DECLARED, `results_declared_at` is more than 7 days ago, its turnout is recorded, no complaint about it is open, at an official election no candidate of it is TIED (a re-run decides, and reuses the electorate, D51; #228 makes the re-run's result the final one), and it hasn't been done. A pilot's tie doesn't wait (D75): the paper result is the official one and its rules settled the tie on paper, so the declared result is final in the system. In one transaction, under the election row's lock: (1) `position_totals` is written for each contested position from its confirmed paper totals and, where confirmed, its online totals, with at a pilot whether online and paper put the same candidates first (as `sameWinner` does, §7.9); (2) the pilot's paper check-ins, participation and the electorate are deleted, and `memberId` is removed from the `election.check_in`, `election.pilot_paper_check_in` and `election.vote` entries; (3) the candidate lines of `paper_tally` are deleted, and so are the online totals' candidate lines, or at a pilot all its online lines (the online result in full, D52), and `votes` is removed from the `election.enter_paper_tally` entries; (4) the election's rows in `ballot` and `ballot_cast` are deleted (ADR 0004 §7); (5) `records_removed_at` is set and `election.remove_records` written with the counts removed. ABSTAIN and SPOILT lines of `paper_tally`, and an official election's online ABSTAIN lines, are kept (D72) | `remove_election_records(p_election_id)`, `SECURITY DEFINER`, owned by `app_owner`; refuses with `EL011` when not due |
 | **Two weeks (D52).** Due when the one-week removal is done, `results_declared_at` is more than 14 days ago, no complaint is open, and it hasn't been done. In one transaction: every candidate of the election that wasn't elected (NOT_ELECTED, WITHDRAWN) is deleted, with its audit entries' values (`before` and `after` set NULL, as BR-14 does); an elected candidate, and a pilot's tied candidate (so its result still reads as a tie, D75), is kept, without who nominated and seconded them, and those two keys are removed from its `candidate.nominate` entry; `nominations_removed_at` is set and `election.remove_nominations` written with the counts (`removed`, `kept`) | `remove_election_nominations(p_election_id)`, the same way; `EL011` when not due. `candidate_guard` lets only an ELECTED or TIED candidate's nominator and seconder be cleared, both at once, once its election's `nominations_removed_at` is set |
 | What is due is decided by the database from dates the application cannot set: `results_declared_at` (only `election_guard` sets it, §7.9), the complaint's times (its guard), the candidates' status (`candidate_guard`). `app_runtime` may not update `records_removed_at` or `nominations_removed_at` and may not delete from any election table, so it can't remove early, skip a removal or bring one back | Grants below; the functions' checks |
-| Who signed a roster or list check (D62) goes with the electorate: #171, which records them, adds them to `remove_election_records` | #171 |
+| Who signed a list check (D62) goes with the electorate: #139 adds `election_list_check` and `election_list_removal` to `remove_election_records` (§7.11); #171 adds who signed a roster | §7.11, #171 |
 | After the one-week removal nothing about the result can be entered again: online totals (`online_tally_guard`) and the ballot export (`export_ballots`) refuse (`EL001`) | Migration `0029` |
 | A complaint is recorded as open only while the election is RESULTS_DECLARED and its nominations aren't removed yet, at most one open at a time; it is settled once, never reopened; `opened_at` and `settled_at` are the database clock's. The election row is read `FOR SHARE`, so a complaint and a removal of the same election queue rather than race | `election_complaint_guard` (`BEFORE INSERT OR UPDATE`), `EL001`; `election_complaint_open_uq` |
 | Election Committee Members and Super Administrators record a complaint as open and settle it (D74), on the election's page | Elections module, `openComplaint`, `settleComplaint` |
@@ -1276,3 +1277,105 @@ GRANT EXECUTE ON FUNCTION public.remove_election_records(uuid),
 ```
 
 The full function and trigger bodies are in migration `0029`.
+
+### 7.11 Election safeguards (#139, D58, D62)
+
+Four safeguards around an election (D58): a second staff user approves a phone change while an election that counts the member is under way; any phone change texts the old number; the HBC's or department's list of names is checked on paper before the freeze; and the committee sees an integrity report before voting opens. Migrations `0030` (tables) and `0031` (rules).
+
+```sql
+-- ---------------------------------------------------------------- phone changes (D58)
+CREATE TABLE phone_change_request (      -- held for a second staff user's approval
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  member_id             uuid NOT NULL REFERENCES member(id),
+  -- The number asked for while PENDING; NULL with remove_phone for "no personal phone".
+  -- Cleared when decided: an approved number is then on the member, a refused one isn't kept.
+  phone_e164            text CHECK (phone_e164 IS NULL OR phone_e164 ~ '^\+254[17][0-9]{8}$'),
+  remove_phone          boolean NOT NULL DEFAULT false,
+  reason                text NOT NULL CHECK (length(btrim(reason)) BETWEEN 3 AND 500),
+  status                text NOT NULL DEFAULT 'PENDING'
+                        CHECK (status IN ('PENDING','APPROVED','REJECTED','WITHDRAWN')),
+  requested_by_user_id  text NOT NULL,
+  requested_at          timestamptz NOT NULL DEFAULT now(),   -- set by the guard
+  decided_by_user_id    text,
+  decided_at            timestamptz,                          -- set by the guard
+  CHECK ((status = 'PENDING') = (decided_at IS NULL)),
+  CHECK ((decided_at IS NULL) = (decided_by_user_id IS NULL)),
+  CHECK (CASE WHEN status = 'PENDING' THEN (phone_e164 IS NULL) = remove_phone
+              ELSE phone_e164 IS NULL END)
+);
+CREATE UNIQUE INDEX phone_change_request_pending_uq ON phone_change_request (member_id)
+  WHERE status = 'PENDING';
+
+-- Whether changing this member's phone needs a second staff user now: an election is between
+-- nominations open and voting closed, and the member counts in it (D54, as at the moment its
+-- nominations opened: electorate_members while they are open, the frozen electorate after).
+CREATE FUNCTION public.phone_change_needs_approval(p_member_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.election e
+     WHERE (e.status = 'NOMINATIONS_OPEN'
+            AND EXISTS (SELECT 1 FROM public.electorate_members(e.id) x
+                         WHERE x.member_id = p_member_id))
+        OR (e.status IN ('NOMINATIONS_CLOSED', 'VOTING_OPEN')
+            AND EXISTS (SELECT 1 FROM public.electorate_entry ee
+                         WHERE ee.election_id = e.id AND ee.member_id = p_member_id)))
+$$;
+
+-- ---------------------------------------------------------------- the list check (D58, D62)
+CREATE TABLE election_list_check (       -- the signed paper list, recorded once per election
+  election_id          uuid PRIMARY KEY REFERENCES election(id),
+  signer_name          text NOT NULL CHECK (length(btrim(signer_name)) BETWEEN 2 AND 120),
+  signer_role          text NOT NULL CHECK (signer_role IN
+                         ('HBC_CHAIR','ALL_HBC_CHAIR','DEPARTMENT_LEADER','PATRON_OR_MATRON',
+                          'COMMITTEE_MEMBER')),
+  signed_on            date NOT NULL,
+  recorded_by_user_id  text NOT NULL,
+  recorded_at          timestamptz NOT NULL DEFAULT now()   -- set by the guard
+);
+
+CREATE TABLE election_list_removal (     -- who the signer marked as not belonging
+  election_id  uuid NOT NULL REFERENCES election_list_check(election_id),
+  member_id    uuid NOT NULL REFERENCES member(id),
+  CONSTRAINT election_list_removal_pkey PRIMARY KEY (election_id, member_id)
+);
+
+-- electorate_members (§7.6) leaves out a member removed by the list check:
+--   ... AND NOT EXISTS (SELECT 1 FROM public.election_list_removal r
+--                        WHERE r.election_id = e.id AND r.member_id = m.id)
+```
+
+New refusals:
+
+| SQLSTATE | Meaning |
+|---|---|
+| `EL012` | Nominations can't close in an HBC or department election until its list check is recorded (D58) |
+| `EL013` | The member counts in an election under way: their phone changes only with a second staff user's approval (D58; `member_phone_guard`) |
+| `EL014` | Whoever asked for a phone change can't approve it (D58; `phone_change_request_guard`) |
+
+| Rule | Where |
+|---|---|
+| **The hold (D58).** A Membership Administrator's edit of a member's phone (or of "no personal phone") goes through at once when `phone_change_needs_approval` is false. When it is true, the rest of the edit is saved and the phone change waits as a PENDING request, with the edit's reason; the member keeps the old number until it is decided. One PENDING request per member; while one waits, an edit that changes the phone again is refused | Membership module, `editMemberDetails`; `phone_change_request_pending_uq` |
+| A request is decided once: APPROVED by another staff user who is a Membership Administrator or a Super Administrator (D36, amended by D73); REJECTED by any of them, its requester included; WITHDRAWN by its requester, or when the member is marked deceased or transferred out. The decision clears the number asked for. Approving applies it to the member in the same transaction (a number now held by another member is refused, D20). Everything but the decision and the decider never changes; `requested_at` and `decided_at` are the database clock's | `phone_change_request_guard` (`BEFORE INSERT OR UPDATE`), `EL001`, `EL014`; membership module `approvePhoneChange`, `rejectPhoneChange`, `withdrawPhoneChange` |
+| A member's phone changes, while `phone_change_needs_approval` is true, only in the transaction that approved a request for them (`decided_at = now()`). A record that is, or becomes, deceased or transferred out is exempt: that member can't vote (D71), and D45's removal clears their phone | `member_phone_guard`, `BEFORE UPDATE OF phone_e164 ON member`, `WHEN (OLD.phone_e164 IS DISTINCT FROM NEW.phone_e164)`, `SECURITY DEFINER`; `EL013` |
+| A change committed at the same instant as nominations open may slip past the hold (the guard doesn't lock elections); the integrity report covers the 30 days before nominations open, so it still shows | Accepted; `getIntegrityReport` |
+| **The old number (D58).** Whenever a member's phone changes, directly or by an approval, and they had one, the old number gets the `member.phone_changed` SMS through the outbox in the same transaction: it names no one, and says to call the parish office if the change wasn't asked for. It counts against the staff user's hourly SMS limit and the old number's (rule 8) | Membership module; notifications template `member.phone_changed` (no parameters) |
+| **The printed list (D58, D62).** While nominations are open, an Election Committee Member opens an HBC or department election's list: everyone `electorate_members` counts now, names only (no phone or FWO number), sorted by name, each with a row number the entry form repeats so two members with the same name are told apart. Every opening is audited as a print, with the count | Elections module, `getElectionList`; audit `election.print_list` |
+| **The check.** Recorded once, while nominations are open, by an Election Committee Member: who signed, as what (an HBC election: the HBC's chairperson, the chairperson for all HBCs, or an election committee member; a department election: its leader, its Patron or Matron, or an election committee member, D62), the date signed (from the day nominations opened to today, Nairobi time) and anyone marked as not belonging, each of whom must be on the list. The record is final: there is no edit. A department's roster confirmations come with #171 on the same sheet | `election_list_check_guard` and `election_list_removal_guard` (`BEFORE INSERT`, reading the election `FOR SHARE`), `EL001`; a removal only in the transaction that recorded the check (`recorded_at = now()`); `recordListCheck` |
+| A member removed by the list check isn't in the electorate: `electorate_members` leaves them out, so the preview, the freeze and the hold all do. Removing an accepted candidate is allowed; nominations then can't close until they are withdrawn (invariant 6, `EL007`) | `electorate_members` |
+| Nominations close in an HBC or department election only once its list check is recorded. A parish election has no list check (D58) | `election_list_check_required` (`BEFORE UPDATE OF status`, `WHEN (OLD.status = 'NOMINATIONS_OPEN' AND NEW.status = 'NOMINATIONS_CLOSED' AND NEW.scope_type IN ('HBC','DEPARTMENT'))`), `EL012` |
+| Removed with the electorate, one week after the final result (D51, D62): the check and its removals, and `memberId` from the `election.list_removal` entries | `remove_election_records` (§7.10), replaced in migration `0031` |
+| **The integrity report (D58).** For one election, from 30 days before its nominations opened until its electorate was frozen (or now, while nominations are open), counts only: approvals and imported members (D47); HBC transfers in and out (an HBC election) or all of them (the parish); department declarations, ends and confirmations, with confirmations per committee member (a department election, or all departments for the parish); phone changes applied, and phone change requests by outcome; and approvals per staff user. "For that HBC, department or the parish" means members with a period of that HBC, or a membership of that department, at any time in the window; for the parish, every member. No member is named. Election Committee Members only, from nominations open until D51's removal | Elections module, `getIntegrityReport`, from `member`, `member_hbc_assignment`, `department_membership`, `registration_decision`, `phone_change_request` and the `member.edit` and `member.approve_phone_change` audit entries |
+| Who may do it: printing the list, recording the check and seeing the report are Election Committee Member only (D62: "only election committee members have system access for this"); a Super Administrator does neither. Deciding a phone change is Membership Administrator (a Super Administrator qualifies) | `ELECTION_WORK.safeguards`; membership actions' `requireStaff("MEMBERSHIP_ADMIN")` |
+| Audit: `member.request_phone_change` (the number asked for, the reason), `member.approve_phone_change` (before and after), `member.reject_phone_change`, `member.withdraw_phone_change`; `election.print_list` (the count), `election.record_list_check` (role, date and how many were removed: never the signer's name), `election.list_removal` (one per member removed, `memberId`) | Same transaction (rule 4) |
+
+```sql
+GRANT SELECT, INSERT ON phone_change_request TO app_runtime;
+GRANT UPDATE (status, phone_e164, decided_by_user_id, decided_at) ON phone_change_request TO app_runtime;
+GRANT SELECT ON phone_change_request TO readonly_ops;
+GRANT SELECT, INSERT ON election_list_check, election_list_removal TO app_runtime;
+GRANT SELECT ON election_list_check, election_list_removal TO readonly_ops;
+REVOKE ALL ON FUNCTION public.phone_change_needs_approval(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.phone_change_needs_approval(uuid) TO app_runtime, readonly_ops;
+```
+
+The full function and trigger bodies are in migration `0031`.

@@ -144,6 +144,12 @@ export const ELECTION_WORK = {
    * Committee Member only; there is no separate officer role (D72).
    */
   electionDay: "ELECTION_COMMITTEE_MEMBER",
+  /**
+   * The safeguards (D58, D62, #139): printing an HBC's or department's list, recording its list
+   * check, and the integrity report. Election Committee Member only: D62 gives this system
+   * access to no one else.
+   */
+  safeguards: "ELECTION_COMMITTEE_MEMBER",
 } as const satisfies Record<string, RoleRequirement>;
 export type ElectionWork = keyof typeof ELECTION_WORK;
 

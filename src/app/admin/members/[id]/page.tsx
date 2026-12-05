@@ -8,13 +8,19 @@ import { requireStaff } from "@/app/_lib/staff";
 import { ArrowIcon, CheckIcon, InfoIcon } from "@/components/icons";
 import { staffNames } from "@/modules/access";
 import { readTrail } from "@/modules/audit";
-import { isClosedStatus, nextStatuses, openMember } from "@/modules/membership";
+import {
+  getPendingPhoneChange,
+  isClosedStatus,
+  nextStatuses,
+  openMember,
+} from "@/modules/membership";
 import { listActiveDepartments, listActiveHbcs, unitNames } from "@/modules/organisation";
 import { AuditTrail, pageBefore, staffIdsIn } from "../../_components/audit-entries";
 import { messageFor } from "../../_components/message-for";
 import { formatDateTime } from "../../review/format";
 import { LANGUAGE_NAMES, REMOVED_NAME, STATUS_NAMES } from "../names";
 import { MemberForms } from "./member-forms";
+import { PhoneChangeDecision } from "./phone-change";
 import { StaffShell } from "../../_components/staff-shell";
 
 export const metadata: Metadata = { title: "Member · Staff" };
@@ -23,6 +29,11 @@ const DONE_MESSAGES: Record<string, string> = {
   details: "Details saved.",
   hbc: "Moved to the new HBC. The earlier HBC is kept in the history.",
   status: "Status changed.",
+  phone_waiting:
+    "Saved. The new mobile number waits for another Membership Administrator or a Super Administrator to approve it, because an election that counts this member is under way (D58). Until then the member keeps the old number.",
+  phone_approved: "Phone change approved. The old number gets an SMS saying it was changed (D58).",
+  phone_rejected: "Phone change rejected. The member keeps their number.",
+  phone_withdrawn: "Phone change withdrawn. The member keeps their number.",
 };
 
 /**
@@ -52,13 +63,20 @@ export default async function MemberPage({
   const trailBefore = pageBefore(search.trail);
   const done = messageFor(DONE_MESSAGES, search.done);
 
-  const [units, hbcs, departments, trail] = await Promise.all([
+  const [units, hbcs, departments, trail, pending] = await Promise.all([
     unitNames(db),
     listActiveHbcs(db),
     listActiveDepartments(db),
     readTrail(db, { entityType: "member", entityId: record.id }, { before: trailBefore }),
+    getPendingPhoneChange(db, record.id),
   ]);
-  const names = { ...units, staff: await staffNames(db, staffIdsIn(trail.entries)) };
+  const names = {
+    ...units,
+    staff: await staffNames(db, [
+      ...staffIdsIn(trail.entries),
+      ...(pending ? [pending.requestedByUserId] : []),
+    ]),
+  };
   const hbcName = (hbcId: string) => units.hbcs.get(hbcId) ?? "An HBC";
   const closed = isClosedStatus(record.status);
   // Departments the member already belongs to stay offered, even if deactivated since.
@@ -100,6 +118,44 @@ export default async function MemberPage({
               : "Their name, mobile number and departments are removed one year after the change (D45)."}
           </span>
         </p>
+      )}
+
+      {pending && (
+        <section
+          aria-labelledby="phone-change-heading"
+          className="in-card mt-8 rounded-2xl border border-line bg-paper p-5 sm:p-6"
+        >
+          <h2 id="phone-change-heading" className="text-subtitle">
+            A phone change waits for approval
+          </h2>
+          <p className="mt-2 text-ink-muted">
+            An election that counts this member is under way, so a second staff user approves any
+            change of their mobile number (D58). Approving it texts the old number.
+          </p>
+          <dl className="mt-4 grid gap-2 sm:grid-cols-3">
+            <dt className="text-ink-muted">New number</dt>
+            <dd className="sm:col-span-2">
+              {pending.phoneE164 ? (
+                <span className="tabular-nums">{pending.phoneE164}</span>
+              ) : (
+                "No personal phone"
+              )}
+            </dd>
+            <dt className="text-ink-muted">Asked for by</dt>
+            <dd className="sm:col-span-2">
+              {names.staff.get(pending.requestedByUserId) ?? "A staff member"},{" "}
+              {formatDateTime(pending.requestedAt)}
+            </dd>
+            <dt className="text-ink-muted">Reason</dt>
+            <dd className="sm:col-span-2">{pending.reason}</dd>
+          </dl>
+          {!closed && (
+            <PhoneChangeDecision
+              phoneChangeId={pending.id}
+              mine={pending.requestedByUserId === staff.userId}
+            />
+          )}
+        </section>
       )}
 
       <section aria-labelledby="details-heading" className="mt-8">

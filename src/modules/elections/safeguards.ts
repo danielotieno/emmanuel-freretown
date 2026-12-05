@@ -1,0 +1,459 @@
+import { asc, eq, sql } from "drizzle-orm";
+import { safeQuery, SafeDatabaseError, type DbOrTx } from "../../db";
+import { election, electionListCheck, electionListRemoval, member } from "../../db/schema";
+import * as audit from "../audit";
+import {
+  lockElection,
+  Refused,
+  run,
+  staff,
+  summary,
+  UUID,
+  type ElectionActor,
+  type ElectionResult,
+  type ElectionSummary,
+} from "./admin";
+import { mayDo } from "./rules";
+
+/**
+ * Election safeguards on the committee's side (#139, D58, D62, database-design.md §7.11): the
+ * HBC's or department's printed list of names, the record of its check on paper before the
+ * freeze, and the integrity report before voting opens. Election Committee Members only: D62
+ * gives this to no one else, a Super Administrator included. The phone-change hold is the
+ * membership module's.
+ */
+
+/** Who may sign an HBC's or a department's list (D58, D62), by the election's scope. */
+export const SIGNER_ROLES = {
+  HBC: ["HBC_CHAIR", "ALL_HBC_CHAIR", "COMMITTEE_MEMBER"],
+  DEPARTMENT: ["DEPARTMENT_LEADER", "PATRON_OR_MATRON", "COMMITTEE_MEMBER"],
+} as const;
+export type SignerRole = (typeof electionListCheck.$inferSelect)["signerRole"];
+
+/** Whether an election has a list check: HBC and department elections; not the parish (D58). */
+export function hasListCheck(scopeType: ElectionSummary["scopeType"]): boolean {
+  return scopeType === "HBC" || scopeType === "DEPARTMENT";
+}
+
+/** A calendar day in Nairobi, as `YYYY-MM-DD`. */
+export function nairobiDay(at: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+}
+
+export interface ListCheck {
+  signerName: string;
+  signerRole: SignerRole;
+  /** `YYYY-MM-DD`. */
+  signedOn: string;
+  recordedByUserId: string;
+  recordedAt: Date;
+  /** Who the signer marked as not belonging, by name; null once D45 removed it. */
+  removed: { memberId: string; name: string | null }[];
+}
+
+export interface ElectionList {
+  election: ElectionSummary;
+  /**
+   * Everyone the electorate would hold now, names only, numbered in name order: only while
+   * nominations are open, null otherwise. Every time it is returned, it is audited as a print.
+   */
+  rows: { number: number; memberId: string; name: string | null }[] | null;
+  /** The list check, once recorded; null before, and after D51's removal. */
+  check: ListCheck | null;
+}
+
+/** The list check recorded for an election, with who it removed. */
+async function readListCheck(db: DbOrTx, electionId: string): Promise<ListCheck | null> {
+  const [check] = await safeQuery(() =>
+    db.select().from(electionListCheck).where(eq(electionListCheck.electionId, electionId)),
+  );
+  if (!check) return null;
+  const removed = await safeQuery(() =>
+    db
+      .select({ memberId: electionListRemoval.memberId, name: member.fullName })
+      .from(electionListRemoval)
+      .innerJoin(member, eq(member.id, electionListRemoval.memberId))
+      .where(eq(electionListRemoval.electionId, electionId))
+      .orderBy(asc(member.fullName), asc(member.id)),
+  );
+  return {
+    signerName: check.signerName,
+    signerRole: check.signerRole,
+    signedOn: check.signedOn,
+    recordedByUserId: check.recordedByUserId,
+    recordedAt: check.recordedAt,
+    removed,
+  };
+}
+
+/** The list as electorate_members() gives it now, numbered in name order (ties by id). */
+async function currentList(db: DbOrTx, electionId: string) {
+  const { rows } = await safeQuery(() =>
+    db.execute<{ number: number; member_id: string; name: string | null }>(
+      sql`SELECT (row_number() OVER (ORDER BY m.full_name, m.id))::int AS number,
+                 m.id::text AS member_id, m.full_name AS name
+            FROM public.electorate_members(${electionId}::uuid) x
+            JOIN public.member m ON m.id = x.member_id
+           ORDER BY number`,
+    ),
+  );
+  return rows.map((r) => ({ number: r.number, memberId: r.member_id, name: r.name }));
+}
+
+/**
+ * An HBC's or department's list for the list check (D58, D62): while nominations are open,
+ * everyone `electorate_members` counts now, names only, never a phone or FWO number, each with
+ * the row number the entry form repeats. Opening it is the print: `election.print_list` is
+ * written, with the count, before the names are returned. With it, the list check once recorded.
+ */
+export async function getElectionList(
+  db: DbOrTx,
+  actor: ElectionActor,
+  electionId: string,
+): Promise<ElectionResult<{ list: ElectionList }>> {
+  return run(db, actor, "safeguards", async (tx) => {
+    if (!UUID.test(electionId)) throw new Refused("not_found");
+    const [row] = await safeQuery(() =>
+      tx.select().from(election).where(eq(election.id, electionId)),
+    );
+    if (!row) throw new Refused("not_found");
+    if (!hasListCheck(row.scopeType)) throw new Refused("wrong_status");
+    const rows = row.status === "NOMINATIONS_OPEN" ? await currentList(tx, row.id) : null;
+    if (rows) {
+      await audit.write(tx, {
+        actor: staff(actor),
+        action: "election.print_list",
+        entityType: "election",
+        entityId: row.id,
+        after: { names: rows.length },
+        requestId: actor.requestId,
+      });
+    }
+    return { list: { election: summary(row), rows, check: await readListCheck(tx, row.id) } };
+  });
+}
+
+export type ListCheckField = "signerName" | "signerRole" | "signedOn" | "removed" | "confirm";
+
+export type ListCheckResult =
+  ElectionResult<{ removed: number }> | { ok: false; reason: "invalid"; fields: ListCheckField[] };
+
+/** The signer's name: NFC, trimmed, single spaces, 2–120 characters, no control characters. */
+function checkSignerName(input: string): string | null {
+  const value = input.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (/[\p{Cc}\p{Cf}]/u.test(value)) return null;
+  const length = [...value].length;
+  return length >= 2 && length <= 120 ? value : null;
+}
+
+/** A real day as YYYY-MM-DD: 2026-11-31 is not one, though `Date.parse` accepts it. */
+export function isCalendarDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * Records the list check (D58, D62), once, while nominations are open: who signed and as what,
+ * the date they signed, and whoever they marked as not belonging, each of whom must be on the
+ * list. A removed member leaves the electorate (`electorate_members`). Writes
+ * `election.record_list_check` (the role, the date and how many were removed: never the signer's
+ * name, which goes with the electorate, D62) and an `election.list_removal` per member, in the
+ * same transaction. The record is final.
+ */
+export async function recordListCheck(
+  db: DbOrTx,
+  actor: ElectionActor,
+  input: {
+    electionId: string;
+    signerName: string;
+    signerRole: string;
+    signedOn: string;
+    removeMemberIds: readonly string[];
+    /** The committee member's tick that this matches the signed sheet, and is final. */
+    confirm: boolean;
+  },
+): Promise<ListCheckResult> {
+  if (!mayDo(actor.grants, "safeguards")) return { ok: false, reason: "forbidden" };
+  const removeIds = [...new Set(input.removeMemberIds)];
+  let invalid: ListCheckField[] = [];
+  const result = await run(db, actor, "safeguards", async (tx) => {
+    const current = await lockElection(tx, input.electionId);
+    if (!hasListCheck(current.scopeType) || current.status !== "NOMINATIONS_OPEN") {
+      throw new Refused("wrong_status");
+    }
+    const [already] = await safeQuery(() =>
+      tx
+        .select({ id: electionListCheck.electionId })
+        .from(electionListCheck)
+        .where(eq(electionListCheck.electionId, current.id)),
+    );
+    if (already) throw new Refused("already_recorded");
+
+    const signerName = checkSignerName(input.signerName);
+    const roles: readonly string[] = SIGNER_ROLES[current.scopeType as "HBC" | "DEPARTMENT"];
+    const signerRole = roles.includes(input.signerRole) ? (input.signerRole as SignerRole) : null;
+    const today = nairobiDay(new Date());
+    const opened = nairobiDay(current.nominationsOpenedAt!);
+    const signedOn =
+      isCalendarDay(input.signedOn) && input.signedOn >= opened && input.signedOn <= today
+        ? input.signedOn
+        : null;
+    const listed = new Set((await currentList(tx, current.id)).map((r) => r.memberId));
+    invalid = [
+      ...(signerName ? [] : (["signerName"] as const)),
+      ...(signerRole ? [] : (["signerRole"] as const)),
+      ...(signedOn ? [] : (["signedOn"] as const)),
+      ...(removeIds.every((id) => UUID.test(id) && listed.has(id)) ? [] : (["removed"] as const)),
+      ...(input.confirm ? [] : (["confirm"] as const)),
+    ];
+    if (invalid.length > 0) throw new Refused("invalid");
+
+    try {
+      await safeQuery(() =>
+        tx.insert(electionListCheck).values({
+          electionId: current.id,
+          signerName: signerName!,
+          signerRole: signerRole!,
+          signedOn: signedOn!,
+          recordedByUserId: actor.userId,
+        }),
+      );
+    } catch (error) {
+      // The guard's date check by the database clock, at midnight in Nairobi.
+      if (error instanceof SafeDatabaseError && error.sqlState === "23514") {
+        invalid = ["signedOn"];
+        throw new Refused("invalid");
+      }
+      throw error;
+    }
+    if (removeIds.length > 0) {
+      await safeQuery(() =>
+        tx
+          .insert(electionListRemoval)
+          .values(removeIds.map((memberId) => ({ electionId: current.id, memberId }))),
+      );
+    }
+    await audit.write(tx, {
+      actor: staff(actor),
+      action: "election.record_list_check",
+      entityType: "election",
+      entityId: current.id,
+      after: { signerRole: signerRole!, signedOn: signedOn!, removed: removeIds.length },
+      requestId: actor.requestId,
+    });
+    for (const memberId of removeIds) {
+      await audit.write(tx, {
+        actor: staff(actor),
+        action: "election.list_removal",
+        entityType: "election",
+        entityId: current.id,
+        after: { memberId },
+        requestId: actor.requestId,
+      });
+    }
+    return { removed: removeIds.length };
+  });
+  if (!result.ok && result.reason === "invalid")
+    return { ok: false, reason: "invalid", fields: invalid };
+  return result;
+}
+
+// ---------------------------------------------------------------- the integrity report (D58)
+
+/** A count per staff user, by their id. */
+export interface PerStaff {
+  userId: string;
+  count: number;
+}
+
+export interface IntegrityReport {
+  election: ElectionSummary;
+  /** 30 days before nominations opened. */
+  from: Date;
+  /** The freeze, or now while nominations are open (`frozen` false). */
+  until: Date;
+  frozen: boolean;
+  /** Registrations approved, and by whom (D58: approvals per staff user). */
+  approvals: number;
+  approvalsByStaff: PerStaff[];
+  /** Members imported from the parish list (D47). */
+  imports: number;
+  /** An HBC election: transfers into and out of the HBC; the parish: all transfers; a department: none. */
+  hbcTransfers: { into: number; outOf: number | null } | null;
+  /** A department election, or the parish (every department); an HBC election: none. */
+  departments: {
+    declared: number;
+    ended: number;
+    confirmed: number;
+    confirmationsByCommitteeMember: PerStaff[];
+  } | null;
+  phoneChanges: {
+    /** Applied: edited directly, or approved. */
+    applied: number;
+    /** Held for approval (D58), by what became of them. */
+    requested: number;
+    approved: number;
+    rejected: number;
+    withdrawn: number;
+    pending: number;
+  };
+}
+
+/**
+ * The integrity report for one election (D58): from 30 days before its nominations opened until
+ * its electorate was frozen (or now, while nominations are open), both ends included, counts only, never a member's
+ * name. "For that HBC, department or the parish" counts members with a period of that HBC, or a
+ * membership of that department, at any time in the window; for the parish, every member.
+ * Election Committee Members only, from nominations open until D51's removal.
+ */
+export async function getIntegrityReport(
+  db: DbOrTx,
+  actor: ElectionActor,
+  electionId: string,
+): Promise<ElectionResult<{ report: IntegrityReport }>> {
+  if (!mayDo(actor.grants, "safeguards")) return { ok: false, reason: "forbidden" };
+  if (!UUID.test(electionId)) return { ok: false, reason: "not_found" };
+  const [row] = await safeQuery(() =>
+    db.select().from(election).where(eq(election.id, electionId)),
+  );
+  if (!row) return { ok: false, reason: "not_found" };
+  if (!row.nominationsOpenedAt || row.recordsRemovedAt)
+    return { ok: false, reason: "wrong_status" };
+
+  const { rows } = await safeQuery(() =>
+    db.execute<{
+      from_at: Date;
+      until_at: Date;
+      approvals_by_staff: PerStaff[];
+      imports: number;
+      transfers_into: number;
+      transfers_out: number;
+      declared: number;
+      ended: number;
+      confirmed: number;
+      confirmations_by: PerStaff[];
+      phone_applied: number;
+      phone_requests: Record<string, number>;
+    }>(sql`
+      WITH w AS (
+        SELECT e.nominations_opened_at - interval '30 days' AS from_at,
+               coalesce(e.nominations_closed_at, now()) AS until_at,
+               e.scope_type, e.hbc_id, e.department_id
+          FROM public.election e WHERE e.id = ${row.id}::uuid
+      ), scoped AS (
+        SELECT m.id, m.created_at, m.import_id, m.source_registration_id
+          FROM public.member m, w
+         WHERE CASE w.scope_type
+                 WHEN 'PARISH' THEN true
+                 WHEN 'HBC' THEN EXISTS (
+                   SELECT 1 FROM public.member_hbc_assignment a
+                    WHERE a.member_id = m.id AND a.hbc_id = w.hbc_id
+                      AND a.valid_from <= w.until_at
+                      AND (a.valid_to IS NULL OR a.valid_to > w.from_at))
+                 WHEN 'DEPARTMENT' THEN EXISTS (
+                   SELECT 1 FROM public.department_membership d
+                    WHERE d.member_id = m.id AND d.department_id = w.department_id
+                      AND d.valid_from <= w.until_at
+                      AND (d.valid_to IS NULL OR d.valid_to > w.from_at))
+                 ELSE false
+               END
+      ), transfers AS (
+        -- An HBC period that isn't the member's first starts with a transfer (FR-6, BR-04).
+        SELECT a.hbc_id, a.valid_from AS at, 'into' AS way
+          FROM public.member_hbc_assignment a
+         WHERE EXISTS (SELECT 1 FROM public.member_hbc_assignment p
+                        WHERE p.member_id = a.member_id AND p.valid_from < a.valid_from)
+        UNION ALL
+        SELECT a.hbc_id, a.valid_to, 'out' FROM public.member_hbc_assignment a
+         WHERE a.valid_to IS NOT NULL
+      ), units AS (
+        SELECT d.* FROM public.department_membership d, w
+         WHERE w.scope_type = 'PARISH' OR d.department_id = w.department_id
+      )
+      SELECT w.from_at, w.until_at,
+        (SELECT coalesce(json_agg(json_build_object('userId', x.actor_user_id, 'count', x.n)
+                                  ORDER BY x.n DESC, x.actor_user_id), '[]'::json)
+           FROM (SELECT rd.actor_user_id, count(*)::int AS n
+                   FROM public.registration_decision rd
+                   JOIN scoped s ON s.source_registration_id = rd.registration_id
+                  WHERE rd.action = 'APPROVE' AND rd.at >= w.from_at AND rd.at <= w.until_at
+                  GROUP BY rd.actor_user_id) x) AS approvals_by_staff,
+        (SELECT count(*)::int FROM scoped s
+          WHERE s.import_id IS NOT NULL AND s.created_at >= w.from_at AND s.created_at <= w.until_at)
+          AS imports,
+        (SELECT count(*)::int FROM transfers t
+          WHERE t.way = 'into' AND t.at >= w.from_at AND t.at <= w.until_at
+            AND (w.scope_type = 'PARISH' OR t.hbc_id = w.hbc_id)) AS transfers_into,
+        (SELECT count(*)::int FROM transfers t
+          WHERE t.way = 'out' AND t.at >= w.from_at AND t.at <= w.until_at
+            AND t.hbc_id = w.hbc_id) AS transfers_out,
+        (SELECT count(*)::int FROM units d WHERE d.valid_from >= w.from_at AND d.valid_from <= w.until_at)
+          AS declared,
+        (SELECT count(*)::int FROM units d WHERE d.valid_to >= w.from_at AND d.valid_to <= w.until_at)
+          AS ended,
+        (SELECT count(*)::int FROM units d WHERE d.confirmed_at >= w.from_at AND d.confirmed_at <= w.until_at)
+          AS confirmed,
+        (SELECT coalesce(json_agg(json_build_object('userId', x.confirmed_by_user_id, 'count', x.n)
+                                  ORDER BY x.n DESC, x.confirmed_by_user_id), '[]'::json)
+           FROM (SELECT d.confirmed_by_user_id, count(*)::int AS n FROM units d
+                  WHERE d.confirmed_at >= w.from_at AND d.confirmed_at <= w.until_at
+                  GROUP BY d.confirmed_by_user_id) x) AS confirmations_by,
+        (SELECT count(*)::int FROM public.audit_entry ae
+          WHERE ae.entity_type = 'member'
+            AND ae.entity_id IN (SELECT s.id::text FROM scoped s)
+            AND ae.at >= w.from_at AND ae.at <= w.until_at
+            AND ((ae.action = 'member.edit' AND ae.after ? 'phoneE164')
+                 OR ae.action = 'member.approve_phone_change')) AS phone_applied,
+        (SELECT coalesce(json_object_agg(x.status, x.n), '{}'::json)
+           FROM (SELECT r.status, count(*)::int AS n FROM public.phone_change_request r
+                  JOIN scoped s ON s.id = r.member_id
+                  WHERE r.requested_at >= w.from_at AND r.requested_at <= w.until_at
+                  GROUP BY r.status) x) AS phone_requests
+        FROM w`),
+  );
+  const r = rows[0]!;
+  const approvalsByStaff = r.approvals_by_staff;
+  const requests = r.phone_requests;
+  const count = (status: string) => requests[status] ?? 0;
+  return {
+    ok: true,
+    report: {
+      election: summary(row),
+      from: new Date(r.from_at),
+      until: new Date(r.until_at),
+      frozen: row.nominationsClosedAt !== null,
+      approvals: approvalsByStaff.reduce((n, s) => n + s.count, 0),
+      approvalsByStaff,
+      imports: r.imports,
+      hbcTransfers:
+        row.scopeType === "HBC"
+          ? { into: r.transfers_into, outOf: r.transfers_out }
+          : row.scopeType === "PARISH"
+            ? { into: r.transfers_into, outOf: null }
+            : null,
+      departments:
+        row.scopeType === "HBC"
+          ? null
+          : {
+              declared: r.declared,
+              ended: r.ended,
+              confirmed: r.confirmed,
+              confirmationsByCommitteeMember: r.confirmations_by,
+            },
+      phoneChanges: {
+        applied: r.phone_applied,
+        requested: Object.values(requests).reduce((n, c) => n + c, 0),
+        approved: count("APPROVED"),
+        rejected: count("REJECTED"),
+        withdrawn: count("WITHDRAWN"),
+        pending: count("PENDING"),
+      },
+    },
+  };
+}

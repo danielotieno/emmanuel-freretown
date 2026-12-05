@@ -3,6 +3,7 @@ import { safeQuery, SafeDatabaseError, type DbOrTx, type Transaction } from "../
 import {
   candidate,
   election,
+  electionListCheck,
   electionRound,
   electionTurnout,
   electorateEntry,
@@ -67,6 +68,8 @@ export type ElectionRefusal =
   | "nominations_pending"
   /** Nominations can't close while an accepted candidate isn't in the electorate (invariant 6, EL007). */
   | "candidate_not_eligible"
+  /** Nominations can't close in an HBC or department election before its list check (D58, EL012). */
+  | "list_check_pending"
   /** The fingerprint typed doesn't match the key entered. */
   | "fingerprint_mismatch"
   /** Voting needs its window, and online voting a confirmed key. */
@@ -127,6 +130,8 @@ export function refusalFor(error: unknown): ElectionRefusal | null {
       return "nominations_pending";
     case "EL007":
       return "candidate_not_eligible";
+    case "EL012":
+      return "list_check_pending";
     case "EL008":
       return "cannot_vote";
     case "EL010":
@@ -776,6 +781,11 @@ export interface ElectionDetail extends ElectionSummary {
    * again once removed a week after the result (D51), when the turnout keeps the count.
    */
   electorate: (ElectorateSize & { frozen: boolean }) | null;
+  /**
+   * An HBC or department election's list check (D58, #139): whether it is recorded; null for
+   * the parish, which has none, and once D51's removal took it.
+   */
+  listCheckRecorded: boolean | null;
   positions: {
     id: string;
     title: string;
@@ -791,7 +801,7 @@ export interface ElectionDetail extends ElectionSummary {
   }[];
 }
 
-function summary(row: typeof election.$inferSelect): ElectionSummary {
+export function summary(row: typeof election.$inferSelect): ElectionSummary {
   return {
     id: row.id,
     roundId: row.roundId,
@@ -962,11 +972,23 @@ export async function getElection(
       .orderBy(asc(candidate.createdAt)),
   );
   const { electorate, eligibleCandidates } = await electorateFor(db, row);
+  const listCheckRecorded =
+    (row.scopeType === "HBC" || row.scopeType === "DEPARTMENT") && !row.recordsRemovedAt
+      ? (
+          await safeQuery(() =>
+            db
+              .select({ id: electionListCheck.electionId })
+              .from(electionListCheck)
+              .where(eq(electionListCheck.electionId, row.id)),
+          )
+        ).length > 0
+      : null;
   return {
     ok: true,
     election: {
       ...summary(row),
       electorate,
+      listCheckRecorded,
       positions: positions.map((p) => ({
         ...p,
         candidates: candidates
