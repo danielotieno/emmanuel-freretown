@@ -32,7 +32,7 @@ const db = connectTestDrizzle();
 const OTP_SECRET = "test-otp-secret-0123456789abcdef";
 const OFFICER = { type: "STAFF", userId: "test-officer-19" } as const;
 const ADMIN = { type: "STAFF", userId: "test-admin-19" } as const;
-/** A second Membership Administrator: Release 1 may have several (D73). */
+/** Another staff user who approves what ADMIN captured (BR-10, D73). */
 const SECOND_ADMIN = { type: "STAFF", userId: "test-second-admin-19" } as const;
 
 async function asApp(tx: Transaction) {
@@ -334,30 +334,17 @@ describe("approveRegistration (FR-4, BR-08)", () => {
     });
   });
 
-  it("refuses the officer who captured it (BR-10); a Super Administrator approves (D73)", async () => {
+  it("refuses the officer who captured it (BR-10); another staff user approves (D73)", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const id = await registered(tx, {}, ADMIN);
       const before = await counts(tx);
       expect(await approve(tx, id, ADMIN)).toEqual({ ok: false, reason: "captured_by_you" });
       expect(await counts(tx)).toEqual(before);
-      const superAdmin = { type: "STAFF", userId: "test-super-admin-19" } as const;
-      expect((await approve(tx, id, superAdmin)).ok).toBe(true);
-    });
-  });
 
-  it("lets a second Membership Administrator approve what the first captured (BR-10, D73)", async () => {
-    await rolledBack(db, async (tx) => {
-      await asApp(tx);
-      const id = await registered(tx, {}, ADMIN);
-      expect(await approve(tx, id, ADMIN)).toEqual({ ok: false, reason: "captured_by_you" });
-
-      const result = await approve(tx, id, SECOND_ADMIN);
-      expect(result).toMatchObject({ ok: true });
-      const memberId = result.ok ? result.memberId : undefined;
-      expect(memberId).toBeTruthy();
-
-      // The decision and the audit entry name the second administrator, not the officer.
+      // The module checks only who captured it; the roles are the action's (see the next test).
+      expect(await approve(tx, id, SECOND_ADMIN)).toMatchObject({ ok: true });
+      // The decision and the audit entry name the approver, not the officer.
       const decision = await tx.execute<{ actor_user_id: string }>(
         sql`SELECT actor_user_id FROM registration_decision
             WHERE registration_id = ${id} AND action = 'APPROVE'`,
