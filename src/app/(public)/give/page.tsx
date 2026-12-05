@@ -72,13 +72,13 @@ export default async function GivePage() {
                 </div>
                 <div className="border-b border-night-soft py-5">
                   <dt className="text-small text-sky">{m.give_mpesa_account({}, o)}</dt>
-                  <dd className="mt-2 max-w-[28ch] text-subtitle text-paper">
+                  <dd className="mt-2 max-w-[30ch] text-subtitle text-paper">
                     {m.give_mpesa_account_value({}, o)}
                   </dd>
                 </div>
               </dl>
             </div>
-            <div className="lg:col-span-6 lg:col-start-7 lg:self-end">
+            <div className="lg:col-span-6 lg:col-start-7">
               <ol aria-label={m.give_mpesa_steps_label({}, o)}>
                 {steps.map((step, i) => (
                   <li
@@ -108,7 +108,7 @@ export default async function GivePage() {
                 {otherWays.map(([title, body]) => (
                   <div
                     key={title}
-                    className="grid gap-x-6 gap-y-2 border-b border-line py-6 sm:grid-cols-[12rem_1fr] sm:items-baseline"
+                    className="grid gap-x-6 gap-y-2 border-b border-line py-6 sm:grid-cols-[10rem_1fr] sm:items-baseline"
                   >
                     <dt className="text-subtitle">{title}</dt>
                     <dd className="text-ink-muted">{body}</dd>

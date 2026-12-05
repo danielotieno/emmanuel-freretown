@@ -223,6 +223,19 @@
     @apply border border-line-strong bg-paper text-ink hover:border-ink disabled:opacity-60;
   }
 
+  /*
+   * Header and footer links, named here rather than spelled out on each link: every public page
+   * repeats them in its HTML and its RSC payload, and the homepage has little room under its
+   * 200 KB budget (NFR-2).
+   */
+  .nav-link {
+    @apply inline-flex min-h-11 items-center rounded-full px-1.5 text-ink-muted no-underline transition-colors hover:text-ink aria-[current=page]:text-ink sm:px-2 md:px-3 md:hover:bg-cloud;
+  }
+
+  .footer-link {
+    @apply inline-flex min-h-11 items-center text-card text-paper no-underline transition-colors hover:text-sky;
+  }
+
   /* The header's Give and Register pills: 44px, a navigation control (DESIGN.md §8). */
   .header-pill {
     @apply inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-button no-underline transition-[background-color,transform] duration-150 select-none active:scale-[0.98];

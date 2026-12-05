@@ -1,22 +1,37 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import en from "../../messages/en.json" with { type: "json" };
+import sw from "../../messages/sw.json" with { type: "json" };
 
-test("shows how to give, with the Pay Bill number, on a page of its own", async ({ page }) => {
-  await page.goto("/give");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.give_title);
-  for (const title of [
-    en.give_mpesa_title,
-    en.give_other_title,
-    en.give_impact_title,
-    en.give_thanks_title,
-  ]) {
-    await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
-  }
-  await expect(page.getByRole("main").getByText("5175731", { exact: true })).toBeVisible();
-  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(pageWidth).toBeLessThanOrEqual(page.viewportSize()!.width);
-});
+for (const [locale, messages] of [
+  ["en", en],
+  ["sw", sw],
+] as const) {
+  test(`shows how to give, with the Pay Bill number, on a page of its own (${locale})`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "PARAGLIDE_LOCALE", value: locale, url: baseURL! }]);
+    await page.goto("/give");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(messages.give_title);
+    for (const title of [
+      messages.give_mpesa_title,
+      messages.give_other_title,
+      messages.give_impact_title,
+      messages.give_thanks_title,
+    ]) {
+      await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
+    }
+    await expect(page.getByRole("main").getByText("5175731", { exact: true })).toBeVisible();
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(pageWidth).toBeLessThanOrEqual(page.viewportSize()!.width);
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
 
 test("the header leads to Give, marked as current on /give", async ({ page }) => {
   const give = page
@@ -50,12 +65,4 @@ test("first load stays under 200 KB with no photos", async ({ page }) => {
   const total = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
   expect(total).toBeLessThan(200 * 1024); // NFR-2
   await expect(page.locator("main img")).toHaveCount(0);
-});
-
-test("has no WCAG 2.2 AA violations", async ({ page }) => {
-  await page.goto("/give");
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(results.violations).toEqual([]);
 });

@@ -48,7 +48,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             <ul className="mt-2">
               {explore.map(([href, text]) => (
                 <li key={href}>
-                  <Link href={href} prefetch={false} className={COLUMN_LINK}>
+                  <Link href={href} prefetch={false} className="footer-link">
                     {text}
                   </Link>
                 </li>
@@ -60,7 +60,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             <ul className="mt-2">
               {members.map(([href, text]) => (
                 <li key={href}>
-                  <a href={href} className={COLUMN_LINK}>
+                  <a href={href} className="footer-link">
                     {text}
                   </a>
                 </li>
@@ -71,15 +71,12 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             <h2 className={COLUMN_TITLE}>{m.home_visit_office({}, o)}</h2>
             <ul className="mt-2">
               <li>
-                <a href={CHURCH_OFFICE.phoneHref} className={`${COLUMN_LINK} tabular-nums`}>
+                <a href={CHURCH_OFFICE.phoneHref} className="footer-link tabular-nums">
                   {CHURCH_OFFICE.phone}
                 </a>
               </li>
               <li>
-                <a
-                  href={`mailto:${CHURCH_OFFICE.email}`}
-                  className={`${COLUMN_LINK} wrap-anywhere`}
-                >
+                <a href={`mailto:${CHURCH_OFFICE.email}`} className="footer-link wrap-anywhere">
                   {CHURCH_OFFICE.email}
                 </a>
               </li>
@@ -133,6 +130,3 @@ export function SiteFooter({ locale }: { locale: Locale }) {
 }
 
 const COLUMN_TITLE = "font-sans text-small font-normal tracking-normal text-sky";
-
-const COLUMN_LINK =
-  "inline-flex min-h-11 items-center text-card text-paper no-underline transition-colors hover:text-sky";

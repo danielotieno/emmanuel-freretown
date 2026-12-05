@@ -32,14 +32,6 @@ export function ArrowIcon({ className }: { className?: string }) {
   );
 }
 
-export function HeartIcon({ className }: { className?: string }) {
-  return (
-    <Icon className={className}>
-      <path d="M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 7.5 2.9C19.5 15.4 12 20 12 20Z" />
-    </Icon>
-  );
-}
-
 export function CheckIcon({ size }: { size: string }) {
   return (
     <Icon size={size}>

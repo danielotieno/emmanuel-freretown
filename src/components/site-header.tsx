@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import crest from "./crest.webp";
-import { HeartIcon } from "@/components/icons";
 import { LanguageSwitch } from "@/components/language-switch";
 import { PendingLink } from "@/components/pending-link";
 import type { Locale } from "@/i18n/locale";
@@ -31,9 +30,9 @@ export function SiteHeader({
   const outlined = current === "/registration" || current === "/registration/status";
   // Kept off the form and ballot screens, so giving never reads as part of registering or voting.
   const give =
-    outlined || current === "/vote" ? null : (
-      <GiveLink label={m.nav_give({}, o)} current={current === "/give"} />
-    );
+    outlined || current === "/vote"
+      ? null
+      : { label: m.nav_give({}, o), current: current === "/give" };
   const links = [
     ["/about", m.nav_about({}, o)],
     ["/#services", m.nav_services({}, o)],
@@ -67,7 +66,7 @@ export function SiteHeader({
             current={current}
             className="hidden md:block"
           />
-          {give && <span className="hidden md:contents">{give}</span>}
+          {give && <GiveLink {...give} className="hidden md:inline-flex" />}
           {/* A plain link, not <Link>: Turnstile's CSP is set per page load (src/lib/csp.ts).
               The site's one solid blue pill: registering is what the site exists for (DESIGN.md §2),
               except on /registration itself, where the form's button takes that place. */}
@@ -91,7 +90,11 @@ export function SiteHeader({
         current={current}
         className="mt-3 md:hidden"
       >
-        {give && <li className="mx-1.5 sm:ml-auto">{give}</li>}
+        {give && (
+          <li className="px-1.5 sm:ml-auto">
+            <GiveLink {...give} />
+          </li>
+        )}
         <li className={give ? undefined : "sm:ml-auto"}>
           <PendingLink
             href="/registration"
@@ -107,22 +110,22 @@ export function SiteHeader({
 }
 
 /**
- * Give: an ink pill with a heart, set apart from the section links so it is noticed. Not blue:
+ * Give: an ink pill, set apart from the section links so it is noticed. Not blue:
  * Register holds the one blue pill (DESIGN.md §2). On /give itself it is outlined.
  */
-function GiveLink({ label, current }: { label: string; current: boolean }) {
+function GiveLink(props: { label: string; current: boolean; className?: string }) {
+  const { label, current, className = "" } = props;
   return (
     <Link
       href="/give"
       prefetch={false}
       aria-current={current ? "page" : undefined}
-      className={`header-pill ${
+      className={`header-pill ${className} ${
         current
           ? "border border-ink bg-paper text-ink hover:bg-cloud"
           : "bg-ink text-paper hover:bg-night-soft"
       }`}
     >
-      <HeartIcon className="size-4" />
       {label}
     </Link>
   );
@@ -145,7 +148,7 @@ function NavLinks(props: {
             <a
               href={href}
               aria-current={href === current ? "page" : undefined}
-              className="inline-flex min-h-11 items-center rounded-full px-1.5 text-ink-muted no-underline transition-colors hover:text-ink aria-[current=page]:text-ink sm:px-2 md:px-3 md:hover:bg-cloud"
+              className="nav-link"
             >
               {text}
             </a>
