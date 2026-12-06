@@ -87,13 +87,13 @@ Every state change calls `audit.write(tx, entry)` inside the transaction that ma
 
 ### Confirmed rules
 
-- An HBC election fills five positions (Chairperson, Vice Chairperson, Secretary, Assistant Secretary, Treasurer), one seat each (D16).
+- An HBC election fills three positions (Chairperson, Secretary, Treasurer), one seat each (D16, D81).
 - Each eligible voter casts at most one vote per position (D16).
 - Candidates are nominated beforehand or from the floor (D17).
 - Every approved member of the HBC whose record is `ACTIVE` or `INACTIVE` when the electorate is frozen is eligible, whether or not they attend (D18, D71); `DECEASED` and `TRANSFERRED_OUT` members are not. One marked so after the freeze stays in the electorate but can no longer vote online or be checked in (D71). Imported members count as approved on the day of the import (D47).
 - Electorates by level (D54): an HBC election, that HBC's members; a department election, its confirmed roster (a member of two departments votes in both); the parish (PCC) election, every approved member whose record is `ACTIVE` or `INACTIVE` (D71). HBC and department membership count as at the moment nominations open; a membership declared before then may still be confirmed, by an election committee member on the leader's signed list (D62), and the list check may remove someone who does not belong.
 - Each member votes once per election, and the vote is final; there is no voting again (D27, D54).
-- Positions (D55): HBC, the five above; department, Chairperson, Vice Chairperson, Secretary, Treasurer; PCC, Parish Secretary, Parish Treasurer, People's Warden. Appointed and ex officio PCC seats are not run by the system.
+- Positions (D55, D81): HBC and department, the three above; PCC, Parish Secretary, Parish Treasurer, People's Warden. Appointed and ex officio PCC seats are not run by the system.
 - 13 December 2026 is a non-binding pilot; paper results are official (D19). It runs online voting alongside paper if the 10 December go/no-go passes, and otherwise electronic check-in only (D37).
 - At a pilot, an online vote never stops a member voting on paper: the check-in shows and records the online vote but always allows a paper ballot (D38).
 - A person holds at most one candidacy at a time across an election round, the HBC, department and PCC elections of one cycle. Losing (once the result is declared) or withdrawing frees them to stand later in the round; being elected, unopposed included, ends it for the round. A pilot belongs to no round (D56).
@@ -110,7 +110,7 @@ Every state change calls `audit.write(tx, entry)` inside the transaction that ma
 |---|---|---|
 | ElectionRound | title | The HBC, department and PCC elections of one cycle (D56). Candidacy is limited per round |
 | Election | round (none for a pilot), title, scope (HBC/DEPARTMENT/PARISH + id), status, is_pilot, voting_opens_at, voting_closes_at | One per HBC, department or parish contest |
-| Position | election, name, seats (1), order | Seeded from the template for the election's scope (D55): five for an HBC, four for a department, three for the PCC |
+| Position | election, name, seats (1), order | Seeded from the template for the election's scope (D55, D81): three for an HBC, a department or the PCC |
 | Candidate | position, member, source (PRE/FLOOR), nominated_by, seconded_by, status | Must be in the electorate. The nomination (nominated_by, seconded_by) and unsuccessful candidates are removed, with the audit entries about them, two weeks after the election's final result (D52) |
 | ElectorateEntry | election, member, remote_allowed | Frozen snapshot taken when nominations close, from HBC and department membership as at the moment nominations opened (D54); `remote_allowed` is true when the member has a personal phone on record (E1) |
 | VoterParticipation | election, member, channel (ONLINE/MANUAL), recorded_by (officer, for MANUAL), voted_at | "Who voted" — unique per member per election, across both channels. A manual check-in is refused if the member already voted online, and an online vote is refused after a manual check-in. At a pilot, a check-in after an online vote is recorded separately and never refuses the paper ballot (D38); how it is stored is sketched in `database-design.md` §7.5 (`pilot_paper_checkin`, built with the check-in in #35). Removed, with the electorate, the check-ins and the audit entries about them, one week after the election's final result: the last re-run's, where there is one, since a re-run reuses the parent's electorate (D51) |

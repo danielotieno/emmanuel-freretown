@@ -180,7 +180,7 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   await expect(page.getByText("Round created.")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: round })).toBeVisible();
 
-  // A pilot for Zion Freretown HBC, with the HBC template's five positions.
+  // A pilot for Zion Freretown HBC, with the HBC template's three positions (D81).
   await page.getByRole("link", { name: "New election" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "New election" })).toBeVisible();
   await page.waitForLoadState("networkidle");
@@ -196,10 +196,13 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   const electionId = new URL(page.url()).pathname.split("/").pop()!;
   elections.push(electionId);
   await expect(page.getByText("Zion Freretown HBC · Pilot: paper is official")).toBeVisible();
-  for (const position of ["Chairperson", "Assistant Secretary", "Treasurer"]) {
+  for (const position of ["Chairperson", "Secretary", "Treasurer"]) {
     await expect(
       page.getByRole("heading", { level: 3, name: position, exact: true }),
     ).toBeVisible();
+  }
+  for (const removed of ["Vice Chairperson", "Assistant Secretary"]) {
+    await expect(page.getByRole("heading", { level: 3, name: removed })).toHaveCount(0);
   }
   await page.waitForLoadState("networkidle");
   await expectNoAxeViolations(page);

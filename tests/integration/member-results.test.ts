@@ -308,16 +308,9 @@ describe("official results on /vote (D57, D80)", () => {
           ],
           totals: { abstentions: 1, spoilt: 1, ballots: 10 },
         },
-        { title: "Vice Chairperson", outcome: { kind: "vacant" }, candidates: null, totals: null },
         {
           title: "Secretary",
           outcome: { kind: "unopposed", name: "Test Candidate D" },
-          candidates: null,
-          totals: null,
-        },
-        {
-          title: "Assistant Secretary",
-          outcome: { kind: "vacant" },
           candidates: null,
           totals: null,
         },

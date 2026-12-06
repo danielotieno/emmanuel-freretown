@@ -1,8 +1,8 @@
 /**
  * Seeds two synthetic pilot elections for demonstrating and rehearsing online voting (#32): one
  * for Jerusalem HBC and one for Zion Freretown HBC, the pilot's two HBCs (D37). Each gets the
- * HBC's five positions, twelve synthetic members, and accepted candidates, with the
- * Assistant Secretary unopposed so E3 shows. The elections are left in NOMINATIONS_CLOSED with
+ * HBC's three positions (D81), twelve synthetic members, and accepted candidates, with the
+ * Secretary unopposed so E3 shows. The elections are left in NOMINATIONS_CLOSED with
  * the voting window set. Next, an Election Committee Member enters the public key from the
  * ballot-keys tool and confirms its fingerprint (ADR 0004 §1), and then voting can open.
  *
@@ -39,10 +39,10 @@ const HBCS = [
 const MEMBERS_PER_HBC = 12;
 
 /**
- * Candidates per position, in the HBC template's order (D55). Members 1–10 of each HBC stand;
+ * Candidates per position, in the HBC template's order (D55, D81). Members 1–6 of each HBC stand;
  * member 11 nominates and member 12 seconds.
  */
-const CANDIDATES_PER_POSITION = [3, 2, 2, 1, 2];
+const CANDIDATES_PER_POSITION = [3, 1, 2];
 
 const DEMO_FWO = (fwo: string) => /^99(01|02)(0[1-9]|1[0-2])$/.test(fwo);
 
@@ -131,10 +131,7 @@ export async function seedDemoElections(client: ClientBase, window: Window): Pro
       `INSERT INTO position (election_id, title, sort_order)
        SELECT $1, title, ord FROM unnest($2::text[]) WITH ORDINALITY AS t(title, ord)
        RETURNING id, title`,
-      [
-        electionId,
-        ["Chairperson", "Vice Chairperson", "Secretary", "Assistant Secretary", "Treasurer"],
-      ],
+      [electionId, ["Chairperson", "Secretary", "Treasurer"]],
     );
     await client.query(`UPDATE election SET status = 'NOMINATIONS_OPEN' WHERE id = $1`, [
       electionId,
