@@ -201,7 +201,9 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
       page.getByRole("heading", { level: 3, name: position, exact: true }),
     ).toBeVisible();
   }
-  await expect(page.getByRole("heading", { level: 3, name: "Vice Chairperson" })).toHaveCount(0);
+  for (const removed of ["Vice Chairperson", "Assistant Secretary"]) {
+    await expect(page.getByRole("heading", { level: 3, name: removed })).toHaveCount(0);
+  }
   await page.waitForLoadState("networkidle");
   await expectNoAxeViolations(page);
 
