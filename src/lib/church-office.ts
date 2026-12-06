@@ -8,6 +8,6 @@ export const CHURCH_OFFICE = {
   phone: "+254 790 255515",
   phoneHref: "tel:+254790255515",
   email: "ackemmanuelkengeleni@gmail.com",
-  paybill: "5175731",
+  paybill: "5174731",
   payee: "ACK EMMANUEL CHURCH KENGELENI",
 } as const;
