@@ -97,7 +97,7 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
   - Nothing unencrypted is written to disk (DPIA R8): only age's encrypted output touches the runner's disk.
   - **The cast box's rows are never dumped** (`--exclude-table-data=public.ballot_cast`, ADR 0004 §2): an online ballot is in `ballot_cast` only from the vote until the shuffle at close, in the order it was written. The table itself is dumped, empty.
   - The encrypted file is uploaded only once `pg_dump` and age have both succeeded and it is at least 1 KiB, straight to its final name. An upload is all or nothing, so a failed run leaves no object, never a truncated one (#51).
-  - Runs from 29 Nov to 6 Dec 2026 left their backup as `<name>.dump.age.partial`: the upload went under a temporary name and R2 refused the rename (#250). Those objects are whole backups; see [Renaming a `.partial` backup](#renaming-a-partial-backup). Any `.partial` from a later run comes from an older copy of the workflow and should be looked into.
+  - Runs from 29 Nov to 6 Dec 2026 left their backup as `<name>.dump.age.partial`: the upload went under a temporary name and R2 refused the rename (#250). Those objects are whole backups; see [The `.partial` backups of 29 Nov to 6 Dec 2026](#the-partial-backups-of-29-nov-to-6-dec-2026). A `.partial` from before 29 Nov is a failed run's leftover, not a backup. Any `.partial` from a later run comes from an older copy of the workflow and should be looked into.
 
 ### During voting: disable `ack_backup` (ADR 0004 §2)
 
@@ -135,33 +135,11 @@ The observer's drift check (ADR 0004 §6, **Actions → Schema drift check**) co
 
 The password isn't changed by any of this, so `BACKUP_DATABASE_URL` stays as it is.
 
-### Renaming a `.partial` backup
+### The `.partial` backups of 29 Nov to 6 Dec 2026
 
-The runs from 29 Nov to 6 Dec 2026 each left a whole, encrypted backup named `production/<time>.dump.age.partial` (#250). Each is usable as it is: the restore drill takes any object's name, `.partial` included. Like every object, each is deleted 35 days after its upload.
+Seven runs, from 29 Nov to 6 Dec 2026, each left a whole, encrypted backup named `production/<time>.dump.age.partial`: the dump was uploaded under that temporary name and R2 refused the rename (#250). Leave them as they are. Each is usable as it is, because the restore drill takes any object's name, `.partial` included. Like every object, each is deleted 35 days after its upload, between 3 and 10 Jan 2027.
 
-Leaving them is the simplest choice. Renaming one is a new upload, so the copy's 35 days start again on the day you rename it, and it outlives the BR-14 window of the original. Rename only a backup you need under its usual name, and only with the technical lead's agreement. R2 can't rename in place, so download, upload under the new name, then delete the old one. The file stays encrypted throughout; delete it from your machine afterwards.
-
-```bash
-name=production/2026-12-06T0839Z.dump.age   # the backup's name, without .partial
-```
-
-```bash
-pnpm exec wrangler r2 object get "ack-backups/${name}.partial" --jurisdiction eu --remote --file backup.dump.age
-```
-
-```bash
-pnpm exec wrangler r2 object put "ack-backups/${name}" --jurisdiction eu --remote --file backup.dump.age
-```
-
-Check the new object is in the dashboard (R2 → `ack-backups` → Objects) with the same size, then:
-
-```bash
-pnpm exec wrangler r2 object delete "ack-backups/${name}.partial" --jurisdiction eu --remote
-```
-
-```bash
-rm backup.dump.age
-```
+Don't rename them. R2 can't rename in place, so a rename is a new upload, which starts its 35 days again and breaks the retention schedule's promise that a BR-14 or D45 removal is gone from every backup 35 days later. If a rename is ever truly needed, that is a change to the retention schedule: open an issue first.
 
 ### One-time setup
 

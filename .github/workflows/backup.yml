@@ -74,5 +74,5 @@ jobs:
           # A file upload is all or nothing: the object appears under its key only once every
           # byte has arrived, and a failed multipart upload is aborted. So no rename is needed.
           aws s3 cp "$encrypted" "s3://${R2_BUCKET}/${key}" \
-            --endpoint-url "$R2_ENDPOINT" --no-progress --only-show-errors
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors
           echo "### Backup \`${key}\`: ${size} bytes, encrypted" >> "$GITHUB_STEP_SUMMARY"
