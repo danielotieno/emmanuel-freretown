@@ -1,6 +1,12 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { safeQuery, SafeDatabaseError, type DbOrTx } from "../../db";
-import { election, electionListCheck, electionListRemoval, member } from "../../db/schema";
+import {
+  departmentMembership,
+  election,
+  electionListCheck,
+  electionListRemoval,
+  member,
+} from "../../db/schema";
 import * as audit from "../audit";
 import {
   lockElection,
@@ -18,9 +24,9 @@ import { mayDo } from "./rules";
 /**
  * Election safeguards on the committee's side (#139, D58, D62, database-design.md §7.11): the
  * HBC's or department's printed list of names, the record of its check on paper before the
- * freeze, and the integrity report before voting opens. Election Committee Members only: D62
- * gives this to no one else, a Super Administrator included. The phone-change hold is the
- * membership module's.
+ * freeze, and the integrity report before voting opens. A department's roster is confirmed on
+ * the same signed sheet (#171). Election Committee Members only: D62 gives this to no one else,
+ * a Super Administrator included. The phone-change hold is the membership module's.
  */
 
 /** Who may sign an HBC's or a department's list (D58, D62), by the election's scope. */
@@ -57,21 +63,32 @@ export interface ListCheck {
   recordedAt: Date;
   /** Who the signer marked as not belonging, by name; null once D45 removed it. */
   removed: { memberId: string; name: string | null }[];
+  /**
+   * A department election: how many members this signed list confirmed (#171, D62). Null for an
+   * HBC election, which confirms no one.
+   */
+  confirmed: number | null;
 }
 
 export interface ElectionList {
   election: ElectionSummary;
   /**
-   * Everyone the electorate would hold now, names only, numbered in name order: only while
-   * nominations are open, null otherwise. Every time it is returned, it is audited as a print.
+   * The names to check, numbered in name order: an HBC election, everyone the electorate would
+   * hold now; a department election, everyone who declared the department before nominations
+   * opened (#171, D54, D62). Only while nominations are open, null otherwise. Every time it is
+   * returned, it is audited as a print.
    */
   rows: { number: number; memberId: string; name: string | null }[] | null;
   /** The list check, once recorded; null before, and after D51's removal. */
   check: ListCheck | null;
 }
 
-/** The list check recorded for an election, with who it removed. */
-async function readListCheck(db: DbOrTx, electionId: string): Promise<ListCheck | null> {
+/** The list check recorded for an election, with who it removed and, for a department, confirmed. */
+async function readListCheck(
+  db: DbOrTx,
+  e: { id: string; scopeType: string },
+): Promise<ListCheck | null> {
+  const electionId = e.id;
   const [check] = await safeQuery(() =>
     db.select().from(electionListCheck).where(eq(electionListCheck.electionId, electionId)),
   );
@@ -84,6 +101,16 @@ async function readListCheck(db: DbOrTx, electionId: string): Promise<ListCheck 
       .where(eq(electionListRemoval.electionId, electionId))
       .orderBy(asc(member.fullName), asc(member.id)),
   );
+  let confirmed: number | null = null;
+  if (e.scopeType === "DEPARTMENT") {
+    const [row] = await safeQuery(() =>
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(departmentMembership)
+        .where(eq(departmentMembership.confirmedInElectionId, electionId)),
+    );
+    confirmed = row?.n ?? 0;
+  }
   return {
     signerName: check.signerName,
     signerRole: check.signerRole,
@@ -91,28 +118,78 @@ async function readListCheck(db: DbOrTx, electionId: string): Promise<ListCheck 
     recordedByUserId: check.recordedByUserId,
     recordedAt: check.recordedAt,
     removed,
+    confirmed,
   };
 }
 
-/** The list as electorate_members() gives it now, numbered in name order (ties by id). */
-async function currentList(db: DbOrTx, electionId: string) {
+/** A row of the list, with what the entry needs: a department period and its state. */
+interface ListRow {
+  number: number;
+  memberId: string;
+  name: string | null;
+  /** A department election's: the period that covers nominations opening; null for an HBC. */
+  period: { id: string; state: "DECLARED" | "CONFIRMED" } | null;
+}
+
+/**
+ * The list now, numbered in name order (ties by id). An HBC election: as `electorate_members()`
+ * gives it. A department election (#171, D62): every member who declared the department before
+ * nominations opened, that is with a period of it covering that moment that is CONFIRMED, or
+ * DECLARED and still open (one closed since can't be confirmed), created before then and ACTIVE
+ * or INACTIVE (D22, D71), less anyone the list check removed (database-design.md §7.11).
+ */
+async function currentList(db: DbOrTx, e: { id: string; scopeType: string }): Promise<ListRow[]> {
+  if (e.scopeType === "DEPARTMENT") {
+    const { rows } = await safeQuery(() =>
+      db.execute<{
+        number: number;
+        member_id: string;
+        name: string | null;
+        period_id: string;
+        state: "DECLARED" | "CONFIRMED";
+      }>(
+        sql`SELECT (row_number() OVER (ORDER BY m.full_name, m.id))::int AS number,
+                   m.id::text AS member_id, m.full_name AS name, d.id::text AS period_id, d.state
+              FROM public.election e
+              JOIN public.department_membership d
+                ON d.department_id = e.department_id
+               AND d.valid_from <= e.nominations_opened_at
+               AND (d.valid_to IS NULL OR d.valid_to > e.nominations_opened_at)
+               AND (d.state = 'CONFIRMED' OR d.valid_to IS NULL)
+              JOIN public.member m
+                ON m.id = d.member_id
+               AND m.created_at < e.nominations_opened_at
+               AND m.status IN ('ACTIVE', 'INACTIVE')
+             WHERE e.id = ${e.id}::uuid
+               AND NOT EXISTS (SELECT 1 FROM public.election_list_removal r
+                                WHERE r.election_id = e.id AND r.member_id = m.id)
+             ORDER BY number`,
+      ),
+    );
+    return rows.map((r) => ({
+      number: r.number,
+      memberId: r.member_id,
+      name: r.name,
+      period: { id: r.period_id, state: r.state },
+    }));
+  }
   const { rows } = await safeQuery(() =>
     db.execute<{ number: number; member_id: string; name: string | null }>(
       sql`SELECT (row_number() OVER (ORDER BY m.full_name, m.id))::int AS number,
                  m.id::text AS member_id, m.full_name AS name
-            FROM public.electorate_members(${electionId}::uuid) x
+            FROM public.electorate_members(${e.id}::uuid) x
             JOIN public.member m ON m.id = x.member_id
            ORDER BY number`,
     ),
   );
-  return rows.map((r) => ({ number: r.number, memberId: r.member_id, name: r.name }));
+  return rows.map((r) => ({ number: r.number, memberId: r.member_id, name: r.name, period: null }));
 }
 
 /**
- * An HBC's or department's list for the list check (D58, D62): while nominations are open,
- * everyone `electorate_members` counts now, names only, never a phone or FWO number, each with
- * the row number the entry form repeats. Opening it is the print: `election.print_list` is
- * written, with the count, before the names are returned. With it, the list check once recorded.
+ * An HBC's or department's list for the list check (D58, D62): while nominations are open, the
+ * names to check (`currentList`), names only, never a phone or FWO number, each with the row
+ * number the entry form repeats. Opening it is the print: `election.print_list` is written, with
+ * the count, before the names are returned. With it, the list check once recorded.
  */
 export async function getElectionList(
   db: DbOrTx,
@@ -126,7 +203,14 @@ export async function getElectionList(
     );
     if (!row) throw new Refused("not_found");
     if (!hasListCheck(row)) throw new Refused("wrong_status");
-    const rows = row.status === "NOMINATIONS_OPEN" ? await currentList(tx, row.id) : null;
+    const rows =
+      row.status === "NOMINATIONS_OPEN"
+        ? (await currentList(tx, row)).map(({ number, memberId, name }) => ({
+            number,
+            memberId,
+            name,
+          }))
+        : null;
     if (rows) {
       await audit.write(tx, {
         actor: staff(actor),
@@ -137,14 +221,16 @@ export async function getElectionList(
         requestId: actor.requestId,
       });
     }
-    return { list: { election: summary(row), rows, check: await readListCheck(tx, row.id) } };
+    return { list: { election: summary(row), rows, check: await readListCheck(tx, row) } };
   });
 }
 
-export type ListCheckField = "signerName" | "signerRole" | "signedOn" | "removed" | "confirm";
+export type ListCheckField =
+  "signerName" | "signerRole" | "signedOn" | "removed" | "belongs" | "confirm";
 
 export type ListCheckResult =
-  ElectionResult<{ removed: number }> | { ok: false; reason: "invalid"; fields: ListCheckField[] };
+  | ElectionResult<{ removed: number; confirmed: number }>
+  | { ok: false; reason: "invalid"; fields: ListCheckField[] };
 
 /** The signer's name: NFC, trimmed, single spaces, 2–120 characters, no control characters. */
 function checkSignerName(input: string): string | null {
@@ -163,11 +249,18 @@ export function isCalendarDay(value: string): boolean {
 
 /**
  * Records the list check (D58, D62), once, while nominations are open: who signed and as what,
- * the date they signed, and whoever they marked as not belonging, each of whom must be on the
- * list. A removed member leaves the electorate (`electorate_members`). Writes
- * `election.record_list_check` (the role, the date and how many were removed: never the signer's
- * name, which goes with the electorate, D62) and an `election.list_removal` per member, in the
- * same transaction. The record is final.
+ * and the date they signed. An HBC election: whoever they marked as not belonging, each of whom
+ * must be on the list, leaves the electorate (`electorate_members`). A department election
+ * (#171): the leader marks who belongs, on the same sheet. `listedMemberIds` are the rows the
+ * form showed, and must be the list now, so no one is left out by a row the committee member
+ * never saw. Each ticked member whose period is DECLARED is confirmed in place, naming this list
+ * check (`confirmed_in_election_id`); each unticked member already CONFIRMED is removed as an
+ * HBC's are; an unticked DECLARED member stays declared, so doesn't vote (BR-05).
+ *
+ * Writes `election.record_list_check` (the role, the date, how many were removed and, for a
+ * department, confirmed: never the signer's name, which goes with the electorate, D62), an
+ * `election.list_removal` per member removed and a `member.confirm_department` per member
+ * confirmed, in the same transaction (rule 4). The record is final.
  */
 export async function recordListCheck(
   db: DbOrTx,
@@ -177,13 +270,22 @@ export async function recordListCheck(
     signerName: string;
     signerRole: string;
     signedOn: string;
-    removeMemberIds: readonly string[];
+    /** An HBC election: who the signer marked as not belonging. */
+    removeMemberIds?: readonly string[];
+    /** A department election: who the signer marked as belonging (#171). */
+    belongMemberIds?: readonly string[];
+    /** A department election: every row the form showed, ticked or not (#171). */
+    listedMemberIds?: readonly string[];
     /** The committee member's tick that this matches the signed sheet, and is final. */
     confirm: boolean;
   },
 ): Promise<ListCheckResult> {
   if (!mayDo(actor.grants, "safeguards")) return { ok: false, reason: "forbidden" };
-  const removeIds = [...new Set(input.removeMemberIds)];
+  const marked = {
+    removed: [...new Set(input.removeMemberIds ?? [])],
+    belongs: [...new Set(input.belongMemberIds ?? [])],
+    listed: [...new Set(input.listedMemberIds ?? [])],
+  };
   let invalid: ListCheckField[] = [];
   const result = await run(db, actor, "safeguards", async (tx) => {
     const current = await lockElection(tx, input.electionId);
@@ -198,6 +300,7 @@ export async function recordListCheck(
     );
     if (already) throw new Refused("already_recorded");
 
+    const department = current.scopeType === "DEPARTMENT";
     const signerName = checkSignerName(input.signerName);
     const roles: readonly string[] = SIGNER_ROLES[current.scopeType as "HBC" | "DEPARTMENT"];
     const signerRole = roles.includes(input.signerRole) ? (input.signerRole as SignerRole) : null;
@@ -207,15 +310,36 @@ export async function recordListCheck(
       isCalendarDay(input.signedOn) && input.signedOn >= opened && input.signedOn <= today
         ? input.signedOn
         : null;
-    const listed = new Set((await currentList(tx, current.id)).map((r) => r.memberId));
+    const list = await currentList(tx, current);
+    const onList = new Map(list.map((r) => [r.memberId, r]));
+    const allListed = (ids: string[]) => ids.every((id) => UUID.test(id) && onList.has(id));
+    const shown = new Set(marked.listed);
+    // A department: the rows shown are the list now, and every tick is one of them. An HBC:
+    // every removal is on the list, and nothing is ticked as belonging.
+    const marksValid = department
+      ? marked.removed.length === 0 &&
+        marked.listed.length === list.length &&
+        allListed(marked.listed) &&
+        marked.belongs.every((id) => shown.has(id))
+      : marked.belongs.length === 0 && marked.listed.length === 0 && allListed(marked.removed);
     invalid = [
       ...(signerName ? [] : (["signerName"] as const)),
       ...(signerRole ? [] : (["signerRole"] as const)),
       ...(signedOn ? [] : (["signedOn"] as const)),
-      ...(removeIds.every((id) => UUID.test(id) && listed.has(id)) ? [] : (["removed"] as const)),
+      ...(marksValid ? [] : ([department ? "belongs" : "removed"] as const)),
       ...(input.confirm ? [] : (["confirm"] as const)),
     ];
     if (invalid.length > 0) throw new Refused("invalid");
+
+    const belongs = new Set(marked.belongs);
+    const removeIds = department
+      ? list
+          .filter((r) => r.period!.state === "CONFIRMED" && !belongs.has(r.memberId))
+          .map((r) => r.memberId)
+      : marked.removed;
+    const confirmations = department
+      ? list.filter((r) => r.period!.state === "DECLARED" && belongs.has(r.memberId))
+      : [];
 
     try {
       await safeQuery(() =>
@@ -235,6 +359,35 @@ export async function recordListCheck(
       }
       throw error;
     }
+    if (confirmations.length > 0) {
+      // In place, by the database clock (§4): only a period still open and declared. One that
+      // changed since the list was read leaves the count short, and nothing is recorded.
+      const updated = await safeQuery(() =>
+        tx
+          .update(departmentMembership)
+          .set({
+            state: "CONFIRMED",
+            confirmedByUserId: actor.userId,
+            confirmedAt: sql`now()`,
+            confirmedInElectionId: current.id,
+          })
+          .where(
+            and(
+              inArray(
+                departmentMembership.id,
+                confirmations.map((r) => r.period!.id),
+              ),
+              eq(departmentMembership.state, "DECLARED"),
+              isNull(departmentMembership.validTo),
+            ),
+          )
+          .returning({ id: departmentMembership.id }),
+      );
+      if (updated.length !== confirmations.length) {
+        invalid = ["belongs"];
+        throw new Refused("invalid");
+      }
+    }
     if (removeIds.length > 0) {
       await safeQuery(() =>
         tx
@@ -247,7 +400,12 @@ export async function recordListCheck(
       action: "election.record_list_check",
       entityType: "election",
       entityId: current.id,
-      after: { signerRole: signerRole!, signedOn: signedOn!, removed: removeIds.length },
+      after: {
+        signerRole: signerRole!,
+        signedOn: signedOn!,
+        removed: removeIds.length,
+        ...(department ? { confirmed: confirmations.length } : {}),
+      },
       requestId: actor.requestId,
     });
     for (const memberId of removeIds) {
@@ -260,7 +418,18 @@ export async function recordListCheck(
         requestId: actor.requestId,
       });
     }
-    return { removed: removeIds.length };
+    for (const row of confirmations) {
+      await audit.write(tx, {
+        actor: staff(actor),
+        action: "member.confirm_department",
+        entityType: "member",
+        entityId: row.memberId,
+        before: { state: "DECLARED" },
+        after: { state: "CONFIRMED", departmentId: current.departmentId!, electionId: current.id },
+        requestId: actor.requestId,
+      });
+    }
+    return { removed: removeIds.length, confirmed: confirmations.length };
   });
   if (!result.ok && result.reason === "invalid")
     return { ok: false, reason: "invalid", fields: invalid };

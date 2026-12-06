@@ -468,7 +468,7 @@ describe("the list check (D58, D62)", () => {
             listCheck(electionId, { removeMemberIds: [goes.id] }),
           ),
         ),
-      ).toEqual({ ok: true, removed: 1 });
+      ).toEqual({ ok: true, removed: 1, confirmed: 0 });
       const { rows } = await tx.execute<{ member_id: string }>(
         sql`SELECT member_id FROM electorate_members(${electionId}::uuid)`,
       );
@@ -541,6 +541,346 @@ describe("the list check (D58, D62)", () => {
       expect(ok(await getElection(tx, COMMITTEE, parish)).election.listCheckRecorded).toBeNull();
       ok(await advance(tx, parish, "NOMINATIONS_CLOSED"));
     });
+  });
+});
+
+async function departmentId(tx: Transaction, name: string) {
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`SELECT id FROM department WHERE name = ${name}`,
+  );
+  return rows[0]!.id;
+}
+
+/**
+ * A department period, as the owner: declared two days ago unless `from` says otherwise, already
+ * confirmed by an earlier list (`confirmed`), or ended now (`closed`).
+ */
+async function declare(
+  tx: Transaction,
+  memberId: string,
+  department: string,
+  options: { from?: string; confirmed?: boolean; closed?: boolean } = {},
+) {
+  const unit = await departmentId(tx, department);
+  return asOwner(tx, async () => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO department_membership (member_id, department_id, state, valid_from, valid_to,
+                                         confirmed_by_user_id, confirmed_at)
+      VALUES (${memberId}, ${unit}, ${options.confirmed ? "CONFIRMED" : "DECLARED"},
+              now() - ${options.from ?? "2 days"}::interval,
+              ${options.closed ? sql`now()` : null},
+              ${options.confirmed ? "test-earlier-171" : null},
+              ${options.confirmed ? sql`now() - interval '1 day'` : null})
+      RETURNING id`);
+    return rows[0]!.id;
+  });
+}
+
+/** KAYO's election (unless named), with nominations open. */
+async function departmentNominationsOpen(tx: Transaction, department = "KAYO") {
+  const { electionId } = ok(
+    await createElection(tx, COMMITTEE, {
+      roundId: null,
+      title: "Roster test 171",
+      scope: { type: "DEPARTMENT", departmentId: await departmentId(tx, department) },
+    }),
+  );
+  ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
+  return electionId;
+}
+
+/**
+ * Moves the moment nominations opened back, so a test in one transaction can have something
+ * happen after it: only election_guard sets it, so the guard is off for one statement, as the
+ * owner (rolled back with the test).
+ */
+async function openedAgo(tx: Transaction, electionId: string, interval: string) {
+  await asOwner(tx, async () => {
+    await tx.execute(sql`ALTER TABLE election DISABLE TRIGGER election_guard`);
+    await tx.execute(sql`UPDATE election SET nominations_opened_at = now() - ${interval}::interval
+                          WHERE id = ${electionId}`);
+    await tx.execute(sql`ALTER TABLE election ENABLE TRIGGER election_guard`);
+  });
+}
+
+async function periodOf(tx: Transaction, periodId: string) {
+  const { rows } = await tx.execute<{
+    state: string;
+    confirmed_by_user_id: string | null;
+    confirmed_in_election_id: string | null;
+  }>(sql`SELECT state, confirmed_by_user_id, confirmed_in_election_id
+           FROM department_membership WHERE id = ${periodId}`);
+  return rows[0]!;
+}
+
+async function electorate(tx: Transaction, electionId: string) {
+  const { rows } = await tx.execute<{ member_id: string }>(
+    sql`SELECT member_id FROM electorate_members(${electionId}::uuid)`,
+  );
+  return rows.map((r) => r.member_id);
+}
+
+const roster = (
+  electionId: string,
+  listed: string[],
+  over: Partial<Parameters<typeof recordListCheck>[2]> = {},
+) => ({
+  electionId,
+  signerName: "Test Leader",
+  signerRole: "DEPARTMENT_LEADER",
+  signedOn: nairobiDay(new Date()),
+  belongMemberIds: [],
+  listedMemberIds: listed,
+  confirm: true,
+  ...over,
+});
+
+describe("the department roster (#171, D62)", () => {
+  it("lists everyone who declared the department before nominations opened, names only", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const declared = await aMember(tx, "Test Declared");
+      const confirmed = await aMember(tx, "Test Confirmed");
+      const leftDeclared = await aMember(tx, "Test Left Declared");
+      const leftConfirmed = await aMember(tx, "Test Left Confirmed");
+      const late = await aMember(tx, "Test Late");
+      const other = await aMember(tx, "Test Other Department");
+      const gone = await aMember(tx, "Test Deceased");
+      await declare(tx, declared.id, "KAYO");
+      await declare(tx, confirmed.id, "KAYO", { confirmed: true });
+      // Ended after nominations opened: a confirmed one still counts (D54); a declared one
+      // can't be confirmed any more, so isn't listed.
+      await declare(tx, leftDeclared.id, "KAYO", { closed: true });
+      await declare(tx, leftConfirmed.id, "KAYO", { confirmed: true, closed: true });
+      await declare(tx, late.id, "KAYO", { from: "0 seconds" });
+      await declare(tx, other.id, "Evangelism");
+      await declare(tx, gone.id, "KAYO");
+      const electionId = await departmentNominationsOpen(tx);
+      await openedAgo(tx, electionId, "1 hour");
+      await asOwner(tx, () =>
+        tx.execute(sql`UPDATE member SET status = 'DECEASED', status_reason = 'Synthetic reason'
+                        WHERE id = ${gone.id}`),
+      );
+
+      const { list } = ok(await getElectionList(tx, COMMITTEE, electionId));
+      const names = list.rows!.map((r) => r.name);
+      expect(names).toEqual(
+        expect.arrayContaining(["Test Confirmed", "Test Declared", "Test Left Confirmed"]),
+      );
+      for (const absent of [
+        "Test Left Declared",
+        "Test Late",
+        "Test Other Department",
+        "Test Deceased",
+      ]) {
+        expect(names).not.toContain(absent);
+      }
+      expect(Object.keys(list.rows![0]!).sort()).toEqual(["memberId", "name", "number"]);
+      expect(list.rows!.map((r) => r.number)).toEqual(list.rows!.map((_, i) => i + 1));
+      const [print] = await auditOf(tx, electionId, "election.print_list");
+      expect(print!.after).toEqual({ names: list.rows!.length });
+    });
+  });
+
+  it("confirms who the leader marked as belonging; an unmarked confirmed member leaves the list", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const a = await aMember(tx, "Test Roster Alpha");
+      const b = await aMember(tx, "Test Roster Bravo");
+      const c = await aMember(tx, "Test Roster Charlie");
+      const d = await aMember(tx, "Test Roster Delta");
+      const outsider = await aMember(tx, "Test Roster Outsider");
+      const aPeriod = await declare(tx, a.id, "KAYO");
+      const bPeriod = await declare(tx, b.id, "KAYO");
+      await declare(tx, c.id, "KAYO", { confirmed: true });
+      const dPeriod = await declare(tx, d.id, "KAYO", { confirmed: true });
+      const electionId = await departmentNominationsOpen(tx);
+      const listed = ok(await getElectionList(tx, COMMITTEE, electionId)).list.rows!.map(
+        (r) => r.memberId,
+      );
+      const before = await electorate(tx, electionId);
+      expect(before).toEqual(expect.arrayContaining([c.id, d.id]));
+      expect(before).not.toContain(a.id);
+
+      expect(await recordListCheck(tx, SUPER, roster(electionId, listed))).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      // The rows shown must be the list now; every tick one of them; no HBC-style removal.
+      for (const over of [
+        { listedMemberIds: listed.filter((id) => id !== b.id) },
+        { belongMemberIds: [outsider.id] },
+        { removeMemberIds: [c.id] },
+        { signerRole: "HBC_CHAIR" },
+      ]) {
+        const refused = await recordListCheck(tx, COMMITTEE, roster(electionId, listed, over));
+        expect(refused).toMatchObject({ ok: false, reason: "invalid" });
+      }
+
+      expect(
+        await recordListCheck(
+          tx,
+          COMMITTEE,
+          roster(electionId, listed, { belongMemberIds: [a.id, d.id] }),
+        ),
+      ).toEqual({ ok: true, removed: 1, confirmed: 1 });
+
+      expect(await periodOf(tx, aPeriod)).toEqual({
+        state: "CONFIRMED",
+        confirmed_by_user_id: COMMITTEE.userId,
+        confirmed_in_election_id: electionId,
+      });
+      expect((await periodOf(tx, bPeriod)).state).toBe("DECLARED");
+      expect((await periodOf(tx, dPeriod)).confirmed_in_election_id).toBeNull();
+      const after = await electorate(tx, electionId);
+      expect(after).toEqual(expect.arrayContaining([a.id, d.id]));
+      expect(after).not.toContain(b.id);
+      expect(after).not.toContain(c.id);
+
+      const [recorded] = await auditOf(tx, electionId, "election.record_list_check");
+      expect(recorded!.after).toEqual({
+        signerRole: "DEPARTMENT_LEADER",
+        signedOn: nairobiDay(new Date()),
+        removed: 1,
+        confirmed: 1,
+      });
+      expect(await auditOf(tx, electionId, "election.list_removal")).toMatchObject([
+        { after: { memberId: c.id } },
+      ]);
+      const [confirmation] = await auditOf(tx, a.id, "member.confirm_department");
+      expect(confirmation).toMatchObject({
+        actor_id: COMMITTEE.userId,
+        before: { state: "DECLARED" },
+        after: {
+          state: "CONFIRMED",
+          departmentId: await departmentId(tx, "KAYO"),
+          electionId,
+        },
+      });
+      const { rows: everything } = await asOwner(tx, () =>
+        tx.execute(sql`SELECT after FROM audit_entry WHERE entity_id IN (${electionId}, ${a.id})`),
+      );
+      expect(JSON.stringify(everything)).not.toContain("Test Leader");
+
+      const { list } = ok(await getElectionList(tx, COMMITTEE, electionId));
+      expect(list.check).toMatchObject({
+        signerName: "Test Leader",
+        signerRole: "DEPARTMENT_LEADER",
+        confirmed: 1,
+        removed: [{ memberId: c.id, name: "Test Roster Charlie" }],
+      });
+      const { report } = ok(await getIntegrityReport(tx, COMMITTEE, electionId));
+      expect(report.departments!.confirmationsByCommitteeMember).toContainEqual({
+        userId: COMMITTEE.userId,
+        count: 1,
+      });
+      expect(await recordListCheck(tx, COMMITTEE, roster(electionId, listed))).toEqual({
+        ok: false,
+        reason: "already_recorded",
+      });
+    });
+  });
+
+  it("confirms no one in an HBC election", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const member = await aMember(tx, "Test HBC Member");
+      const electionId = await nominationsOpen(tx);
+      const result = await recordListCheck(
+        tx,
+        COMMITTEE,
+        listCheck(electionId, { belongMemberIds: [member.id] }),
+      );
+      expect(result).toEqual({ ok: false, reason: "invalid", fields: ["removed"] });
+      expect(ok(await getElectionList(tx, COMMITTEE, electionId)).list.check).toBeNull();
+    });
+  });
+
+  it("is confirmed by the database only on its department's signed list, declared before nominations opened (§4)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const early = await aMember(tx, "Test Early");
+      const late = await aMember(tx, "Test Late Declared");
+      const other = await aMember(tx, "Test Other Unit");
+      const signed = await aMember(tx, "Test Signed");
+      const earlyPeriod = await declare(tx, early.id, "KAYO");
+      const signedPeriod = await declare(tx, signed.id, "KAYO");
+      const otherPeriod = await declare(tx, other.id, "Evangelism");
+      const electionId = await departmentNominationsOpen(tx);
+      await openedAgo(tx, electionId, "1 hour");
+      const latePeriod = await declare(tx, late.id, "KAYO", { from: "0 seconds" });
+      const confirm = (periodId: string, election: string | null) =>
+        sqlState(tx, () =>
+          tx.execute(sql`UPDATE department_membership
+                            SET state = 'CONFIRMED', confirmed_by_user_id = 'test-direct-171',
+                                confirmed_at = now(), confirmed_in_election_id = ${election}
+                          WHERE id = ${periodId}`),
+        );
+
+      // No signed list yet.
+      expect(await confirm(earlyPeriod, null)).toBe(PG.checkViolation);
+      expect(await confirm(earlyPeriod, electionId)).toBe(PG.checkViolation);
+
+      const listed = ok(await getElectionList(tx, COMMITTEE, electionId)).list.rows!.map(
+        (r) => r.memberId,
+      );
+      ok(
+        await recordListCheck(
+          tx,
+          COMMITTEE,
+          roster(electionId, listed, { belongMemberIds: [signed.id] }),
+        ),
+      );
+      expect((await periodOf(tx, signedPeriod)).confirmed_in_election_id).toBe(electionId);
+      // A period begun after nominations opened, or of another department, isn't confirmed on it.
+      expect(await confirm(latePeriod, electionId)).toBe(PG.checkViolation);
+      expect(await confirm(otherPeriod, electionId)).toBe(PG.checkViolation);
+      // Nor rewritten: the list a confirmation names never changes, nor is it undone.
+      expect(
+        await sqlState(tx, () =>
+          tx.execute(sql`UPDATE department_membership SET confirmed_in_election_id = NULL
+                          WHERE id = ${signedPeriod}`),
+        ),
+      ).toBe(PG.checkViolation);
+      // Later: a list check recorded in another transaction, which this one stands in for.
+      await asOwner(tx, () =>
+        tx.execute(sql`UPDATE election_list_check SET recorded_at = now() - interval '1 hour'
+                        WHERE election_id = ${electionId}`),
+      );
+      expect(await confirm(earlyPeriod, electionId)).toBe(PG.checkViolation);
+    });
+  });
+
+  describe("authorisation for every role/action pair (rule 1, §7.4, D62)", () => {
+    const ROLES: (StaffRole | "none")[] = [
+      "ELECTION_COMMITTEE_MEMBER",
+      "SUPER_ADMIN",
+      "MEMBERSHIP_ADMIN",
+      "REGISTRATION_OFFICER",
+      "none",
+    ];
+    for (const role of ROLES) {
+      it(`${role}`, async () => {
+        await rolledBack(db, async (tx) => {
+          await asApp(tx);
+          const member = await aMember(tx, "Test Roles Member");
+          await declare(tx, member.id, "KAYO");
+          const electionId = await departmentNominationsOpen(tx);
+          const actor = actorWith(role === "none" ? [] : [role], "test-roles-171");
+          const list = await getElectionList(tx, actor, electionId);
+          const listed = list.ok ? list.list.rows!.map((r) => r.memberId) : [member.id];
+          const record = await recordListCheck(
+            tx,
+            actor,
+            roster(electionId, listed, { belongMemberIds: [member.id] }),
+          );
+          const allowed = role === "ELECTION_COMMITTEE_MEMBER";
+          for (const result of [list, record]) {
+            expect(result.ok ? "ok" : result.reason).toBe(allowed ? "ok" : "forbidden");
+          }
+        });
+      });
+    }
   });
 });
 

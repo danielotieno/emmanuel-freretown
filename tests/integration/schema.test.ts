@@ -518,11 +518,13 @@ describe("privilege coverage", () => {
 
   it("lets app_runtime change only the period columns its work changes (#219)", async () => {
     // Closing a period (an HBC transfer, a department removed in a member edit) and confirming
-    // a department period in place (#171). Never the member, the unit or the start.
+    // a department period in place, on the signed list it names (#171). Never the member, the
+    // unit or the start.
     expect(await runtimeUpdateColumns("member_hbc_assignment")).toEqual(["valid_to"]);
     expect(await runtimeUpdateColumns("department_membership")).toEqual([
       "confirmed_at",
       "confirmed_by_user_id",
+      "confirmed_in_election_id",
       "state",
       "valid_to",
     ]);

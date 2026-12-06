@@ -18,13 +18,18 @@ export const metadata: Metadata = { title: "List check · Staff" };
 const DONE: Record<string, string> = {
   recorded: "List check recorded. Anyone marked as not belonging is out of the list of voters.",
 };
+const DONE_ROSTER: Record<string, string> = {
+  recorded:
+    "List check recorded. Those marked as belonging are confirmed members of the department, and only they are in the list of voters.",
+};
 
 /**
  * An HBC's or department's list of names for the list check (#139, D58, D62): printed by an
- * Election Committee Member and taken to the HBC's chairperson or the department's leader, who
- * marks anyone who doesn't belong and signs it; the committee member then records the signed
- * sheet here. Names only, never a phone or FWO number. Opening this page is audited as a print
- * by the elections module, before the names are shown. The URL carries the election's id only.
+ * Election Committee Member and taken to the HBC's chairperson, who marks anyone who doesn't
+ * belong, or to the department's leader, who marks who belongs (the roster confirmation, #171);
+ * they sign it, and the committee member then records the signed sheet here. Names only, never
+ * a phone or FWO number. Opening this page is audited as a print by the elections module, before
+ * the names are shown. The URL carries the election's id only.
  */
 export default async function ListPage({
   params,
@@ -65,7 +70,8 @@ export default async function ListPage({
     );
   }
   const { election: e, rows, check } = result.list;
-  const done = messageFor(DONE, (await searchParams).done);
+  const roster = e.scopeType === "DEPARTMENT";
+  const done = messageFor(roster ? DONE_ROSTER : DONE, (await searchParams).done);
   const unit = scopeName(e, units);
   const recorder = check ? await staffNames(db, [check.recordedByUserId]) : new Map();
   const roles = SIGNER_ROLES[e.scopeType as "HBC" | "DEPARTMENT"];
@@ -73,7 +79,9 @@ export default async function ListPage({
   return (
     <StaffShell staff={staff} current="elections" width="prose">
       {back}
-      <h1 className="mt-4 text-title">List check: {unit}</h1>
+      <h1 className="mt-4 text-title">
+        {roster ? "Roster and list check" : "List check"}: {unit}
+      </h1>
       <p className="mt-2 text-ink-muted">
         {e.title} · {STATUS_NAMES[e.status]}
       </p>
@@ -105,7 +113,17 @@ export default async function ListPage({
               {recorder.get(check.recordedByUserId) ?? "A committee member"},{" "}
               {formatDateTime(check.recordedAt)}
             </dd>
-            <dt className="text-ink-muted">Marked as not belonging</dt>
+            {check.confirmed !== null && (
+              <>
+                <dt className="text-ink-muted">Confirmed on this list</dt>
+                <dd className="sm:col-span-2 tabular-nums">
+                  {check.confirmed === 1 ? "1 member" : `${check.confirmed} members`}
+                </dd>
+              </>
+            )}
+            <dt className="text-ink-muted">
+              {roster ? "Confirmed before, not marked as belonging" : "Marked as not belonging"}
+            </dt>
             <dd className="sm:col-span-2">
               {check.removed.length
                 ? check.removed.map((r) => r.name ?? "A removed name").join(", ")
@@ -127,6 +145,7 @@ export default async function ListPage({
       ) : (
         <ListCheckForm
           electionId={e.id}
+          roster={roster}
           recorded={check !== null}
           rows={rows}
           roles={roles.map((r) => ({ value: r, name: SIGNER_ROLE_NAMES[r] }))}

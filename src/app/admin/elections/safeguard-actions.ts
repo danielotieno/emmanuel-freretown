@@ -19,7 +19,13 @@ export interface ListCheckState {
   /** Messages by field. */
   errors?: Partial<Record<ListCheckField, string>>;
   /** What was entered, shown again after a refusal. */
-  typed?: { signerName: string; signerRole: string; signedOn: string; removed: string[] };
+  typed?: {
+    signerName: string;
+    signerRole: string;
+    signedOn: string;
+    removed: string[];
+    belongs: string[];
+  };
 }
 
 const FIELD_MESSAGES: Record<ListCheckField, string> = {
@@ -27,6 +33,8 @@ const FIELD_MESSAGES: Record<ListCheckField, string> = {
   signerRole: "Choose who signed the list.",
   signedOn: "Enter the date on the signed list: from the day nominations opened to today.",
   removed: "The list changed since this page was opened. Open it again and tick the names again.",
+  belongs:
+    "The list changed since this page was opened. Open it again, print it again if a name was added or taken off, and tick the names again.",
   confirm: "Tick to confirm this matches the signed list. The record can't be changed after.",
 };
 
@@ -35,7 +43,18 @@ const text = (form: FormData, name: string, max = 200) => {
   return typeof value === "string" ? value.slice(0, max) : "";
 };
 
-/** Records an HBC's or department's list check (D58, D62), once, from the signed paper list. */
+/** Member ids posted under one name: at most 5,000, each cut to an id's length. */
+const ids = (form: FormData, name: string) =>
+  form
+    .getAll(name)
+    .filter((v): v is string => typeof v === "string")
+    .slice(0, 5000)
+    .map((v) => v.slice(0, 40));
+
+/**
+ * Records an HBC's or department's list check (D58, D62), once, from the signed paper list; for
+ * a department, with its roster confirmations (#171).
+ */
 export async function recordListCheckAction(
   _previous: ListCheckState,
   form: FormData,
@@ -46,11 +65,8 @@ export async function recordListCheckAction(
     signerName: text(form, "signerName", 200),
     signerRole: text(form, "signerRole", 40),
     signedOn: text(form, "signedOn", 20),
-    removed: form
-      .getAll("removed")
-      .filter((v): v is string => typeof v === "string")
-      .slice(0, 5000)
-      .map((v) => v.slice(0, 40)),
+    removed: ids(form, "removed"),
+    belongs: ids(form, "belongs"),
   };
   const result = await recordListCheck(await getDb(), actor, {
     electionId,
@@ -58,11 +74,14 @@ export async function recordListCheckAction(
     signerRole: typed.signerRole,
     signedOn: typed.signedOn,
     removeMemberIds: typed.removed,
+    belongMemberIds: typed.belongs,
+    listedMemberIds: ids(form, "listed"),
     confirm: form.get("confirm") === "on",
   });
   (await getLogger()).info("election.record_list_check", {
     outcome: result.ok ? "recorded" : result.reason,
     removed: result.ok ? result.removed : undefined,
+    confirmed: result.ok ? result.confirmed : undefined,
   });
   if (!result.ok) {
     if ("fields" in result) {

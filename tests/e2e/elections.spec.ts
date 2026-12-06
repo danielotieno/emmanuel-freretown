@@ -18,8 +18,8 @@ import {
 // confirms its fingerprint; a Super Administrator administers but never sees the key's forms,
 // and grants Election Committee Member with a member record; Membership Administrators and
 // Registration Officers see nothing. A tie at a declared official election gets its re-run
-// (#228, D77). Synthetic staff, members and elections only, removed with
-// the owner's credentials.
+// (#228, D77). A department's roster is confirmed on its leader's signed list (#171, D62).
+// Synthetic staff, members and elections only, removed with the owner's credentials.
 //
 // Chromium only, like the other staff journeys: admin.localhost resolves in Chromium alone.
 
@@ -68,6 +68,8 @@ async function person(name: string) {
 test.afterAll(async () => {
   await disableCreatedStaff();
   await asOwner(async (client) => {
+    // First: a confirmed period names its election's list check (#171).
+    await client.query("DELETE FROM department_membership WHERE member_id = ANY($1)", [members]);
     // Re-runs first: each names its original's tied position (D77).
     const { rows } = await client.query<{ id: string }>(
       "SELECT id FROM election WHERE id = ANY($1) ORDER BY kind = 'RERUN' DESC",
@@ -112,6 +114,18 @@ test.afterAll(async () => {
     );
   });
 });
+
+/** Declares a department for synthetic members, a day ago, as the owner. */
+async function declare(memberIds: string[], department: string) {
+  await asOwner((client) =>
+    client.query(
+      `INSERT INTO department_membership (member_id, department_id, state, valid_from)
+       SELECT m, (SELECT id FROM department WHERE name = $2), 'DECLARED', now() - interval '1 day'
+         FROM unnest($1::uuid[]) m`,
+      [memberIds, department],
+    ),
+  );
+}
 
 async function signedIn(browser: Browser, roles: string[], name: string) {
   const context = await browser.newContext();
@@ -499,4 +513,61 @@ test("the committee creates the re-run for an official election's tie", async ({
   await page.getByRole("link", { name: tie.title }).click();
   await expect(page.getByRole("link", { name: rerunTitle })).toBeVisible();
   await expect(page.getByRole("button", { name: /Create the re-run/ })).toHaveCount(0);
+});
+
+test("the committee confirms a department's roster on its leader's signed list (#171)", async ({
+  page,
+}) => {
+  const tag = randomDigits(6);
+  const marked = await person(`Roster ${tag} Amani`);
+  const unmarked = await person(`Roster ${tag} Baraka`);
+  await declare([marked.id, unmarked.id], "G.F.S.");
+  const title = `E2E department ${tag}`;
+
+  await signIn(page, ["ELECTION_COMMITTEE_MEMBER"], "Committee Roster");
+  await page.getByRole("link", { name: "Elections", exact: true }).click();
+  await page.getByRole("link", { name: "New election" }).click();
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("Title").fill(title);
+  await page.getByLabel("Who votes").selectOption({ label: "G.F.S." });
+  await page.getByRole("button", { name: "Create election" }).click();
+  await expect(page.getByText("Election created as a draft.")).toBeVisible();
+  const electionId = new URL(page.url()).pathname.split("/").pop()!;
+  elections.push(electionId);
+  await page.getByLabel(/the list of voters is counted from now/).check();
+  await page.getByRole("button", { name: "Open nominations" }).click();
+  await expect(page.getByText("Nominations are open.", { exact: true })).toBeVisible();
+
+  // The sheet: everyone who declared G.F.S. before nominations opened, names only.
+  await page.getByRole("link", { name: /Roster and list check \(D58, D62\)/ }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Roster and list check: G.F.S." }),
+  ).toBeVisible();
+  await expect(page.getByRole("cell", { name: unmarked.name, exact: true })).toBeVisible();
+  await expect(page.getByText(marked.fwoNumber)).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await expectNoAxeViolations(page);
+
+  // The leader marked one of the two as belonging.
+  await page.getByRole("checkbox", { name: `${marked.name}: belongs` }).check();
+  await page.getByLabel("The department's leader", { exact: true }).check();
+  await page.getByLabel("Their name").fill("Test Leader");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+  await page.getByLabel("Date signed").fill(today);
+  await page.getByLabel(/This matches the signed list/).check();
+  await page.getByRole("button", { name: "Record the list check" }).click();
+  await expect(page.getByText(/Those marked as belonging are confirmed/)).toBeVisible();
+  expect(page.url()).toBe(`${ADMIN}/elections/${electionId}/list?done=recorded`);
+  await expect(page.getByText("Test Leader", { exact: true })).toBeVisible();
+
+  const states = await asOwner(async (client) => {
+    const { rows } = await client.query<{ member_id: string; state: string; on_list: boolean }>(
+      `SELECT member_id, state, confirmed_in_election_id IS NOT DISTINCT FROM $2::uuid AS on_list
+         FROM department_membership WHERE member_id = ANY($1)`,
+      [[marked.id, unmarked.id], electionId],
+    );
+    return new Map(rows.map((r) => [r.member_id, r]));
+  });
+  expect(states.get(marked.id)).toMatchObject({ state: "CONFIRMED", on_list: true });
+  expect(states.get(unmarked.id)).toMatchObject({ state: "DECLARED" });
 });

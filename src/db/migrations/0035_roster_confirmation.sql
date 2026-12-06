@@ -1,0 +1,3 @@
+ALTER TABLE "department_membership" ADD COLUMN "confirmed_in_election_id" uuid;--> statement-breakpoint
+CREATE INDEX "department_membership_confirmed_in_idx" ON "department_membership" USING btree ("confirmed_in_election_id") WHERE "department_membership"."confirmed_in_election_id" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "department_membership" ADD CONSTRAINT "department_membership_confirmed_in_check" CHECK ("department_membership"."confirmed_in_election_id" IS NULL OR "department_membership"."state" = 'CONFIRMED');

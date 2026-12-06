@@ -19,9 +19,11 @@ import {
   getElectionDay,
   getOnlineTally,
   getPaperTally,
+  getElectionList,
   getResults,
   nominate,
   openComplaint,
+  recordListCheck,
   removeDueElectionRecords,
   setPublicKey,
   settleComplaint,
@@ -159,13 +161,16 @@ interface Declared {
  * and one was checked in. Paper elects a (5, 2, 1, one abstention, one spoilt); at a pilot the
  * online totals (0, 2, 0) are entered after the declaration, so they don't agree; at an official
  * election they are entered before the tally (1, 0, 1), and a wins with 6. With `tie`, a and b
- * tie for Chairperson: 5 each on paper (and 1 each online at an official election).
+ * tie for Chairperson: 5 each on paper (and 1 each online at an official election). With
+ * `department`, it is KAYO's election instead: the nine members declared KAYO a day ago, and its
+ * leader's signed list confirms them all (#171).
  */
 async function declared(
   tx: Transaction,
   official = false,
   tie = false,
   checkInOnly = false,
+  department = false,
 ): Promise<Declared> {
   const members: string[] = [];
   for (let i = 0; i < 9; i++) members.push(await aMember(tx, `Test Voter ${i}`));
@@ -173,13 +178,27 @@ async function declared(
     ? ok(await createRound(tx, OFFICER, { title: "January 2027 (test 121)" })).roundId
     : null;
   const { rows } = await tx.execute<{ id: string }>(
-    sql`SELECT id FROM hbc WHERE name = 'Jerusalem'`,
+    department
+      ? sql`SELECT id FROM department WHERE name = 'KAYO'`
+      : sql`SELECT id FROM hbc WHERE name = 'Jerusalem'`,
   );
+  const unitId = rows[0]!.id;
+  if (department) {
+    await asOwner(tx, async () => {
+      for (const memberId of members) {
+        await tx.execute(sql`
+          INSERT INTO department_membership (member_id, department_id, state, valid_from)
+          VALUES (${memberId}, ${unitId}, 'DECLARED', now() - interval '1 day')`);
+      }
+    });
+  }
   const { electionId } = ok(
     await createElection(tx, OFFICER, {
       roundId,
-      title: "Jerusalem HBC",
-      scope: { type: "HBC", hbcId: rows[0]!.id },
+      title: department ? "KAYO" : "Jerusalem HBC",
+      scope: department
+        ? { type: "DEPARTMENT", departmentId: unitId }
+        : { type: "HBC", hbcId: unitId },
     }),
   );
   ok(
@@ -216,6 +235,24 @@ async function declared(
     await stand(chair.id, members[2]!),
   ];
   const unopposed = await stand(secretary.id, members[3]!);
+  if (department) {
+    const listed = ok(await getElectionList(tx, OFFICER, electionId)).list.rows!.map(
+      (r) => r.memberId,
+    );
+    ok(
+      await recordListCheck(tx, OFFICER, {
+        electionId,
+        signerName: "Test Leader",
+        signerRole: "DEPARTMENT_LEADER",
+        signedOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(
+          new Date(),
+        ),
+        belongMemberIds: members,
+        listedMemberIds: listed,
+        confirm: true,
+      }),
+    );
+  }
   ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
   if (!checkInOnly) {
     const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
@@ -532,6 +569,30 @@ describe("an official election's records (D51, D52, D72)", () => {
       // A missed run catches up: the two-week removal follows in the same night.
       await declaredAgo(tx, e.electionId, "20 days");
       expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, nominations: 1 });
+    });
+  });
+
+  it("unlinks a department roster from who signed it, keeping the confirmations (D51, D62, #171)", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const e = await declared(tx, true, false, false, true);
+      const linked = async () => {
+        const { rows } = await tx.execute<{ state: string; linked: boolean }>(
+          sql`SELECT state, confirmed_in_election_id IS NOT NULL AS linked
+                FROM department_membership
+               WHERE member_id = ANY(${`{${e.members.join(",")}}`}::uuid[])`,
+        );
+        return rows;
+      };
+      expect(await linked()).toEqual(e.members.map(() => ({ state: "CONFIRMED", linked: true })));
+      await declaredAgo(tx, e.electionId, "8 days");
+      expect(await removeDueElectionRecords(tx)).toEqual({ ...NOTHING, records: 1 });
+      expect(await linked()).toEqual(e.members.map(() => ({ state: "CONFIRMED", linked: false })));
+      expect(await count(tx, "election_list_check", e.electionId)).toBe(0);
+      const removal = (await audits(tx, e.electionId)).find(
+        (a) => a.action === "election.remove_records",
+      );
+      expect(removal!.after).toMatchObject({ rosterConfirmations: 9, listRemovals: 0 });
     });
   });
 

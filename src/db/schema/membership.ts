@@ -147,6 +147,11 @@ export const departmentMembership = pgTable(
     validTo: tz("valid_to"),
     confirmedByUserId: text("confirmed_by_user_id"),
     confirmedAt: tz("confirmed_at"),
+    // #171, D62: the department election whose signed list confirmed it, that is its list check,
+    // which holds who signed and on what date. Cleared when D51 removes that list check. The
+    // foreign key to election_list_check is in custom migration 0036: the schema files can't
+    // import each other both ways (database-design.md §4, §7.11).
+    confirmedInElectionId: uuid("confirmed_in_election_id"),
   },
   (t) => [
     check("department_membership_state_check", sql`${t.state} IN ('DECLARED','CONFIRMED')`),
@@ -158,6 +163,13 @@ export const departmentMembership = pgTable(
       "department_membership_confirmed_check",
       sql`(${t.state} = 'CONFIRMED') = (${t.confirmedAt} IS NOT NULL AND ${t.confirmedByUserId} IS NOT NULL)`,
     ),
+    check(
+      "department_membership_confirmed_in_check",
+      sql`${t.confirmedInElectionId} IS NULL OR ${t.state} = 'CONFIRMED'`,
+    ),
+    index("department_membership_confirmed_in_idx")
+      .on(t.confirmedInElectionId)
+      .where(sql`${t.confirmedInElectionId} IS NOT NULL`),
   ],
 );
 
