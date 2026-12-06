@@ -1,6 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "../../src/db";
+import { GLOBAL } from "../../src/modules/access";
+import { advanceElection, createElection, type ElectionActor } from "../../src/modules/elections";
 import {
   createMember,
   editMemberDetails,
@@ -10,6 +12,7 @@ import {
 } from "../../src/modules/membership";
 import { RATE_LIMIT_SECRET } from "./env";
 import { connectTestDrizzle, PG, rolledBack } from "./db";
+import { recordTestListCheck } from "./list-check";
 import { asApp, asOwner } from "./staff";
 
 // The electorate's inputs (#219, database-design.md §4) against real Postgres, as app_runtime:
@@ -21,6 +24,10 @@ import { asApp, asOwner } from "./staff";
 
 const db = connectTestDrizzle();
 const ADMIN = { type: "STAFF", userId: "test-admin-219" } as const;
+const COMMITTEE: ElectionActor = {
+  userId: "test-committee-219",
+  grants: [{ role: "ELECTION_COMMITTEE_MEMBER", scope: GLOBAL }],
+};
 
 /** The SQLSTATE of a statement run in a savepoint, or null if it succeeded. */
 async function sqlState(tx: Transaction, statement: SQL): Promise<string | null> {
@@ -232,11 +239,27 @@ describe("department periods (D54, D62)", () => {
         expect(await sqlState(tx, statement)).toBe(PG.insufficientPrivilege);
       }
 
-      // The roster confirmation (#171): the declared period, in place, now.
+      // The roster confirmation (#171): the declared period, in place, now, on the signed list
+      // of KAYO's election recorded in the same transaction.
+      const created = await createElection(tx, COMMITTEE, {
+        roundId: null,
+        title: "KAYO (test 219)",
+        scope: { type: "DEPARTMENT", departmentId: await idOf(tx, "department", "KAYO") },
+      });
+      if (!created.ok) throw new Error(created.reason);
+      const opened = await advanceElection(tx, COMMITTEE, {
+        electionId: created.electionId,
+        version: 0,
+        to: "NOMINATIONS_OPEN",
+      });
+      expect(opened).toMatchObject({ ok: true });
+      await recordTestListCheck(tx, created.electionId);
       expect(
         await sqlState(
           tx,
-          sql`UPDATE department_membership SET ${confirm(sql`now()`)} WHERE ${period(open)}`,
+          sql`UPDATE department_membership
+                 SET ${confirm(sql`now()`)}, confirmed_in_election_id = ${created.electionId}
+               WHERE ${period(open)}`,
         ),
       ).toBeNull();
       // Once: not undone, not rewritten.

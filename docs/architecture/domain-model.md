@@ -46,7 +46,7 @@ A module changes only its own tables. Cross-module work goes through the other m
 | Member | fwo_number, full_name, phone, status, status_reason, language, source_registration or import | The official record. Approved from a registration, or imported from the parish list (D47), never both |
 | MemberImport | imported_by, consent_confirmed_on, privacy_notice_version, rows_imported, rows_skipped | One import of the parish list (FR-13). Immutable; never holds the file or a row |
 | MemberHbcAssignment | member, hbc, valid_from, valid_to | Exactly one open period per member |
-| DepartmentMembership | member, department, state (DECLARED/CONFIRMED), valid_from, valid_to, confirmed_by/at | Zero or more open periods per member. `confirmed_by` is the election committee member who entered the confirmation. Who signed the paper list, and on what date, is recorded with it and removed with the electorate (D62, D51); those columns come with the roster confirmation screen, in `database-design.md` first |
+| DepartmentMembership | member, department, state (DECLARED/CONFIRMED), valid_from, valid_to, confirmed_by/at | Zero or more open periods per member. `confirmed_by` is the election committee member who entered the confirmation. It names the department election whose signed list confirmed it (`confirmed_in_election_id`): that list check holds who signed and on what date, and goes with the electorate (D62, D51), after which the period stays CONFIRMED (#171, `database-design.md` §7.11) |
 
 ### Invariants
 

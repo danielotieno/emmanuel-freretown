@@ -6,16 +6,25 @@ import { recordListCheckAction, type ListCheckState } from "../../safeguard-acti
 import { Submit } from "../../submit";
 
 /**
- * The list as a printable sheet (#139, D58, D62): numbered names, a box per row for the signer to
- * mark anyone who doesn't belong, and the signature lines. On screen, the same boxes are the
- * committee member's entry of the signed sheet, with who signed, as what and when. The row
- * numbers are the printed ones, so two members with the same name are told apart. Until the
- * check is recorded; after, the sheet only.
+ * The list as a printable sheet (#139, D58, D62): numbered names, a box per row for the signer,
+ * and the signature lines. An HBC's: the box marks anyone who doesn't belong. A department's
+ * (`roster`, #171): the box marks who belongs, and the ticked members are confirmed. On screen,
+ * the same boxes are the committee member's entry of the signed sheet, with who signed, as what
+ * and when. The row numbers are the printed ones, so two members with the same name are told
+ * apart. The list code is printed on the sheet, and typed back from the signed sheet, so a list
+ * that changed after it was printed is refused rather than entered against row numbers that
+ * moved; a department's form also sends every row it showed, so a list that changed since the
+ * page was opened is refused rather than read as unticked. Until the check is recorded; after,
+ * the sheet only.
  */
 export function ListCheckForm(props: {
   electionId: string;
+  /** A department election: the leader marks who belongs (#171, D62). */
+  roster: boolean;
   recorded: boolean;
   rows: { number: number; memberId: string; name: string | null }[];
+  /** The list code (`XXXX-XXXX`), printed on the sheet and typed back from the signed one. */
+  code: string;
   roles: { value: string; name: string }[];
   /** The unit and election, at the top of the sheet. */
   heading: string;
@@ -23,8 +32,10 @@ export function ListCheckForm(props: {
   openedOn?: string;
 }) {
   const [state, record] = useActionState<ListCheckState, FormData>(recordListCheckAction, {});
-  const removed = new Set(state.typed?.removed ?? []);
+  const field = props.roster ? "belongs" : "removed";
+  const ticked = new Set(state.typed?.[field] ?? []);
   const entering = !props.recorded;
+  const boxHeading = props.roster ? "Belongs" : "Doesn't belong";
 
   return (
     <form action={record} noValidate className="mt-8 space-y-8" key={state.at}>
@@ -44,9 +55,12 @@ export function ListCheckForm(props: {
           </button>
         </div>
         <p className="mt-2 text-ink-muted">
-          Names only. Printed {props.printedOn}. {props.rows.length}{" "}
-          {props.rows.length === 1 ? "name" : "names"}. Mark anyone who doesn&apos;t belong in this
-          list of voters, then sign and date the sheet.
+          List code <span className="font-medium text-ink tabular-nums">{props.code}</span>. Names
+          only. Printed {props.printedOn}. {props.rows.length}{" "}
+          {props.rows.length === 1 ? "name" : "names"}.{" "}
+          {props.roster
+            ? "Everyone who declared this department before nominations opened. Mark each person who belongs to the department, then sign and date the sheet. Only those marked can vote in this election."
+            : "Mark anyone who doesn't belong in this list of voters, then sign and date the sheet."}
         </p>
         <table className="in-card mt-4 w-full overflow-hidden rounded-2xl border border-line bg-paper text-left">
           <thead className="text-small text-ink-muted">
@@ -58,7 +72,7 @@ export function ListCheckForm(props: {
                 Name
               </th>
               <th scope="col" className="w-40 px-4 py-3 font-normal">
-                Doesn&apos;t belong
+                {boxHeading}
               </th>
             </tr>
           </thead>
@@ -67,17 +81,20 @@ export function ListCheckForm(props: {
               <tr key={row.memberId}>
                 <td className="px-4 py-2 tabular-nums">{row.number}</td>
                 <td className="px-4 py-2">
-                  <label htmlFor={`removed-${row.number}`}>{row.name ?? "A removed name"}</label>
+                  <label htmlFor={`${field}-${row.number}`}>{row.name ?? "A removed name"}</label>
                 </td>
                 <td className="px-4 py-2">
+                  {props.roster && entering && (
+                    <input type="hidden" name="listed" value={row.memberId} />
+                  )}
                   <input
-                    id={`removed-${row.number}`}
+                    id={`${field}-${row.number}`}
                     type="checkbox"
-                    name="removed"
+                    name={field}
                     value={row.memberId}
                     disabled={!entering}
-                    defaultChecked={removed.has(row.memberId)}
-                    aria-label={`${row.name ?? "A removed name"}: doesn't belong`}
+                    defaultChecked={ticked.has(row.memberId)}
+                    aria-label={`${row.name ?? "A removed name"}: ${boxHeading.toLowerCase()}`}
                     className="size-5 accent-brand"
                   />
                 </td>
@@ -102,9 +119,11 @@ export function ListCheckForm(props: {
             Record the signed list
           </h2>
           <p className="text-ink-muted">
-            Tick in the list above everyone the signer marked as not belonging: they leave the list
-            of voters. The record is final and can&apos;t be changed after. The signed sheet stays
-            with the committee and is destroyed when the electorate is removed (D62).
+            {props.roster
+              ? "Tick in the list above everyone the signer marked as belonging: they are confirmed as members of the department and can vote. Anyone left unticked can't vote in this election."
+              : "Tick in the list above everyone the signer marked as not belonging: they leave the list of voters."}{" "}
+            The record is final and can&apos;t be changed after. The signed sheet stays with the
+            committee and is destroyed when the electorate is removed (D62).
           </p>
           {state.error && (
             <p role="alert" className="flex gap-2 text-error">
@@ -112,7 +131,35 @@ export function ListCheckForm(props: {
               <span>{state.error}</span>
             </p>
           )}
-          {state.errors?.removed && <p className="text-error">{state.errors.removed}</p>}
+          {state.errors?.[field] && <p className="text-error">{state.errors[field]}</p>}
+          <div className="space-y-2">
+            <label htmlFor="listCode" className="block text-ink">
+              List code on the signed sheet
+            </label>
+            <p id="listCode-hint" className="text-small text-ink-muted">
+              Type it from the paper, printed at the top of the sheet, not from this page: if the
+              list changed after it was printed, the codes differ and the sheet must be printed
+              again.
+            </p>
+            <input
+              id="listCode"
+              name="listCode"
+              defaultValue={state.typed?.listCode ?? ""}
+              maxLength={20}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={state.errors?.listCode ? true : undefined}
+              aria-describedby={
+                state.errors?.listCode ? "listCode-hint listCode-error" : "listCode-hint"
+              }
+              className="field max-w-[12rem] tabular-nums uppercase"
+            />
+            {state.errors?.listCode && (
+              <p id="listCode-error" className="text-error">
+                {state.errors.listCode}
+              </p>
+            )}
+          </div>
           <fieldset className="space-y-2" aria-describedby="signerRole-error">
             <legend className="text-ink">Who signed</legend>
             {props.roles.map((role) => (

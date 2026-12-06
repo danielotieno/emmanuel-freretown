@@ -763,9 +763,13 @@ describe("the electorate (#33, D22, D54, D71, invariants 5 and 6)", () => {
       ok(await advance(tx, electionId, "NOMINATIONS_OPEN"));
       // The leader's signed list comes back while nominations are open: the confirmation
       // updates the declared period in place, so it still stands from before they opened (§7.6).
+      // It names the list check recorded with it (#171; recordListCheck is tested in
+      // election-safeguards.test.ts).
+      await recordTestListCheck(tx, electionId);
       await tx.execute(sql`
         UPDATE department_membership
-           SET state = 'CONFIRMED', confirmed_by_user_id = 'test-committee-32', confirmed_at = now()
+           SET state = 'CONFIRMED', confirmed_by_user_id = 'test-committee-32', confirmed_at = now(),
+               confirmed_in_election_id = ${electionId}
          WHERE member_id = ${confirmedDuringNominations} AND valid_to IS NULL`);
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
 

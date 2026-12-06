@@ -43,6 +43,7 @@ const ACTION_NAMES: Record<string, string> = {
   "member.change_status": "Status changed",
   "member.redact": "Personal details removed",
   "member.drop_fwo_leading_zeros": "FWO numbers rewritten without leading zeros (D61)",
+  "member.confirm_department": "Department membership confirmed on a signed list (D62)",
   "member_import.create": "Parish list imported",
   "hbc.create": "HBC added",
   "hbc.rename": "HBC renamed",
@@ -74,6 +75,8 @@ const KEY_NAMES: Record<string, string> = {
   language: "SMS language",
   hbcId: "HBC",
   departmentIds: "Departments",
+  departmentId: "Department",
+  electionId: "Election",
   fwoConflict: "FWO conflict",
   revisionNo: "Revision",
   memberId: "Member",
@@ -154,7 +157,15 @@ export function AuditPager({
 }
 
 /** Values that are codes, not text someone typed. */
-const CODE_KEYS = new Set(["status", "channel", "evidence", "verification", "cause", "method"]);
+const CODE_KEYS = new Set([
+  "status",
+  "state",
+  "channel",
+  "evidence",
+  "verification",
+  "cause",
+  "method",
+]);
 
 /**
  * Audit entries, newest first (FR-11). On a record's own trail they show their values; in the
@@ -288,6 +299,11 @@ function valueOf(key: string, value: AuditValue, names: AuditNames): ReactNode {
   switch (key) {
     case "hbcId":
       return names.hbcs.get(value) ?? "An HBC";
+    case "departmentId":
+      return names.departments.get(value) ?? "A department";
+    case "electionId":
+      // The department's election whose signed list confirmed it (#171): the committee's page.
+      return "The department's election";
     case "language":
       return LANGUAGE_NAMES[value as keyof typeof LANGUAGE_NAMES] ?? value;
     case "memberId":

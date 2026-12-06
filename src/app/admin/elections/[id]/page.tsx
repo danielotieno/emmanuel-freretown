@@ -334,7 +334,11 @@ export default async function ElectionPage({
                   prefetch={false}
                   className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-5 py-3 hover:bg-mist"
                 >
-                  <span>List check (D58)</span>
+                  <span>
+                    {e.scopeType === "DEPARTMENT"
+                      ? "Roster and list check (D58, D62)"
+                      : "List check (D58)"}
+                  </span>
                   <span className="text-small text-ink-muted">
                     {e.listCheckRecorded
                       ? "Recorded"
