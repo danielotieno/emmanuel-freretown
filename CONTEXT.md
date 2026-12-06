@@ -55,7 +55,7 @@ Use these terms exactly, in conversation, code, tests and docs.
 |---|---|
 | **Election** | One contest for one HBC, department or the parish. HBC elections are for that HBC's members, department elections for that department's confirmed roster, the parish (PCC) election for every approved member whose record is `ACTIVE` or `INACTIVE` (D54, D71) |
 | **Election round** | The HBC, department and PCC elections of one cycle, e.g. the January 2027 elections. Candidacy is limited per round (D56). A pilot belongs to no round |
-| **Position** | A seat being filled, e.g. Chairperson. HBC elections fill Chairperson, Vice Chairperson, Secretary, Assistant Secretary, Treasurer; department elections Chairperson, Vice Chairperson, Secretary, Treasurer; the PCC election Parish Secretary, Parish Treasurer, People's Warden (D55) |
+| **Position** | A seat being filled, e.g. Chairperson. HBC and department elections fill Chairperson, Secretary, Treasurer (D81); the PCC election Parish Secretary, Parish Treasurer, People's Warden (D55) |
 | **Candidate** | A member nominated for one position. One candidacy at a time per election round; free to stand again after losing or withdrawing, not after being elected (D56) |
 | **Nomination** | Made beforehand or from the floor; closes before voting opens |
 | **Electorate** | The frozen list of members eligible to vote in an election, taken when nominations close. HBC and department membership count as at the moment nominations open (D54). A member removed by the list check is left out |

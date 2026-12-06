@@ -43,7 +43,7 @@ describe("seedDemoElections", () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const seeded = await asOwner(tx, () => seedDemoElections(client, WINDOW));
-      expect(seeded).toEqual({ elections: 2, members: 24, candidates: 20 });
+      expect(seeded).toEqual({ elections: 2, members: 24, candidates: 12 });
 
       const { elections } = (await listElections(tx, COMMITTEE)) as Extract<
         Awaited<ReturnType<typeof listElections>>,
@@ -65,11 +65,10 @@ describe("seedDemoElections", () => {
           title: p.title,
           acceptedCandidates: p.candidates.filter((c) => c.status === "ACCEPTED").length,
         }));
-        // E3: the unopposed Assistant Secretary is not on the ballot.
+        // D81: the three executive positions. E3: the unopposed Secretary is not on the ballot.
+        expect(positions.map((p) => p.title)).toEqual(["Chairperson", "Secretary", "Treasurer"]);
         expect(contestedPositions(positions).map((p) => p.title)).toEqual([
           "Chairperson",
-          "Vice Chairperson",
-          "Secretary",
           "Treasurer",
         ]);
         expect(

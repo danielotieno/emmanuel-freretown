@@ -178,7 +178,7 @@ async function auditActions(tx: Transaction, entityId: string) {
 }
 
 describe("createElection (D55, D56)", () => {
-  it("creates a pilot as DRAFT with no round and the HBC's five positions, audited", async () => {
+  it("creates a pilot as DRAFT with no round and the HBC's three positions, audited", async () => {
     await rolledBack(db, async (tx) => {
       await asApp(tx);
       const electionId = await aPilot(tx);
@@ -191,9 +191,7 @@ describe("createElection (D55, D56)", () => {
       });
       expect((await positionsOf(tx, electionId)).map((p) => p.title)).toEqual([
         "Chairperson",
-        "Vice Chairperson",
         "Secretary",
-        "Assistant Secretary",
         "Treasurer",
       ]);
       expect((await auditActions(tx, electionId)).map((a) => a.action)).toEqual([
@@ -223,7 +221,11 @@ describe("createElection (D55, D56)", () => {
           scope: { type: "PARISH" },
         }),
       );
-      expect(await positionsOf(tx, dept.electionId)).toHaveLength(4);
+      expect((await positionsOf(tx, dept.electionId)).map((p) => p.title)).toEqual([
+        "Chairperson",
+        "Secretary",
+        "Treasurer",
+      ]);
       expect((await positionsOf(tx, parish.electionId)).map((p) => p.title)).toEqual([
         "Parish Secretary",
         "Parish Treasurer",

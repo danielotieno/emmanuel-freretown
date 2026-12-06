@@ -25,21 +25,11 @@ import {
   type RemovalState,
 } from "./rules";
 
-describe("POSITION_TEMPLATES (D55, D16)", () => {
-  it("lists five HBC positions, four department positions and three PCC seats, in order", () => {
-    expect(POSITION_TEMPLATES.HBC).toEqual([
-      "Chairperson",
-      "Vice Chairperson",
-      "Secretary",
-      "Assistant Secretary",
-      "Treasurer",
-    ]);
-    expect(POSITION_TEMPLATES.DEPARTMENT).toEqual([
-      "Chairperson",
-      "Vice Chairperson",
-      "Secretary",
-      "Treasurer",
-    ]);
+describe("POSITION_TEMPLATES (D55, D16, D81)", () => {
+  it("lists the three executive positions for an HBC and a department, and three PCC seats, in order", () => {
+    // D81: no Vice Chairperson and no Assistant Secretary.
+    expect(POSITION_TEMPLATES.HBC).toEqual(["Chairperson", "Secretary", "Treasurer"]);
+    expect(POSITION_TEMPLATES.DEPARTMENT).toEqual(["Chairperson", "Secretary", "Treasurer"]);
     // Appointed and ex officio PCC seats are not run by the system (E5).
     expect(POSITION_TEMPLATES.PARISH).toEqual([
       "Parish Secretary",
@@ -75,12 +65,8 @@ describe("contestedPositions (E3)", () => {
       { title: "Chairperson", acceptedCandidates: 2 },
       { title: "Secretary", acceptedCandidates: 1 }, // unopposed
       { title: "Treasurer", acceptedCandidates: 0 }, // vacant
-      { title: "Vice Chairperson", acceptedCandidates: 3 },
     ];
-    expect(contestedPositions(positions).map((p) => p.title)).toEqual([
-      "Chairperson",
-      "Vice Chairperson",
-    ]);
+    expect(contestedPositions(positions).map((p) => p.title)).toEqual(["Chairperson"]);
   });
 });
 

@@ -15,12 +15,12 @@ export type ElectionScope =
   | { type: "PARISH" };
 
 /**
- * Positions per election (D55, D16): one seat and one vote each, in this order. Appointed and
+ * Positions per election (D55, D16, D81): one seat and one vote each, in this order. Appointed and
  * ex officio PCC seats are not run by the system (E5).
  */
 export const POSITION_TEMPLATES: Record<ScopeType, readonly string[]> = {
-  HBC: ["Chairperson", "Vice Chairperson", "Secretary", "Assistant Secretary", "Treasurer"],
-  DEPARTMENT: ["Chairperson", "Vice Chairperson", "Secretary", "Treasurer"],
+  HBC: ["Chairperson", "Secretary", "Treasurer"],
+  DEPARTMENT: ["Chairperson", "Secretary", "Treasurer"],
   PARISH: ["Parish Secretary", "Parish Treasurer", "People's Warden"],
 };
 
