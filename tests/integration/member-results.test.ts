@@ -556,6 +556,24 @@ describe("official results on /vote (D57, D80)", () => {
         kind: "elected_at_rerun",
         name: "Test Candidate B",
       });
+
+      // Once D45 removes the winner's name from their record, the record of office-holders
+      // still names them, in the re-run's entry too (D52, D77).
+      await asOwner(tx, () =>
+        tx.execute(sql`
+          UPDATE member SET status = 'TRANSFERRED_OUT', status_reason = 'Test', full_name = NULL,
+                 phone_e164 = NULL, personal_data_redacted_at = now()
+           WHERE id = ${b.id}`),
+      );
+      const redacted = await resultsOf(tx, voter);
+      expect(redacted[0]!.positions[0]!.outcome).toEqual({
+        kind: "elected",
+        name: "Test Candidate B",
+      });
+      expect(redacted[1]!.positions[0]!.outcome).toEqual({
+        kind: "elected_at_rerun",
+        name: "Test Candidate B",
+      });
     });
   });
 });

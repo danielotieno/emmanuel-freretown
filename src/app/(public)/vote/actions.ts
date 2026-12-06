@@ -272,12 +272,15 @@ async function list(
     positions: e.positions,
   }));
   const voted = votedId ? elections.find((e) => e.id === votedId)?.title : undefined;
-  // The results beside the ballots (D57). A sitting that ends between the two reads leaves them
-  // out: the ballots are what the member came for.
-  const results = await resultsFor(sitting, locale);
+  // The results beside the ballots (D57). If they can't be read, or the sitting ends between the
+  // two reads, they are left out: the ballots, and a vote just recorded, are what matter here.
+  const results = await resultsFor(sitting, locale).catch((error: unknown) => {
+    log.error("vote.results_failed", error);
+    return null;
+  });
   return at("elections", {
     token: sitting.token,
-    voterName: found.voterName ?? results?.voterName ?? null,
+    voterName: found.voterName,
     elections,
     results: results?.results ?? [],
     ...(voted ? { voted } : {}),

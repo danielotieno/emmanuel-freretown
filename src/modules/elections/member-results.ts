@@ -163,27 +163,28 @@ async function positionsOf(
   const tallies = await readTallies(tx, electionId);
   // Official elections only: paper and online added together, as declared (§7.9).
   const computed = resultsOf(tallies, onlineVoting);
-  const statuses = new Map(
-    (
-      await safeQuery(() =>
-        tx
-          .select({ id: candidate.id, status: candidate.status })
-          .from(candidate)
-          .where(eq(candidate.electionId, electionId)),
-      )
-    ).map((c) => [c.id, c.status]),
+  const candidates = await safeQuery(() =>
+    tx
+      .select({ id: candidate.id, status: candidate.status, memberId: candidate.memberId })
+      .from(candidate)
+      .where(eq(candidate.electionId, electionId)),
   );
-  // A name D45 removed from the member record is kept by the record of office-holders (D52, D77).
+  const statuses = new Map(candidates.map((c) => [c.id, c.status]));
+  // A name D45 removed from the member record is kept by the record of office-holders (D52,
+  // D77). A member holds one office per round, recorded on the original election even when a
+  // re-run elected them, so the round and the member find it from a re-run too.
   const kept = new Map(
     (
       await safeQuery(() =>
         tx
-          .select({ positionId: officeHolder.positionId, name: officeHolder.memberName })
+          .select({ memberId: officeHolder.memberId, name: officeHolder.memberName })
           .from(officeHolder)
-          .where(eq(officeHolder.electionId, electionId)),
+          .innerJoin(election, eq(election.roundId, officeHolder.roundId))
+          .where(eq(election.id, electionId)),
       )
-    ).map((o) => [o.positionId, o.name]),
+    ).map((o) => [o.memberId, o.name]),
   );
+  const memberOf = new Map(candidates.map((c) => [c.id, c.memberId]));
   // The positions a re-run decided, or is deciding (D77).
   const reruns = new Set(
     (
@@ -201,7 +202,9 @@ async function positionsOf(
     const contested = isContested(p);
     const nameOf = (c: { candidateId: string; name: string | null }) =>
       c.name ??
-      (statuses.get(c.candidateId) === "ELECTED" ? (kept.get(p.positionId) ?? null) : null);
+      (statuses.get(c.candidateId) === "ELECTED"
+        ? (kept.get(memberOf.get(c.candidateId) ?? "") ?? null)
+        : null);
     const elected = p.candidates.find((c) => statuses.get(c.candidateId) === "ELECTED");
     const tied = p.candidates.filter((c) => statuses.get(c.candidateId) === "TIED");
     const byRerun = reruns.has(p.positionId);
