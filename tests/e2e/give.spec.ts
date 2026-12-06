@@ -49,18 +49,19 @@ test("the header leads to Give, marked as current on /give", async ({ page }) =>
   await expect(give).toHaveAttribute("aria-current", "page");
 });
 
-test("the header leaves Give off the registration, status check and vote screens, and outlines Register", async ({
+test("the header leaves Give off the registration, status check and vote screens, and outlines its blue pill", async ({
   page,
 }) => {
   for (const path of ["/registration", "/registration/status", "/vote"]) {
     await page.goto(path);
     const banner = page.getByRole("banner");
     await expect(banner.getByRole("link", { name: en.nav_give })).toHaveCount(0);
-    // The page's own button is its one solid blue pill, so Register is outlined.
-    const register = banner
-      .getByRole("link", { name: en.nav_register, exact: true })
+    // The page's own button is its one solid blue pill, so the header's is outlined: Register,
+    // or Vote while vote.spec.ts, running alongside, has a pilot open (#248).
+    const pill = banner
+      .getByRole("link", { name: new RegExp(`^(${en.nav_register}|${en.nav_vote})$`) })
       .filter({ visible: true });
-    await expect(register).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(pill).toHaveCSS("background-color", "rgb(255, 255, 255)");
   }
 });
 

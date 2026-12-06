@@ -1,17 +1,12 @@
-import { headers } from "next/headers";
 import Link from "next/link";
-import { getDb } from "@/app/_lib/db";
-import { cachedJson, defaultEdgeCache } from "@/app/_lib/edge-cache";
 import { getLocale } from "@/app/_lib/i18n";
-import { getLogger } from "@/app/_lib/log";
+import { getActiveHbcs, getOnlineVotingState } from "@/app/_lib/public-data";
 import { ArrowIcon, BellIcon, FacebookIcon, YouTubeIcon } from "@/components/icons";
 import { PendingLink } from "@/components/pending-link";
 import { Photo } from "@/components/photo";
 import { SiteHeader } from "@/components/site-header";
 import type { Locale } from "@/i18n/locale";
 import { CHURCH_OFFICE } from "@/lib/church-office";
-import { onlineVotingState, type OnlineVotingState } from "@/modules/elections";
-import { listActiveHbcs } from "@/modules/organisation";
 import { m } from "@/paraglide/messages";
 import arches from "./images/arches-720.webp";
 import church1440 from "./images/church-1440.webp";
@@ -31,35 +26,7 @@ import { BAND, HEADER, INLINE_LINK, SECTION, SHELL } from "./shell";
 export default async function HomePage() {
   const locale = await getLocale();
   const o = { locale };
-  // The HBC names come from Cloudflare's cache when it has them, so most views don't touch the
-  // database (#88). The page never fails or waits long because the list can't load: after
-  // DB_TIMEOUT_MS it renders the section without names, and nothing is cached.
-  // Online voting's state is cached the same way, for a time that depends on the answer (#226).
-  // On any failure the band is left out: the footer still links to /vote.
-  const [hbcs, voting] = await Promise.all([
-    cachedJson(defaultEdgeCache(), await cacheKey("hbcs-active/v1"), HBC_CACHE_SECONDS, () =>
-      withTimeout(
-        getDb().then((db) => listActiveHbcs(db)),
-        DB_TIMEOUT_MS,
-      ),
-    ).catch(async (error: unknown) => {
-      (await getLogger()).error("home.hbcs_failed", error);
-      return [];
-    }),
-    cachedJson(
-      defaultEdgeCache(),
-      await cacheKey("online-voting/v1"),
-      (state) => VOTING_CACHE_SECONDS[state],
-      () =>
-        withTimeout(
-          getDb().then((db) => onlineVotingState(db)),
-          DB_TIMEOUT_MS,
-        ),
-    ).catch(async (error: unknown): Promise<OnlineVotingState> => {
-      (await getLogger()).error("home.voting_state_failed", error);
-      return "none";
-    }),
-  ]);
+  const [hbcs, voting] = await Promise.all([getActiveHbcs(), getOnlineVotingState()]);
 
   const services = [
     [m.home_time_english1({}, o), m.home_service_english1({}, o)],
@@ -517,38 +484,6 @@ const MAP_URL = "https://www.google.com/maps/search/?api=1&query=ACK+Emmanuel+Ke
 const FACEBOOK_URL = "https://www.facebook.com/profile.php?id=100069793723070";
 const YOUTUBE_URL = "https://www.youtube.com/@ACKCONTROLROOM/streams";
 
-// Long enough for a Neon compute to wake from suspend, short enough that a hung database
-// doesn't hold the homepage.
-const DB_TIMEOUT_MS = 5000;
-
-// HBCs change only when an administrator adds or retires one, so a new name can take up to six
-// hours to appear on the homepage. The registration form reads the register directly.
-const HBC_CACHE_SECONDS = 6 * 60 * 60;
-
-// How long each answer about online voting is kept (#226). Between elections, the usual state,
-// "none" is kept as long as the HBC list, so the homepage doesn't wake Neon (#88): a new
-// election's band can take up to six hours to appear after its nominations open, days before
-// voting. "coming" is kept an hour, so the open band can be an hour late; until then the coming
-// band already leads to /vote, which always reads the database. "open" is kept five minutes, so
-// the band goes soon after voting closes; Neon is awake on voting day anyway.
-const VOTING_CACHE_SECONDS: Record<OnlineVotingState, number> = {
-  none: 6 * 60 * 60,
-  coming: 60 * 60,
-  open: 5 * 60,
-};
-
-/**
- * A cache key on this request's own host, so staging and production (one Cloudflare zone) never
- * share an entry. Bump a name's version if the cached shape changes, or to refresh it everywhere
- * at once (docs/operations/environments.md).
- */
-async function cacheKey(name: string): Promise<string> {
-  // Hostname only, without a port or trailing dot, so odd forms of one host share one entry.
-  const host = (await headers()).get("host") ?? "localhost";
-  const hostname = new URL(`https://${host}`).hostname.replace(/\.$/, "");
-  return `https://${hostname}/_cache/${name}`;
-}
-
 /**
  * The way in to online voting while an election that takes online votes is coming or open
  * (#226): a Mist notice under the welcome, with one action. The link is a plain `<a>`, never
@@ -577,18 +512,6 @@ function VotingBand({ state, locale }: { state: "open" | "coming"; locale: Local
       </div>
     </section>
   );
-}
-
-/** Rejects if the promise hasn't settled in time. The query itself carries on, unawaited. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })),
-      ms,
-    );
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 /**

@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import en from "../../messages/en.json" with { type: "json" };
 import sw from "../../messages/sw.json" with { type: "json" };
 
@@ -77,12 +77,14 @@ test("the footer links to online voting with a plain link (#226)", async ({ page
   );
 });
 
-test("the Register link shows at once that the next page is loading (#96)", async ({ page }) => {
+test("the header's blue pill shows at once that the next page is loading (#96)", async ({
+  page,
+}) => {
   await page.goto("/");
   // Cancel the navigation after the link has handled the click (a window listener runs last), so
   // the busy state can be read on this page. The plain-link test above covers the page load.
   await page.evaluate(() => window.addEventListener("click", (event) => event.preventDefault()));
-  const link = page.getByRole("link", { name: en.nav_register, exact: true });
+  const link = bluePill(page, en);
   await link.click();
   await expect(link).toHaveAttribute("aria-busy", "true");
 });
@@ -171,11 +173,15 @@ test("the navigation reaches the About page, every section and registration", as
     await expect(link).toHaveAttribute("href", `/#${id}`);
     await expect(page.locator(`section#${id}`)).toHaveCount(1);
   }
-  // A plain link (not client-side navigation): Turnstile's CSP is set per page load.
-  await expect(page.getByRole("link", { name: en.nav_register, exact: true })).toHaveAttribute(
-    "href",
-    "/registration",
-  );
+  // Plain links (not client-side navigation): Turnstile's CSP is set per page load. The header's
+  // pill leads to /vote instead while vote.spec.ts has a pilot open (#248), so registration is
+  // checked from the homepage's own section, which always leads there.
+  await expect(bluePill(page, en)).toHaveAttribute("href", /^\/(registration|vote)$/);
+  await expect(
+    page
+      .getByRole("region", { name: en.home_register_title })
+      .getByRole("link", { name: en.reg_title }),
+  ).toHaveAttribute("href", "/registration");
 });
 
 for (const [locale, messages] of [
@@ -201,11 +207,11 @@ for (const [locale, messages] of [
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
-    for (const name of [messages.nav_register, messages.nav_give]) {
-      const pill = page
-        .getByRole("banner")
-        .getByRole("link", { name, exact: true })
-        .filter({ visible: true });
+    const give = page
+      .getByRole("banner")
+      .getByRole("link", { name: messages.nav_give, exact: true })
+      .filter({ visible: true });
+    for (const pill of [bluePill(page, messages), give]) {
       await expect(pill).toBeInViewport({ ratio: 1 });
     }
   });
@@ -315,3 +321,14 @@ test("serves the staff portal on the admin host", async ({ page, browserName, ba
   // Without a session the staff home redirects to sign-in (#17).
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Staff sign-in");
 });
+
+/**
+ * The header's blue pill: Register, or Vote while online voting is open (#248), as it is while
+ * vote.spec.ts, running alongside, has a pilot open. vote.spec.ts tests the Vote pill itself.
+ */
+function bluePill(page: Page, messages: { nav_register: string; nav_vote: string }) {
+  return page
+    .getByRole("banner")
+    .getByRole("link", { name: new RegExp(`^(${messages.nav_register}|${messages.nav_vote})$`) })
+    .filter({ visible: true });
+}

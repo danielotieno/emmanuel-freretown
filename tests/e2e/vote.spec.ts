@@ -415,3 +415,31 @@ test("while voting is open, the homepage leads to /vote with a plain link (#226)
     "frame-src https://challenges.cloudflare.com",
   );
 });
+
+test("while voting is open, the header's blue pill is Vote, outlined and current on /vote (#248)", async ({
+  page,
+}) => {
+  const pill = page
+    .getByRole("banner")
+    .getByRole("link", { name: en.nav_vote, exact: true })
+    .filter({ visible: true });
+  for (const path of ["/", "/about", "/give", "/privacy"]) {
+    await page.goto(path);
+    await expect(pill).toHaveAttribute("href", "/vote");
+    await expect(pill).not.toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(pill).toBeInViewport({ ratio: 1 });
+  }
+  // A plain link: the ballot loads Turnstile, whose CSP is set per page load.
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().resourceType() === "document" && new URL(r.url()).pathname === "/vote",
+    ),
+    pill.click(),
+  ]);
+  expect(response.headers()["content-security-policy"]).toContain(
+    "frame-src https://challenges.cloudflare.com",
+  );
+  // The ballot's own button is the solid one here.
+  await expect(pill).toHaveAttribute("aria-current", "page");
+  await expect(pill).toHaveCSS("background-color", "rgb(255, 255, 255)");
+});
