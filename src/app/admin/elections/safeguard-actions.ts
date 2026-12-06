@@ -31,7 +31,7 @@ export interface ListCheckState {
 
 const FIELD_MESSAGES: Record<ListCheckField, string> = {
   listCode:
-    "The code on the signed sheet must match the list code on this page. If it doesn't, the list changed after it was printed: print it again and have it checked and signed again.",
+    "The code on the signed sheet isn't the list's code now: the list changed after it was printed. Open this page again, print the list and have it checked and signed again.",
   signerName: "Enter the name of the person who signed, 2 to 120 characters.",
   signerRole: "Choose who signed the list.",
   signedOn: "Enter the date on the signed list: from the day nominations opened to today.",

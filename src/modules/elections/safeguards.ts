@@ -198,7 +198,7 @@ async function currentList(db: DbOrTx, e: { id: string; scopeType: string }): Pr
  * gone, a name moved) is refused rather than entered against the wrong row numbers (#171, D62).
  * Ids only: the code says nothing about anyone.
  */
-export async function listCode(memberIds: readonly string[]): Promise<string> {
+async function listCode(memberIds: readonly string[]): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(memberIds.join("\n")),
@@ -288,8 +288,9 @@ export function isCalendarDay(value: string): boolean {
  * (#171): the leader marks who belongs, on the same sheet. `listCode` is the code printed on the
  * signed sheet, and must be the list's now (`listCode`), so ticks are never entered against row
  * numbers that moved since it was printed. `listedMemberIds` are the rows the
- * form showed, and must be the list now, so no one is left out by a row the committee member
- * never saw. Each ticked member whose period is DECLARED is confirmed in place, naming this list
+ * form showed, and must be the list now: the code already catches nearly every change, and this
+ * also catches a list that changed after the page was opened and then changed back, so no one
+ * is left out by a row the committee member never saw. Each ticked member whose period is DECLARED is confirmed in place, naming this list
  * check (`confirmed_in_election_id`); each unticked member already CONFIRMED is removed as an
  * HBC's are; an unticked DECLARED member stays declared, so doesn't vote (BR-05).
  *
@@ -402,16 +403,29 @@ export async function recordListCheck(
     }
     // In place, by the membership module (§4): one that changed since the list was read leaves
     // the count short, and nothing is recorded.
-    const confirmed = await confirmDepartmentPeriods(tx, {
-      actor: staff(actor),
-      departmentId: current.departmentId ?? "",
-      electionId: current.id,
-      periodIds: confirmations.map((r) => r.period!.id),
-      requestId: actor.requestId,
-    });
-    if (confirmed !== confirmations.length) {
-      invalid = ["belongs"];
-      throw new Refused("invalid");
+    if (department && confirmations.length > 0) {
+      let confirmed: number;
+      try {
+        confirmed = await confirmDepartmentPeriods(tx, {
+          actor: staff(actor),
+          departmentId: current.departmentId!,
+          electionId: current.id,
+          periodIds: confirmations.map((r) => r.period!.id),
+          requestId: actor.requestId,
+        });
+      } catch (error) {
+        // The guard: a ticked member's record changed since the list was read (marked deceased,
+        // say). The list changed, so nothing is recorded.
+        if (error instanceof SafeDatabaseError && error.sqlState === "23514") {
+          invalid = ["belongs"];
+          throw new Refused("invalid");
+        }
+        throw error;
+      }
+      if (confirmed !== confirmations.length) {
+        invalid = ["belongs"];
+        throw new Refused("invalid");
+      }
     }
     if (removeIds.length > 0) {
       await safeQuery(() =>
