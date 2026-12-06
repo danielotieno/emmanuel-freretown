@@ -90,13 +90,14 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
 
 - **Neon restore window:** 7 days of point-in-time history on `ack-production` (D26). This is the first line of defence.
 - **Nightly logical backup** (`backup.yml`, 04:00 Nairobi time):
-  - `pg_dump` as `ack_backup` (read-only), encrypted with age, streamed to R2 bucket `ack-backups`.
+  - `pg_dump` as `ack_backup` (read-only), piped into age, and the encrypted file uploaded to R2 bucket `ack-backups` as `production/<time>.dump.age`.
   - `pg_dump` and `pg_restore` (libpq) are run with `PGSSLROOTCERT=system`: with `sslmode=verify-full` they otherwise look for `~/.postgresql/root.crt` and refuse to connect (#164). The same applies to `psql` on your own machine.
   - The bucket is in Cloudflare's **EU jurisdiction**, so the data stays in the EU (NFR-1).
   - Objects are deleted after **35 days**, so data redacted under BR-14 doesn't live on in old backups.
-  - Nothing unencrypted is written to disk (DPIA R8).
+  - Nothing unencrypted is written to disk (DPIA R8): only age's encrypted output touches the runner's disk.
   - **The cast box's rows are never dumped** (`--exclude-table-data=public.ballot_cast`, ADR 0004 §2): an online ballot is in `ballot_cast` only from the vote until the shuffle at close, in the order it was written. The table itself is dumped, empty.
-  - Each dump is uploaded as `<name>.dump.age.partial` and renamed to `<name>.dump.age` only when the whole run succeeded. A `.partial` object left behind is a failed run: the dump failed or was too small, so it isn't a backup. The one exception is a run whose log says only the rename failed: that `.partial` is a whole backup; rename it by removing `.partial` (#51).
+  - The encrypted file is uploaded only once `pg_dump` and age have both succeeded and it is at least 1 KiB, straight to its final name. An upload is all or nothing, so a failed run leaves no object, never a truncated one (#51).
+  - Runs from 29 Nov to 6 Dec 2026 left their backup as `<name>.dump.age.partial`: the upload went under a temporary name and R2 refused the rename (#250). Those objects are whole backups; see [The `.partial` backups of 29 Nov to 6 Dec 2026](#the-partial-backups-of-29-nov-to-6-dec-2026). A `.partial` from before 29 Nov is a failed run's leftover, not a backup. Any `.partial` from a later run comes from an older copy of the workflow and should be looked into.
 
 ### During voting: disable `ack_backup` (ADR 0004 §2)
 
@@ -133,6 +134,12 @@ The observer's drift check (ADR 0004 §6, **Actions → Schema drift check**) co
    Check step 2's query now says `t`. Then run **Actions → Nightly backup → Run workflow** by hand: it is the fresh recovery point ADR 0004 §4's history step starts from. Run the drift check with the observer too: it is the check "after shuffling" (ADR 0004 §6).
 
 The password isn't changed by any of this, so `BACKUP_DATABASE_URL` stays as it is.
+
+### The `.partial` backups of 29 Nov to 6 Dec 2026
+
+Seven runs, from 29 Nov to 6 Dec 2026, each left a whole, encrypted backup named `production/<time>.dump.age.partial`: the dump was uploaded under that temporary name and R2 refused the rename (#250). Leave them as they are. Each is usable as it is, because the restore drill takes any object's name, `.partial` included. Like every object, each is deleted 35 days after its upload, between 3 and 10 Jan 2027.
+
+Don't rename them. R2 can't rename in place, so a rename is a new upload, which starts its 35 days again and breaks the retention schedule's promise that a BR-14 or D45 removal is gone from every backup 35 days later. If a rename is ever truly needed, that is a change to the retention schedule: open an issue first.
 
 ### One-time setup
 

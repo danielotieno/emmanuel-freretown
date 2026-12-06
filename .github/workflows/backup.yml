@@ -1,10 +1,11 @@
 name: Nightly backup
 
 # Issue #8 (NFR-7, ADR 0002). An encrypted logical backup of production, in addition to Neon's
-# 7-day restore window. The dump is streamed: pg_dump | age | upload. No unencrypted copy is
-# ever written to the runner's disk (DPIA risk R8). It is uploaded under a `.partial` name and
-# renamed only once the whole pipeline has succeeded, so a failed dump never leaves a truncated
-# object that looks like a backup (#51). The bucket is in Cloudflare's EU
+# 7-day restore window. pg_dump is piped straight into age, so no unencrypted copy is ever
+# written to the runner's disk (DPIA risk R8). The encrypted file is uploaded only once the dump
+# and encryption have both succeeded, so a failed dump never leaves a truncated object that looks
+# like a backup (#51). It goes straight to its final name: R2 can't rename an object through the
+# AWS CLI, because it has no object tagging (#250). The bucket is in Cloudflare's EU
 # jurisdiction and deletes objects after 35 days, so data redacted under BR-14 does not live
 # on in old dumps. Decrypting needs the age private key, which is held offline, never here.
 # The cast box's rows (ballot_cast) are never dumped, whatever the time or the election's status
@@ -33,7 +34,8 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
-      # R2 does not support the AWS CLI's newer default checksums on streamed uploads.
+      # R2 did not accept the AWS CLI's newer default checksums on streamed uploads (#51); they
+      # stay off now that a file is uploaded, as nothing needs them.
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       R2_ENDPOINT: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.eu.r2.cloudflarestorage.com
@@ -54,26 +56,23 @@ jobs:
           # to check Neon's certificate against the runner's trusted roots (#164).
           PGSSLROOTCERT: system
         run: |
-          set -o pipefail
+          set -euo pipefail
           key="production/$(date -u +%Y-%m-%dT%H%MZ).dump.age"
-          partial="${key}.partial"
-          # If the dump fails or is too small, remove the partial upload (best effort; the
-          # bucket's 35-day rule deletes it anyway).
-          trap 'aws s3 rm "s3://${R2_BUCKET}/${partial}" --endpoint-url "$R2_ENDPOINT" --only-show-errors || true' ERR
+          # Only age's output, already encrypted, touches the disk. The runner is thrown away
+          # after the job; the trap removes the file sooner.
+          encrypted="$(mktemp "${RUNNER_TEMP}/backup.XXXXXX")"
+          trap 'rm -f "$encrypted"' EXIT
+          # If pg_dump or age fails, pipefail stops the step here, before anything is uploaded.
           /usr/lib/postgresql/18/bin/pg_dump --format=custom --no-password \
             --exclude-table-data=public.ballot_cast "$BACKUP_DATABASE_URL" \
-            | age --recipient "$AGE_RECIPIENT" \
-            | aws s3 cp - "s3://${R2_BUCKET}/${partial}" --endpoint-url "$R2_ENDPOINT" --no-progress
-          size="$(aws s3api head-object --bucket "$R2_BUCKET" --key "$partial" \
-            --endpoint-url "$R2_ENDPOINT" --query ContentLength --output text)"
+            | age --recipient "$AGE_RECIPIENT" --output "$encrypted"
+          size="$(stat --format=%s "$encrypted")"
           if (( size < 1024 )); then
             echo "Backup $key is only $size bytes; something is wrong."
-            false
+            exit 1
           fi
-          # The dump is complete from here: if the rename fails, keep the .partial, which is a
-          # whole backup to rename by hand. R2 has no object tagging, which the CLI's default
-          # multipart copy (over 8 MiB) asks for, so copy no properties.
-          trap - ERR
-          aws s3 mv "s3://${R2_BUCKET}/${partial}" "s3://${R2_BUCKET}/${key}" \
-            --endpoint-url "$R2_ENDPOINT" --copy-props none --only-show-errors
+          # A file upload is all or nothing: the object appears under its key only once every
+          # byte has arrived, and a failed multipart upload is aborted. So no rename is needed.
+          aws s3 cp "$encrypted" "s3://${R2_BUCKET}/${key}" \
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors
           echo "### Backup \`${key}\`: ${size} bytes, encrypted" >> "$GITHUB_STEP_SUMMARY"
