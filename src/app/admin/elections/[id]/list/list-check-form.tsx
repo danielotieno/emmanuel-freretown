@@ -11,8 +11,11 @@ import { Submit } from "../../submit";
  * (`roster`, #171): the box marks who belongs, and the ticked members are confirmed. On screen,
  * the same boxes are the committee member's entry of the signed sheet, with who signed, as what
  * and when. The row numbers are the printed ones, so two members with the same name are told
- * apart; a department's form also sends every row it showed, so a list that changed since is
- * refused rather than read as unticked. Until the check is recorded; after, the sheet only.
+ * apart. The list code is printed on the sheet, and typed back from the signed sheet, so a list
+ * that changed after it was printed is refused rather than entered against row numbers that
+ * moved; a department's form also sends every row it showed, so a list that changed since the
+ * page was opened is refused rather than read as unticked. Until the check is recorded; after,
+ * the sheet only.
  */
 export function ListCheckForm(props: {
   electionId: string;
@@ -20,6 +23,8 @@ export function ListCheckForm(props: {
   roster: boolean;
   recorded: boolean;
   rows: { number: number; memberId: string; name: string | null }[];
+  /** The list code (`XXXX-XXXX`), printed on the sheet and typed back from the signed one. */
+  code: string;
   roles: { value: string; name: string }[];
   /** The unit and election, at the top of the sheet. */
   heading: string;
@@ -50,7 +55,8 @@ export function ListCheckForm(props: {
           </button>
         </div>
         <p className="mt-2 text-ink-muted">
-          Names only. Printed {props.printedOn}. {props.rows.length}{" "}
+          List code <span className="font-medium text-ink tabular-nums">{props.code}</span>. Names
+          only. Printed {props.printedOn}. {props.rows.length}{" "}
           {props.rows.length === 1 ? "name" : "names"}.{" "}
           {props.roster
             ? "Everyone who declared this department before nominations opened. Mark each person who belongs to the department, then sign and date the sheet. Only those marked can vote in this election."
@@ -126,6 +132,34 @@ export function ListCheckForm(props: {
             </p>
           )}
           {state.errors?.[field] && <p className="text-error">{state.errors[field]}</p>}
+          <div className="space-y-2">
+            <label htmlFor="listCode" className="block text-ink">
+              List code on the signed sheet
+            </label>
+            <p id="listCode-hint" className="text-small text-ink-muted">
+              Type it from the paper, printed at the top of the sheet, not from this page: if the
+              list changed after it was printed, the codes differ and the sheet must be printed
+              again.
+            </p>
+            <input
+              id="listCode"
+              name="listCode"
+              defaultValue={state.typed?.listCode ?? ""}
+              maxLength={20}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={state.errors?.listCode ? true : undefined}
+              aria-describedby={
+                state.errors?.listCode ? "listCode-hint listCode-error" : "listCode-hint"
+              }
+              className="field max-w-[12rem] tabular-nums uppercase"
+            />
+            {state.errors?.listCode && (
+              <p id="listCode-error" className="text-error">
+                {state.errors.listCode}
+              </p>
+            )}
+          </div>
           <fieldset className="space-y-2" aria-describedby="signerRole-error">
             <legend className="text-ink">Who signed</legend>
             {props.roles.map((role) => (

@@ -42,6 +42,7 @@ export {
 } from "./phone-change";
 export { decodeCsvFile } from "./csv";
 export { exportActiveMembers } from "./export";
+export { confirmDepartmentPeriods } from "./roster";
 export {
   DEPARTMENT_SEPARATOR,
   IMPORT_COLUMNS,

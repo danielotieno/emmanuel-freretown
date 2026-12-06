@@ -115,6 +115,12 @@ test.afterAll(async () => {
   });
 });
 
+/** The list code printed at the top of a list check's sheet (#171). */
+async function printedCode(page: Page) {
+  const text = await page.getByText(/List code [0-9A-F]{4}-[0-9A-F]{4}/).textContent();
+  return text!.match(/[0-9A-F]{4}-[0-9A-F]{4}/)![0];
+}
+
 /** Declares a department for synthetic members, a day ago, as the owner. */
 async function declare(memberIds: string[], department: string) {
   await asOwner((client) =>
@@ -300,6 +306,7 @@ test("the committee runs a pilot up to voting; other roles see only what is thei
   await page.getByRole("button", { name: "Record the list check" }).click();
   await expect(page.getByText("Choose who signed the list.")).toBeVisible();
   await page.getByLabel("The HBC's chairperson", { exact: true }).check();
+  await page.getByLabel("List code on the signed sheet").fill(await printedCode(page));
   await page.getByLabel("Their name").fill("Test Chairperson");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
   await page.getByLabel("Date signed").fill(today);
@@ -551,6 +558,7 @@ test("the committee confirms a department's roster on its leader's signed list (
   // The leader marked one of the two as belonging.
   await page.getByRole("checkbox", { name: `${marked.name}: belongs` }).check();
   await page.getByLabel("The department's leader", { exact: true }).check();
+  await page.getByLabel("List code on the signed sheet").fill(await printedCode(page));
   await page.getByLabel("Their name").fill("Test Leader");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
   await page.getByLabel("Date signed").fill(today);

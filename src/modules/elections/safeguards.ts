@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { safeQuery, SafeDatabaseError, type DbOrTx } from "../../db";
 import {
   departmentMembership,
@@ -8,6 +8,7 @@ import {
   member,
 } from "../../db/schema";
 import * as audit from "../audit";
+import { confirmDepartmentPeriods } from "../membership";
 import {
   lockElection,
   Refused,
@@ -79,6 +80,11 @@ export interface ElectionList {
    * returned, it is audited as a print.
    */
   rows: { number: number; memberId: string; name: string | null }[] | null;
+  /**
+   * The list code (`listCode`), printed on the sheet with the rows and typed back from the signed
+   * sheet when it is recorded: null when there are no rows.
+   */
+  code: string | null;
   /** The list check, once recorded; null before, and after D51's removal. */
   check: ListCheck | null;
 }
@@ -186,6 +192,31 @@ async function currentList(db: DbOrTx, e: { id: string; scopeType: string }): Pr
 }
 
 /**
+ * A short code for the list exactly as numbered: the first four bytes of the SHA-256 of its
+ * member ids in row order, as `XXXX-XXXX`. It is printed on the sheet and typed back from the
+ * signed sheet when the check is recorded, so a list that changed since it was printed (a row
+ * gone, a name moved) is refused rather than entered against the wrong row numbers (#171, D62).
+ * Ids only: the code says nothing about anyone.
+ */
+export async function listCode(memberIds: readonly string[]): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(memberIds.join("\n")),
+  );
+  const hex = [...new Uint8Array(digest).slice(0, 4)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+  return `${hex.slice(0, 4)}-${hex.slice(4)}`;
+}
+
+/** What was typed for a list code, as `listCode` writes it: case, spaces and dashes ignored. */
+function typedCode(input: string): string {
+  const hex = input.toUpperCase().replace(/[\s-]/g, "");
+  return /^[0-9A-F]{8}$/.test(hex) ? `${hex.slice(0, 4)}-${hex.slice(4)}` : "";
+}
+
+/**
  * An HBC's or department's list for the list check (D58, D62): while nominations are open, the
  * names to check (`currentList`), names only, never a phone or FWO number, each with the row
  * number the entry form repeats. Opening it is the print: `election.print_list` is written, with
@@ -221,12 +252,15 @@ export async function getElectionList(
         requestId: actor.requestId,
       });
     }
-    return { list: { election: summary(row), rows, check: await readListCheck(tx, row) } };
+    const code = rows ? await listCode(rows.map((r) => r.memberId)) : null;
+    return {
+      list: { election: summary(row), rows, code, check: await readListCheck(tx, row) },
+    };
   });
 }
 
 export type ListCheckField =
-  "signerName" | "signerRole" | "signedOn" | "removed" | "belongs" | "confirm";
+  "listCode" | "signerName" | "signerRole" | "signedOn" | "removed" | "belongs" | "confirm";
 
 export type ListCheckResult =
   | ElectionResult<{ removed: number; confirmed: number }>
@@ -251,7 +285,9 @@ export function isCalendarDay(value: string): boolean {
  * Records the list check (D58, D62), once, while nominations are open: who signed and as what,
  * and the date they signed. An HBC election: whoever they marked as not belonging, each of whom
  * must be on the list, leaves the electorate (`electorate_members`). A department election
- * (#171): the leader marks who belongs, on the same sheet. `listedMemberIds` are the rows the
+ * (#171): the leader marks who belongs, on the same sheet. `listCode` is the code printed on the
+ * signed sheet, and must be the list's now (`listCode`), so ticks are never entered against row
+ * numbers that moved since it was printed. `listedMemberIds` are the rows the
  * form showed, and must be the list now, so no one is left out by a row the committee member
  * never saw. Each ticked member whose period is DECLARED is confirmed in place, naming this list
  * check (`confirmed_in_election_id`); each unticked member already CONFIRMED is removed as an
@@ -259,8 +295,9 @@ export function isCalendarDay(value: string): boolean {
  *
  * Writes `election.record_list_check` (the role, the date, how many were removed and, for a
  * department, confirmed: never the signer's name, which goes with the electorate, D62), an
- * `election.list_removal` per member removed and a `member.confirm_department` per member
- * confirmed, in the same transaction (rule 4). The record is final.
+ * `election.list_removal` per member removed and, through the membership module, a
+ * `member.confirm_department` per member confirmed, in the same transaction (rule 4). The record
+ * is final.
  */
 export async function recordListCheck(
   db: DbOrTx,
@@ -270,6 +307,8 @@ export async function recordListCheck(
     signerName: string;
     signerRole: string;
     signedOn: string;
+    /** The list code printed on the signed sheet. */
+    listCode: string;
     /** An HBC election: who the signer marked as not belonging. */
     removeMemberIds?: readonly string[];
     /** A department election: who the signer marked as belonging (#171). */
@@ -314,6 +353,7 @@ export async function recordListCheck(
     const onList = new Map(list.map((r) => [r.memberId, r]));
     const allListed = (ids: string[]) => ids.every((id) => UUID.test(id) && onList.has(id));
     const shown = new Set(marked.listed);
+    const codeMatches = typedCode(input.listCode) === (await listCode(list.map((r) => r.memberId)));
     // A department: the rows shown are the list now, and every tick is one of them. An HBC:
     // every removal is on the list, and nothing is ticked as belonging.
     const marksValid = department
@@ -323,6 +363,7 @@ export async function recordListCheck(
         marked.belongs.every((id) => shown.has(id))
       : marked.belongs.length === 0 && marked.listed.length === 0 && allListed(marked.removed);
     invalid = [
+      ...(codeMatches ? [] : (["listCode"] as const)),
       ...(signerName ? [] : (["signerName"] as const)),
       ...(signerRole ? [] : (["signerRole"] as const)),
       ...(signedOn ? [] : (["signedOn"] as const)),
@@ -359,34 +400,18 @@ export async function recordListCheck(
       }
       throw error;
     }
-    if (confirmations.length > 0) {
-      // In place, by the database clock (§4): only a period still open and declared. One that
-      // changed since the list was read leaves the count short, and nothing is recorded.
-      const updated = await safeQuery(() =>
-        tx
-          .update(departmentMembership)
-          .set({
-            state: "CONFIRMED",
-            confirmedByUserId: actor.userId,
-            confirmedAt: sql`now()`,
-            confirmedInElectionId: current.id,
-          })
-          .where(
-            and(
-              inArray(
-                departmentMembership.id,
-                confirmations.map((r) => r.period!.id),
-              ),
-              eq(departmentMembership.state, "DECLARED"),
-              isNull(departmentMembership.validTo),
-            ),
-          )
-          .returning({ id: departmentMembership.id }),
-      );
-      if (updated.length !== confirmations.length) {
-        invalid = ["belongs"];
-        throw new Refused("invalid");
-      }
+    // In place, by the membership module (§4): one that changed since the list was read leaves
+    // the count short, and nothing is recorded.
+    const confirmed = await confirmDepartmentPeriods(tx, {
+      actor: staff(actor),
+      departmentId: current.departmentId ?? "",
+      electionId: current.id,
+      periodIds: confirmations.map((r) => r.period!.id),
+      requestId: actor.requestId,
+    });
+    if (confirmed !== confirmations.length) {
+      invalid = ["belongs"];
+      throw new Refused("invalid");
     }
     if (removeIds.length > 0) {
       await safeQuery(() =>
@@ -415,17 +440,6 @@ export async function recordListCheck(
         entityType: "election",
         entityId: current.id,
         after: { memberId },
-        requestId: actor.requestId,
-      });
-    }
-    for (const row of confirmations) {
-      await audit.write(tx, {
-        actor: staff(actor),
-        action: "member.confirm_department",
-        entityType: "member",
-        entityId: row.memberId,
-        before: { state: "DECLARED" },
-        after: { state: "CONFIRMED", departmentId: current.departmentId!, electionId: current.id },
         requestId: actor.requestId,
       });
     }

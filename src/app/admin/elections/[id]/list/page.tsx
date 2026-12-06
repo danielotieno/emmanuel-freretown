@@ -69,7 +69,7 @@ export default async function ListPage({
       </StaffShell>
     );
   }
-  const { election: e, rows, check } = result.list;
+  const { election: e, rows, code, check } = result.list;
   const roster = e.scopeType === "DEPARTMENT";
   const done = messageFor(roster ? DONE_ROSTER : DONE, (await searchParams).done);
   const unit = scopeName(e, units);
@@ -148,6 +148,7 @@ export default async function ListPage({
           roster={roster}
           recorded={check !== null}
           rows={rows}
+          code={code ?? ""}
           roles={roles.map((r) => ({ value: r, name: SIGNER_ROLE_NAMES[r] }))}
           heading={`${unit}: ${e.title}`}
           printedOn={nairobiDay(new Date())}

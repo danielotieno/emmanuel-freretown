@@ -345,7 +345,7 @@ describe("a phone change during an election (D58)", () => {
       await asApp(tx);
       const m = await aMember(tx, "Test Frozen Voter");
       const electionId = await nominationsOpen(tx);
-      ok(await recordListCheck(tx, COMMITTEE, listCheck(electionId)));
+      ok(await recordListCheck(tx, COMMITTEE, await listCheck(tx, electionId)));
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
       expect(
         await edit(tx, m.id, details({ fullName: "Test Frozen Voter", phone: "0701399996" })),
@@ -384,11 +384,19 @@ describe("a phone change during an election (D58)", () => {
 });
 
 /** A valid list check for an HBC election, signed today by the HBC's chairperson. */
-const listCheck = (
+/** The list code as the sheet prints it now (opening the list is audited as a print). */
+async function codeOf(tx: Transaction, electionId: string) {
+  const result = await getElectionList(tx, COMMITTEE, electionId);
+  return result.ok ? (result.list.code ?? "") : "";
+}
+
+const listCheck = async (
+  tx: Transaction,
   electionId: string,
   over: Partial<Parameters<typeof recordListCheck>[2]> = {},
 ) => ({
   electionId,
+  listCode: await codeOf(tx, electionId),
   signerName: "Test Chairperson",
   signerRole: "HBC_CHAIR",
   signedOn: nairobiDay(new Date()),
@@ -438,7 +446,7 @@ describe("the list check (D58, D62)", () => {
       const elsewhere = await aMember(tx, "Test Elsewhere", { hbc: "Zion Freretown" });
       const electionId = await nominationsOpen(tx);
 
-      expect(await recordListCheck(tx, SUPER, listCheck(electionId))).toEqual({
+      expect(await recordListCheck(tx, SUPER, await listCheck(tx, electionId))).toEqual({
         ok: false,
         reason: "forbidden",
       });
@@ -446,7 +454,7 @@ describe("the list check (D58, D62)", () => {
         await recordListCheck(
           tx,
           COMMITTEE,
-          listCheck(electionId, {
+          await listCheck(tx, electionId, {
             signerName: " ",
             signerRole: "DEPARTMENT_LEADER",
             signedOn: "2026-01-01",
@@ -465,7 +473,7 @@ describe("the list check (D58, D62)", () => {
           await recordListCheck(
             tx,
             COMMITTEE,
-            listCheck(electionId, { removeMemberIds: [goes.id] }),
+            await listCheck(tx, electionId, { removeMemberIds: [goes.id] }),
           ),
         ),
       ).toEqual({ ok: true, removed: 1, confirmed: 0 });
@@ -494,7 +502,7 @@ describe("the list check (D58, D62)", () => {
         { after: { memberId: goes.id } },
       ]);
 
-      expect(await recordListCheck(tx, COMMITTEE, listCheck(electionId))).toEqual({
+      expect(await recordListCheck(tx, COMMITTEE, await listCheck(tx, electionId))).toEqual({
         ok: false,
         reason: "already_recorded",
       });
@@ -531,7 +539,7 @@ describe("the list check (D58, D62)", () => {
       expect(ok(await getElection(tx, COMMITTEE, electionId)).election.listCheckRecorded).toBe(
         false,
       );
-      ok(await recordListCheck(tx, COMMITTEE, listCheck(electionId)));
+      ok(await recordListCheck(tx, COMMITTEE, await listCheck(tx, electionId)));
       ok(await advance(tx, electionId, "NOMINATIONS_CLOSED"));
       // Closed: the list is fixed, and no check is recorded any more.
       const { list } = ok(await getElectionList(tx, COMMITTEE, electionId));
@@ -620,12 +628,14 @@ async function electorate(tx: Transaction, electionId: string) {
   return rows.map((r) => r.member_id);
 }
 
-const roster = (
+const roster = async (
+  tx: Transaction,
   electionId: string,
   listed: string[],
   over: Partial<Parameters<typeof recordListCheck>[2]> = {},
 ) => ({
   electionId,
+  listCode: await codeOf(tx, electionId),
   signerName: "Test Leader",
   signerRole: "DEPARTMENT_LEADER",
   signedOn: nairobiDay(new Date()),
@@ -702,7 +712,7 @@ describe("the department roster (#171, D62)", () => {
       expect(before).toEqual(expect.arrayContaining([c.id, d.id]));
       expect(before).not.toContain(a.id);
 
-      expect(await recordListCheck(tx, SUPER, roster(electionId, listed))).toEqual({
+      expect(await recordListCheck(tx, SUPER, await roster(tx, electionId, listed))).toEqual({
         ok: false,
         reason: "forbidden",
       });
@@ -712,8 +722,13 @@ describe("the department roster (#171, D62)", () => {
         { belongMemberIds: [outsider.id] },
         { removeMemberIds: [c.id] },
         { signerRole: "HBC_CHAIR" },
+        { listCode: "0000-0000" },
       ]) {
-        const refused = await recordListCheck(tx, COMMITTEE, roster(electionId, listed, over));
+        const refused = await recordListCheck(
+          tx,
+          COMMITTEE,
+          await roster(tx, electionId, listed, over),
+        );
         expect(refused).toMatchObject({ ok: false, reason: "invalid" });
       }
 
@@ -721,7 +736,7 @@ describe("the department roster (#171, D62)", () => {
         await recordListCheck(
           tx,
           COMMITTEE,
-          roster(electionId, listed, { belongMemberIds: [a.id, d.id] }),
+          await roster(tx, electionId, listed, { belongMemberIds: [a.id, d.id] }),
         ),
       ).toEqual({ ok: true, removed: 1, confirmed: 1 });
 
@@ -774,10 +789,46 @@ describe("the department roster (#171, D62)", () => {
         userId: COMMITTEE.userId,
         count: 1,
       });
-      expect(await recordListCheck(tx, COMMITTEE, roster(electionId, listed))).toEqual({
+      expect(await recordListCheck(tx, COMMITTEE, await roster(tx, electionId, listed))).toEqual({
         ok: false,
         reason: "already_recorded",
       });
+    });
+  });
+
+  it("refuses a sheet printed before the list changed: its list code no longer matches", async () => {
+    await rolledBack(db, async (tx) => {
+      await asApp(tx);
+      const stays = await aMember(tx, "Test Code Stays");
+      const leaves = await aMember(tx, "Test Code Leaves");
+      await declare(tx, stays.id, "KAYO");
+      const leavesPeriod = await declare(tx, leaves.id, "KAYO");
+      const electionId = await departmentNominationsOpen(tx);
+      const printed = await codeOf(tx, electionId);
+      expect(printed).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}$/);
+      // After printing, a Membership Administrator removes the department: rows renumber.
+      await asOwner(tx, () =>
+        tx.execute(
+          sql`UPDATE department_membership SET valid_to = now() WHERE id = ${leavesPeriod}`,
+        ),
+      );
+      const listed = ok(await getElectionList(tx, COMMITTEE, electionId)).list.rows!.map(
+        (r) => r.memberId,
+      );
+      expect(listed).not.toContain(leaves.id);
+      const sheet = { belongMemberIds: [stays.id], listCode: printed.toLowerCase() };
+      expect(
+        await recordListCheck(tx, COMMITTEE, await roster(tx, electionId, listed, sheet)),
+      ).toEqual({ ok: false, reason: "invalid", fields: ["listCode"] });
+      // Printed again, the new code goes through; case, spaces and dashes don't matter.
+      const reprinted = (await codeOf(tx, electionId)).replace("-", " ").toLowerCase();
+      ok(
+        await recordListCheck(
+          tx,
+          COMMITTEE,
+          await roster(tx, electionId, listed, { ...sheet, listCode: reprinted }),
+        ),
+      );
     });
   });
 
@@ -789,7 +840,7 @@ describe("the department roster (#171, D62)", () => {
       const result = await recordListCheck(
         tx,
         COMMITTEE,
-        listCheck(electionId, { belongMemberIds: [member.id] }),
+        await listCheck(tx, electionId, { belongMemberIds: [member.id] }),
       );
       expect(result).toEqual({ ok: false, reason: "invalid", fields: ["removed"] });
       expect(ok(await getElectionList(tx, COMMITTEE, electionId)).list.check).toBeNull();
@@ -803,12 +854,22 @@ describe("the department roster (#171, D62)", () => {
       const late = await aMember(tx, "Test Late Declared");
       const other = await aMember(tx, "Test Other Unit");
       const signed = await aMember(tx, "Test Signed");
+      const newcomer = await aMember(tx, "Test Approved Late");
+      const deceased = await aMember(tx, "Test Deceased Member");
       const earlyPeriod = await declare(tx, early.id, "KAYO");
       const signedPeriod = await declare(tx, signed.id, "KAYO");
       const otherPeriod = await declare(tx, other.id, "Evangelism");
+      const newcomerPeriod = await declare(tx, newcomer.id, "KAYO");
+      const deceasedPeriod = await declare(tx, deceased.id, "KAYO");
       const electionId = await departmentNominationsOpen(tx);
       await openedAgo(tx, electionId, "1 hour");
       const latePeriod = await declare(tx, late.id, "KAYO", { from: "0 seconds" });
+      // Approved after nominations opened (D22), and deceased (D71): neither can be listed.
+      await asOwner(tx, async () => {
+        await tx.execute(sql`UPDATE member SET created_at = now() WHERE id = ${newcomer.id}`);
+        await tx.execute(sql`UPDATE member SET status = 'DECEASED', status_reason = 'Synthetic reason'
+                              WHERE id = ${deceased.id}`);
+      });
       const confirm = (periodId: string, election: string | null) =>
         sqlState(tx, () =>
           tx.execute(sql`UPDATE department_membership
@@ -828,13 +889,15 @@ describe("the department roster (#171, D62)", () => {
         await recordListCheck(
           tx,
           COMMITTEE,
-          roster(electionId, listed, { belongMemberIds: [signed.id] }),
+          await roster(tx, electionId, listed, { belongMemberIds: [signed.id] }),
         ),
       );
       expect((await periodOf(tx, signedPeriod)).confirmed_in_election_id).toBe(electionId);
       // A period begun after nominations opened, or of another department, isn't confirmed on it.
       expect(await confirm(latePeriod, electionId)).toBe(PG.checkViolation);
       expect(await confirm(otherPeriod, electionId)).toBe(PG.checkViolation);
+      expect(await confirm(newcomerPeriod, electionId)).toBe(PG.checkViolation);
+      expect(await confirm(deceasedPeriod, electionId)).toBe(PG.checkViolation);
       // Nor rewritten: the list a confirmation names never changes, nor is it undone.
       expect(
         await sqlState(tx, () =>
@@ -872,7 +935,7 @@ describe("the department roster (#171, D62)", () => {
           const record = await recordListCheck(
             tx,
             actor,
-            roster(electionId, listed, { belongMemberIds: [member.id] }),
+            await roster(tx, electionId, listed, { belongMemberIds: [member.id] }),
           );
           const allowed = role === "ELECTION_COMMITTEE_MEMBER";
           for (const result of [list, record]) {

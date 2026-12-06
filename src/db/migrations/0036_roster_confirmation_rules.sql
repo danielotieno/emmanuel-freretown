@@ -80,9 +80,13 @@ END $$;
 --> statement-breakpoint
 
 -- ---------------------------------------------------------------- removal (§7.10)
--- remove_election_records as in 0034, clearing confirmed_in_election_id on the department
--- periods confirmed on the list check before it is deleted: the confirmation stays, who signed
--- goes with the electorate (D51, D62). The audit entry counts them (rosterConfirmations).
+-- remove_election_records as in 0034, with two changes (D51, D62: who signed, and on what
+-- date, go with the electorate):
+-- * confirmed_in_election_id is cleared on the department periods confirmed on the list check
+--   before it is deleted: the confirmation stays. The audit entry counts them
+--   (rosterConfirmations).
+-- * The signer's role and the date signed are taken out of the election.record_list_check entry
+--   (#139 left them there), leaving its counts.
 CREATE OR REPLACE FUNCTION public.remove_election_records(p_election_id uuid)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -172,6 +176,11 @@ BEGIN
    WHERE entity_type = 'election' AND entity_id = e.id::text
      AND action IN ('election.check_in', 'election.pilot_paper_check_in', 'election.vote',
                     'election.list_removal');
+  -- Who signed includes as what and on what date (D62): out of the check's own entry too.
+  UPDATE public.audit_entry
+     SET after = after - 'signerRole' - 'signedOn', redacted_at = now()
+   WHERE entity_type = 'election' AND entity_id = e.id::text
+     AND action = 'election.record_list_check';
 
   -- 3. Every per-candidate count (D52, D72): the candidate lines, a pilot's online result in
   --    full, and the votes in the paper totals' audit entries. Online totals' entries hold only

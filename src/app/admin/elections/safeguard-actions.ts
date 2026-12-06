@@ -20,6 +20,7 @@ export interface ListCheckState {
   errors?: Partial<Record<ListCheckField, string>>;
   /** What was entered, shown again after a refusal. */
   typed?: {
+    listCode: string;
     signerName: string;
     signerRole: string;
     signedOn: string;
@@ -29,6 +30,8 @@ export interface ListCheckState {
 }
 
 const FIELD_MESSAGES: Record<ListCheckField, string> = {
+  listCode:
+    "The code on the signed sheet must match the list code on this page. If it doesn't, the list changed after it was printed: print it again and have it checked and signed again.",
   signerName: "Enter the name of the person who signed, 2 to 120 characters.",
   signerRole: "Choose who signed the list.",
   signedOn: "Enter the date on the signed list: from the day nominations opened to today.",
@@ -62,6 +65,7 @@ export async function recordListCheckAction(
   const { actor } = await electionsStaff();
   const electionId = text(form, "electionId", 40);
   const typed = {
+    listCode: text(form, "listCode", 20),
     signerName: text(form, "signerName", 200),
     signerRole: text(form, "signerRole", 40),
     signedOn: text(form, "signedOn", 20),
@@ -73,6 +77,7 @@ export async function recordListCheckAction(
     signerName: typed.signerName,
     signerRole: typed.signerRole,
     signedOn: typed.signedOn,
+    listCode: typed.listCode,
     removeMemberIds: typed.removed,
     belongMemberIds: typed.belongs,
     listedMemberIds: ids(form, "listed"),

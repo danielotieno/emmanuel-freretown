@@ -247,6 +247,7 @@ async function declared(
         signedOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(
           new Date(),
         ),
+        listCode: ok(await getElectionList(tx, OFFICER, electionId)).list.code!,
         belongMemberIds: members,
         listedMemberIds: listed,
         confirm: true,
@@ -593,6 +594,12 @@ describe("an official election's records (D51, D52, D72)", () => {
         (a) => a.action === "election.remove_records",
       );
       expect(removal!.after).toMatchObject({ rosterConfirmations: 9, listRemovals: 0 });
+      // Who signed goes with the electorate: as what and when, too (D62); the counts stay.
+      const check = (await audits(tx, e.electionId)).find(
+        (a) => a.action === "election.record_list_check",
+      );
+      expect(check!.after).toEqual({ removed: 0, confirmed: 9 });
+      expect(check!.redacted_at).not.toBeNull();
     });
   });
 
