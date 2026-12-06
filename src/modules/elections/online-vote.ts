@@ -71,9 +71,9 @@ type Voter = { memberId: string; fullName: string };
 
 /**
  * The member whose FWO number and phone are both those typed, whose record is ACTIVE or
- * INACTIVE (D71); null otherwise. Only after the sitting is checked.
+ * INACTIVE (D71); null otherwise. Only after the sitting is checked. Also read by `findVoterResults`.
  */
-async function findVoter(tx: DbOrTx, sitting: VoterSitting): Promise<Voter | null> {
+export async function findVoter(tx: DbOrTx, sitting: VoterSitting): Promise<Voter | null> {
   const fwoNumber = readFwoNumber(sitting.fwoNumber);
   const phoneE164 = normalizeKenyanPhone(sitting.phone);
   if (!fwoNumber || !phoneE164) return null;
@@ -93,7 +93,7 @@ async function findVoter(tx: DbOrTx, sitting: VoterSitting): Promise<Voter | nul
   return row?.fullName ? { memberId: row.memberId, fullName: row.fullName } : null;
 }
 
-async function sittingValid(tx: DbOrTx, sitting: VoterSitting, otpSecret: string) {
+export async function sittingValid(tx: DbOrTx, sitting: VoterSitting, otpSecret: string) {
   const phoneE164 = normalizeKenyanPhone(sitting.phone);
   if (!phoneE164) return false;
   return checkVoteSitting(tx, { token: sitting.token, phoneE164 }, otpSecret);

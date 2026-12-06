@@ -19,11 +19,13 @@ import {
   useScripted,
 } from "../registration/form-parts";
 import { voteStep } from "./actions";
+import { ResultsList } from "./results-list";
 import {
   ABSTAIN_VALUE,
   CHOICE_PREFIX,
   EMPTY_VOTE_VALUES,
   type ElectionView,
+  type VoteMode,
   type VoteState,
 } from "./state";
 import type { VoteText } from "./text";
@@ -43,9 +45,21 @@ const focusHeading = () => document.getElementById("step-heading")?.focus();
  * screen, kept in this page's memory until the one post that casts it; nothing is saved on the
  * way. A plain form posting to a server action, like the status check; Turnstile loads only on
  * the step that sends the code, so the first load stays light (rule 10).
+ *
+ * After the code, the official results the member may see follow the ballots (D57, D80). In
+ * "results" mode (/vote/results) the form asks for no self-declaration and shows only results.
  */
-export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstileSiteKey: string }) {
+export function VoteForm({
+  text,
+  turnstileSiteKey,
+  mode = "vote",
+}: {
+  text: VoteText;
+  turnstileSiteKey: string;
+  mode?: VoteMode;
+}) {
   const [state, formAction, pending] = useActionState(voteStep, INITIAL);
+  const results = mode === "results";
   const firstRender = useRef(true);
   const scripted = useScripted();
   const { step, values, errors } = state;
@@ -61,13 +75,15 @@ export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstile
 
   return (
     <FormShell
-      title={text.title}
-      intro={text.intro}
+      title={results ? text.results.title : text.title}
+      intro={results ? text.results.intro : text.intro}
       started={step !== "details"}
       help={{ title: text.helpTitle, body: text.helpBody }}
       panel={<BellIcon className="h-16 w-auto text-gold" />}
     >
-      {step === "elections" ? (
+      {step === "elections" && results ? (
+        <Results text={text} state={state} formAction={formAction} pending={pending} />
+      ) : step === "elections" ? (
         // A new answer from the server starts the list afresh: no ballot half-filled from before.
         <Elections
           key={state.attempt}
@@ -79,6 +95,7 @@ export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstile
       ) : (
         <form action={formAction} noValidate aria-busy={pending || undefined} className="group">
           <input type="hidden" name="step" value={step} />
+          <input type="hidden" name="mode" value={mode} />
           {state.challengeId && (
             <input type="hidden" name="challengeId" value={state.challengeId} />
           )}
@@ -125,21 +142,23 @@ export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstile
                     className={`${INPUT} max-w-[16ch] tabular-nums`}
                   />
                 </Question>
-                <div className="space-y-1.5">
-                  <FieldError id="declared-error" message={errors.declared} />
-                  <label className="option">
-                    <input
-                      type="checkbox"
-                      name="declared"
-                      value="yes"
-                      defaultChecked={values.declared}
-                      aria-invalid={errors.declared ? true : undefined}
-                      aria-describedby="declared-error"
-                      className="mt-1 size-5 shrink-0 accent-brand"
-                    />
-                    <span>{text.declareLabel}</span>
-                  </label>
-                </div>
+                {!results && (
+                  <div className="space-y-1.5">
+                    <FieldError id="declared-error" message={errors.declared} />
+                    <label className="option">
+                      <input
+                        type="checkbox"
+                        name="declared"
+                        value="yes"
+                        defaultChecked={values.declared}
+                        aria-invalid={errors.declared ? true : undefined}
+                        aria-describedby="declared-error"
+                        className="mt-1 size-5 shrink-0 accent-brand"
+                      />
+                      <span>{text.declareLabel}</span>
+                    </label>
+                  </div>
+                )}
               </>
             )}
 
@@ -152,7 +171,9 @@ export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstile
                   <Row term={text.phoneLabel}>{values.phone}</Row>
                   <Row term={text.fwoLabel}>{values.fwo}</Row>
                 </dl>
-                <p className="text-ink-muted">{text.reviewHint}</p>
+                <p className="text-ink-muted">
+                  {results ? text.results.reviewHint : text.reviewHint}
+                </p>
                 {/* A fresh widget after every answer: a spent token is never reused. */}
                 {turnstileSiteKey && <Turnstile key={state.attempt} siteKey={turnstileSiteKey} />}
                 {(!scripted || !turnstileSiteKey) && (
@@ -185,7 +206,9 @@ export function VoteForm({ text, turnstileSiteKey }: { text: VoteText; turnstile
               {step === "review"
                 ? text.sendCode
                 : step === "code"
-                  ? text.showElections
+                  ? results
+                    ? text.results.show
+                    : text.showElections
                   : text.continue}
               <ArrowIcon />
             </SubmitButton>
@@ -453,6 +476,47 @@ function Elections(props: {
         </>
       )}
 
+      {/* The official results the member may see (D57): only when there are some. */}
+      {state.results && state.results.length > 0 && (
+        <section aria-labelledby="results-heading" className="space-y-4 border-t border-line pt-6">
+          <h2 id="results-heading" className="text-subtitle">
+            {text.results.heading}
+          </h2>
+          <ResultsList text={text.results} results={state.results} />
+        </section>
+      )}
+
+      <div className="border-t border-line pt-6">
+        <SubmitButton intent="start-over" className={SECONDARY}>
+          {text.startOver}
+        </SubmitButton>
+      </div>
+    </form>
+  );
+}
+
+/** Results mode (/vote/results): the member's official results, and nothing to vote in. */
+function Results(props: {
+  text: VoteText;
+  state: VoteState;
+  formAction: (form: FormData) => void;
+  pending: boolean;
+}) {
+  const { text, state, formAction, pending } = props;
+  const results = state.results ?? [];
+  return (
+    <form action={formAction} aria-busy={pending || undefined} className="group space-y-7">
+      <input type="hidden" name="step" value="elections" />
+      <input type="hidden" name="mode" value="results" />
+      <Carried state={state} />
+      <h2 id="step-heading" tabIndex={-1} className={QUESTION}>
+        {text.results.listTitle}
+      </h2>
+      <Notice message={state.notice} />
+      {state.voterName && results.length > 0 && (
+        <p className="text-card">{text.results.viewingAs.replace("{name}", state.voterName)}</p>
+      )}
+      <ResultsList text={text.results} results={results} />
       <div className="border-t border-line pt-6">
         <SubmitButton intent="start-over" className={SECONDARY}>
           {text.startOver}

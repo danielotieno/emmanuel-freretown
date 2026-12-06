@@ -54,7 +54,41 @@ export function voteText(locale: Locale) {
     chooseError: m.vote_err_choose({}, o),
     helpTitle: m.reg_help_title({}, o),
     helpBody: m.vote_help_body({ phone: "{phone}" }, o),
+    results: resultsText(locale),
   };
 }
+
+/** Official results' text (D57, D80): the results page's own, and the list's. */
+function resultsText(locale: Locale) {
+  const o = { locale };
+  return {
+    title: m.vote_results_title({}, o),
+    intro: m.vote_results_intro({}, o),
+    reviewHint: m.vote_results_review_hint({}, o),
+    show: m.vote_results_show({}, o),
+    listTitle: m.vote_results_list_title({}, o),
+    heading: m.vote_results_heading({}, o),
+    viewingAs: m.vote_results_viewing_as({ name: "{name}" }, o),
+    hint: m.vote_results_hint({}, o),
+    none: m.vote_results_none({}, o),
+    declared: m.vote_results_declared({ time: "{time}" }, o),
+    rerun: m.vote_results_rerun({}, o),
+    countsGone: m.vote_results_counts_gone({}, o),
+    vacant: m.vote_outcome_vacant({}, o),
+    unopposed: m.vote_outcome_unopposed({ name: "{name}" }, o),
+    elected: m.vote_outcome_elected({ name: "{name}" }, o),
+    tied: m.vote_outcome_tied({ names: "{names}" }, o),
+    electedAtRerun: m.vote_outcome_rerun_elected({ name: "{name}" }, o),
+    vacantAfterRerun: m.vote_outcome_rerun_vacant({}, o),
+    nameRemoved: m.vote_results_name_removed({}, o),
+    candidate: m.vote_results_candidate({}, o),
+    votes: m.vote_results_votes({}, o),
+    blank: m.vote_results_blank({}, o),
+    spoilt: m.vote_results_spoilt({}, o),
+    total: m.vote_results_total({}, o),
+  };
+}
+
+export type ResultsText = ReturnType<typeof resultsText>;
 
 export type VoteText = ReturnType<typeof voteText>;

@@ -51,6 +51,7 @@ Next.js (App Router), TypeScript strict, React, Tailwind CSS v4, shadcn/ui (staf
 | `/registration` | Self-registration, including "I am new / no FWO yet" |
 | `/registration/status` | Check my status (OTP first) |
 | `/vote` | Elections: schedule when closed, ballot when open |
+| `/vote/results` | Official results after a phone code, for members who could vote in each election (D57, D80). Never a pilot's |
 | `/api/webhooks/sms-delivery` | Mobile Sasa delivery reports, signed with the webhook secret (#14) |
 | `admin.ackemmanuelfreretown.org` | Staff: the overview (what waits for review, registrations received, members by HBC; an officer sees their own desk), then review queue, officer desk, members, settings. Separate host, separate host-only cookie, behind Cloudflare Access |
 | `admin.ackemmanuelfreretown.org/desk` | Officer desk: assisted registration (FR-3, #18). Registration Officers only |
