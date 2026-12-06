@@ -62,6 +62,12 @@ check "unused auth endpoints answer 404" "404" \
      -H 'Content-Type: application/json' -d '{}' "$ADMIN/api/auth/sign-up/email")"
 check "no auth endpoints on public host" "404" \
   "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/auth/get-session")"
+# The crest icons (#244) are static assets, served before the Worker: on the admin host the
+# middleware would rewrite them under /admin and answer 404.
+for icon in favicon.ico apple-touch-icon.png; do
+  check "$icon on public host" "200" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$icon")"
+  check "$icon on admin host" "200" "$(admin_curl -o /dev/null -w '%{http_code}' "$ADMIN/$icon")"
+done
 
 # The daily jobs (issue #10): wrangler dev runs the scheduled handler on /__scheduled.
 check "cron trigger runs" "200" \
