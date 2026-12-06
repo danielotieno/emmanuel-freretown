@@ -252,7 +252,24 @@ export async function fingerprintOf(key: Uint8Array): Promise<Uint8Array> {
 const RECORDS_KEPT_DAYS = 7;
 /** D52: nominations, and unsuccessful candidates, go after two weeks. */
 const NOMINATIONS_KEPT_DAYS = 14;
+/** D53: a complaint about a result is raised within 5 days of the final result. */
+const COMPLAINT_DAYS = 5;
 const DAY_MS = 86_400_000;
+
+/**
+ * Whether members see an official election's per-candidate counts on /vote (D57, D80): from its
+ * declaration until 5 days after its family's final result (D53, D77), the complaint window.
+ * While a re-run is awaited (`finalResultAt` null) the window hasn't started, so they are shown.
+ * Never once the counts are removed (D52): only who was elected and the totals are left.
+ */
+export function memberSeesCounts(
+  state: { finalResultAt: Date | null; recordsRemoved: boolean },
+  now: Date,
+): boolean {
+  if (state.recordsRemoved) return false;
+  if (state.finalResultAt === null) return true;
+  return now.getTime() < state.finalResultAt.getTime() + COMPLAINT_DAYS * DAY_MS;
+}
 
 /**
  * A declared election, as the removal needs to see it (database-design.md §7.10, §7.13): with its

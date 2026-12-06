@@ -60,6 +60,14 @@ export {
 } from "./results";
 export type { PositionResult } from "./tallies";
 export {
+  anyOfficialResults,
+  findVoterResults,
+  type MemberElectionResult,
+  type MemberOutcome,
+  type MemberPositionResult,
+  type VoterResultsResult,
+} from "./member-results";
+export {
   ABSTAIN,
   castOnlineVote,
   findVoterElections,

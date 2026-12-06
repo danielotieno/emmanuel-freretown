@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import { getDb } from "@/app/_lib/db";
 import { getEnv, turnstileSiteKey } from "@/app/_lib/env";
 import { getLocale } from "@/app/_lib/i18n";
+import { ArrowIcon } from "@/components/icons";
 import { SiteHeader } from "@/components/site-header";
 import type { Locale } from "@/i18n/locale";
-import { listVotingSchedule, type ScheduledElection } from "@/modules/elections";
+import {
+  anyOfficialResults,
+  listVotingSchedule,
+  type ScheduledElection,
+} from "@/modules/elections";
 import { m } from "@/paraglide/messages";
 import { formatVoteTime } from "./format";
 import { voteText } from "./text";
@@ -19,12 +24,16 @@ export async function generateMetadata(): Promise<Metadata> {
  * Online voting (#34, D27, D57): the ballot when an election is open for online votes, the
  * schedule when none is. Sent with `Cache-Control: no-store` by the middleware: the answers are
  * personal and must never be kept by a browser or a cache. Titles and times only on the open
- * page: candidates appear only after a phone code, and results never here until #36 (D57).
+ * page: candidates appear only after a phone code. Results too (D57, D80): after the code, beside
+ * the ballots, or on /vote/results, which the closed page links to once there are any.
  */
 export default async function VotePage() {
   const locale = await getLocale();
-  const schedule = await listVotingSchedule(await getDb());
+  const db = await getDb();
+  const schedule = await listVotingSchedule(db);
   const open = schedule.some((e) => e.openNow);
+  // Only the closed page links to results: while voting is open they follow the ballots.
+  const results = !open && (await anyOfficialResults(db));
   const env = await getEnv();
   return (
     <>
@@ -34,7 +43,7 @@ export default async function VotePage() {
           {open ? (
             <VoteForm text={voteText(locale)} turnstileSiteKey={turnstileSiteKey(env)} />
           ) : (
-            <Closed locale={locale} schedule={schedule} />
+            <Closed locale={locale} schedule={schedule} results={results} />
           )}
         </div>
       </main>
@@ -43,7 +52,8 @@ export default async function VotePage() {
 }
 
 /** No election open for online votes: what is coming, and how each is voted (D37's fallback). */
-function Closed({ locale, schedule }: { locale: Locale; schedule: ScheduledElection[] }) {
+function Closed(props: { locale: Locale; schedule: ScheduledElection[]; results: boolean }) {
+  const { locale, schedule, results } = props;
   const o = { locale };
   return (
     <div className="grid gap-8 pb-16 lg:grid-cols-12 lg:items-start">
@@ -89,6 +99,20 @@ function Closed({ locale, schedule }: { locale: Locale; schedule: ScheduledElect
               </li>
             ))}
           </ul>
+        )}
+        {results && (
+          <section aria-labelledby="results" className="space-y-3 pt-6">
+            <h3 id="results" className="text-card font-medium">
+              {m.vote_closed_results_title({}, o)}
+            </h3>
+            <p className="text-ink-muted">{m.vote_closed_results_body({}, o)}</p>
+            {/* A plain link: the results page loads Turnstile, which a client-side navigation
+                would block (src/lib/csp.ts). */}
+            <a href="/vote/results" className="btn-secondary">
+              {m.vote_closed_results_link({}, o)}
+              <ArrowIcon />
+            </a>
+          </section>
         )}
       </section>
     </div>

@@ -18,6 +18,7 @@ import type { Locale } from "@/i18n/locale";
 import {
   castOnlineVote,
   findVoterElections,
+  findVoterResults,
   type OnlineVoteRefusal,
   type VoterSitting,
 } from "@/modules/elections";
@@ -31,9 +32,12 @@ import {
   CHOICE_PREFIX,
   EMPTY_VOTE_VALUES,
   isVoteStep,
+  readVoteMode,
   readVoteValues,
   type ElectionView,
+  type ResultView,
   type VoteState,
+  type VoteMode,
   type VoteStep,
   type VoteValues,
 } from "./state";
@@ -47,9 +51,13 @@ import {
  * Nothing in an answer before the code depends on whether a phone or FWO number is known, and
  * after it every non-match gets the same answer (rule 3). Logs carry outcomes only: never what
  * was typed, which election, or a choice (rule 2, ADR 0004 §1).
+ *
+ * After the code the member also sees the official results they may (D57, D80). In "results"
+ * mode (/vote/results) there is no self-declaration, nothing to vote in, and only the results.
  */
 export async function voteStep(previous: VoteState, form: FormData): Promise<VoteState> {
   const locale = await getLocale();
+  const mode = readVoteMode(form);
   const values = readVoteValues(form);
   const step: VoteStep = isVoteStep(form.get("step")) ? (form.get("step") as VoteStep) : "details";
   const intent = form.get("intent");
@@ -71,18 +79,20 @@ export async function voteStep(previous: VoteState, form: FormData): Promise<Vot
   if (intent === "start-over") return at("details", { values: EMPTY_VOTE_VALUES });
 
   try {
-    const checked = checkDetails(values, locale);
+    const checked = checkDetails(values, locale, mode);
     if (!checked.ok) return at("details", { errors: checked.errors });
     if (step === "details") return at("review");
     if (step === "review") return await sendCode(checked.phoneE164, form, locale, at);
     if (step === "code")
-      return await verifyAndList(checked.phoneE164, values, form, challengeId, locale, at);
+      return await verifyAndList(checked.phoneE164, values, form, challengeId, mode, locale, at);
     if (step === "elections") {
       const sitting: VoterSitting = {
         fwoNumber: values.fwo,
         phone: checked.phoneE164,
         token: field("token") ?? "",
       };
+      // Results mode never votes: its page has no ballot and no self-declaration.
+      if (mode === "results") return await showResults(sitting, locale, at);
       if (intent === "vote") return await vote(sitting, form, locale, at);
       return await list(sitting, locale, at);
     }
@@ -93,6 +103,7 @@ export async function voteStep(previous: VoteState, form: FormData): Promise<Vot
       challengeId,
       token: field("token"),
       elections: previous?.elections,
+      results: previous?.results,
       voterName: previous?.voterName,
       notice: m.err_generic({}, { locale }),
     });
@@ -103,8 +114,11 @@ type At = (next: VoteStep, extra?: Partial<VoteState>) => VoteState;
 
 type Checked = { ok: true; phoneE164: string } | { ok: false; errors: VoteState["errors"] };
 
-/** A Kenyan mobile (FR-2), an FWO number of digits (D61), and the declaration ticked (E1). */
-function checkDetails(values: VoteValues, locale: Locale): Checked {
+/**
+ * A Kenyan mobile (FR-2), an FWO number of digits (D61), and, to vote, the declaration ticked
+ * (E1). Seeing results needs no declaration (D80).
+ */
+function checkDetails(values: VoteValues, locale: Locale, mode: VoteMode): Checked {
   const o = { locale };
   const errors: VoteState["errors"] = {};
   const phone = checkPhone(values.phone);
@@ -114,7 +128,7 @@ function checkDetails(values: VoteValues, locale: Locale): Checked {
   if (!readFwoNumber(values.fwo)) {
     errors.fwo = values.fwo.trim() ? m.err_fwo_invalid({}, o) : m.err_required({}, o);
   }
-  if (!values.declared) errors.declared = m.err_must_accept({}, o);
+  if (mode === "vote" && !values.declared) errors.declared = m.err_must_accept({}, o);
   if (!phone.ok || errors.fwo || errors.declared) return { ok: false, errors };
   return { ok: true, phoneE164: phone.value };
 }
@@ -161,6 +175,7 @@ async function verifyAndList(
   values: VoteValues,
   form: FormData,
   challengeId: string | undefined,
+  mode: VoteMode,
   locale: Locale,
   at: At,
 ) {
@@ -187,7 +202,38 @@ async function verifyAndList(
     }[verified.reason];
     return at("review", { notice });
   }
-  return list({ fwoNumber: values.fwo, phone: phoneE164, token: verified.token }, locale, at);
+  const sitting = { fwoNumber: values.fwo, phone: phoneE164, token: verified.token };
+  return mode === "results" ? showResults(sitting, locale, at) : list(sitting, locale, at);
+}
+
+/**
+ * The official results the sitting's member may see (D57, D80), their dates in the member's
+ * language; null when the sitting is over. Logs carry the count only (rule 2).
+ */
+async function resultsFor(sitting: VoterSitting, locale: Locale) {
+  const otpSecret = secret(await getEnv(), "OTP_SECRET");
+  const found = await findVoterResults(await getDb(), sitting, otpSecret);
+  if (!found.ok) return null;
+  (await getLogger()).info("vote.results_listed", { results: found.results.length });
+  const results: ResultView[] = found.results.map((r) => ({
+    id: r.id,
+    title: r.title,
+    isRerun: r.isRerun,
+    declared: formatVoteTime(r.resultsDeclaredAt, locale),
+    countsShown: r.countsShown,
+    positions: r.positions,
+  }));
+  return { voterName: found.voterName, results };
+}
+
+/** Results mode (/vote/results): the member's results only. */
+async function showResults(sitting: VoterSitting, locale: Locale, at: At) {
+  const found = await resultsFor(sitting, locale);
+  if (!found) {
+    (await getLogger()).info("vote.sitting_over");
+    return at("review", { notice: m.vote_err_sitting({}, { locale }) });
+  }
+  return at("elections", { token: sitting.token, ...found });
 }
 
 /**
@@ -226,10 +272,17 @@ async function list(
     positions: e.positions,
   }));
   const voted = votedId ? elections.find((e) => e.id === votedId)?.title : undefined;
+  // The results beside the ballots (D57). If they can't be read, or the sitting ends between the
+  // two reads, they are left out: the ballots, and a vote just recorded, are what matter here.
+  const results = await resultsFor(sitting, locale).catch((error: unknown) => {
+    log.error("vote.results_failed", error);
+    return null;
+  });
   return at("elections", {
     token: sitting.token,
     voterName: found.voterName,
     elections,
+    results: results?.results ?? [],
     ...(voted ? { voted } : {}),
     ...extra,
   });

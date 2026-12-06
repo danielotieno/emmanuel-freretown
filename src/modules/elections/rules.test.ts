@@ -10,6 +10,7 @@ import {
   formatFingerprint,
   isP256PublicKey,
   mayDo,
+  memberSeesCounts,
   nextStatus,
   outcomeOf,
   pinnedKeyFor,
@@ -346,5 +347,28 @@ describe("rerunTitle (D77)", () => {
     expect([...long]).toHaveLength(120);
     expect(long).toMatch(/…: Chairperson re-run$/);
     expect(checkTitle(long)).toBe(long);
+  });
+});
+
+describe("memberSeesCounts (D53, D57, D80)", () => {
+  const DAY = 86_400_000;
+  const final = new Date("2027-01-10T12:00:00Z");
+  const after = (days: number, ms = 0) => new Date(final.getTime() + days * DAY + ms);
+
+  it("shows each candidate's votes for 5 days after the final result, then not", () => {
+    const state = { finalResultAt: final, recordsRemoved: false };
+    expect(memberSeesCounts(state, final)).toBe(true);
+    expect(memberSeesCounts(state, after(5, -1))).toBe(true);
+    expect(memberSeesCounts(state, after(5))).toBe(false);
+    expect(memberSeesCounts(state, after(6))).toBe(false);
+  });
+
+  it("shows them while a re-run is awaited: the window hasn't started (D77)", () => {
+    expect(memberSeesCounts({ finalResultAt: null, recordsRemoved: false }, after(30))).toBe(true);
+  });
+
+  it("never once the counts are removed (D52)", () => {
+    expect(memberSeesCounts({ finalResultAt: final, recordsRemoved: true }, final)).toBe(false);
+    expect(memberSeesCounts({ finalResultAt: null, recordsRemoved: true }, final)).toBe(false);
   });
 });
