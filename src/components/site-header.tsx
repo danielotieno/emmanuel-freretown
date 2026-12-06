@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import crest from "./crest.webp";
+import { getOnlineVotingState } from "@/app/_lib/public-data";
+import { headerPillHref } from "@/components/header-pill";
 import { LanguageSwitch } from "@/components/language-switch";
 import { PendingLink } from "@/components/pending-link";
 import type { Locale } from "@/i18n/locale";
@@ -8,7 +10,8 @@ import { m } from "@/paraglide/messages";
 
 /**
  * The header on every public page: the parish lockup (crest and name, DESIGN.md §1), the main
- * navigation, the Give pill and the language switch. About (/about) and Give (/give) are pages of
+ * navigation, the Give pill, the blue pill (Register, or Vote while online voting is open) and the
+ * language switch. About (/about) and Give (/give) are pages of
  * their own; the other links go to the homepage's sections. The crest is the Diocese of Mombasa coat of arms, from a
  * scan, until the official file arrives (#87).
  *
@@ -16,7 +19,7 @@ import { m } from "@/paraglide/messages";
  * the lockup rather than behind a menu button, so older members see them straight away. The row
  * wraps rather than scrolls, so every link stays on screen at 360px in both languages.
  */
-export function SiteHeader({
+export async function SiteHeader({
   locale,
   current,
 }: {
@@ -25,26 +28,29 @@ export function SiteHeader({
   current?: "/about" | "/give" | "/registration" | "/registration/status" | "/vote";
 }) {
   const o = { locale };
-  const registerCurrent = current === "/registration" ? ("page" as const) : undefined;
   // On the form and ballot screens their own button is the page's one solid pill (DESIGN.md §2),
   // and Give is left off, so giving never reads as part of registering or voting (D78).
   const outlined =
     current === "/registration" || current === "/registration/status" || current === "/vote";
   const give = outlined ? null : { label: m.nav_give({}, o), current: current === "/give" };
-  // Register, the same pill at every width. A plain link, not <Link>: Turnstile's CSP is set per
-  // page load (src/lib/csp.ts). The site's one solid blue pill: registering is what the site
-  // exists for (DESIGN.md §2), except where the form's own button takes that place.
-  const register = (className: string) => (
+  // The site's one solid blue pill (DESIGN.md §2), the same at every width: Register, since
+  // registering is what the site exists for, or Vote while online voting is open (#248, D79),
+  // read from the same cache as the homepage's band. Outlined where the form's or ballot's own
+  // button takes that place. A plain link, not <Link>: Turnstile's CSP is set per page load
+  // (src/lib/csp.ts).
+  const href = headerPillHref(await getOnlineVotingState());
+  const label = href === "/vote" ? m.nav_vote({}, o) : m.nav_register({}, o);
+  const pill = (className: string) => (
     <PendingLink
-      href="/registration"
-      aria-current={registerCurrent}
+      href={href}
+      aria-current={current === href ? "page" : undefined}
       className={`header-pill ${className} ${
         outlined
           ? "border-brand bg-paper text-brand hover:bg-mist"
           : "bg-brand text-paper hover:bg-brand-deep"
       }`}
     >
-      {m.nav_register({}, o)}
+      {label}
     </PendingLink>
   );
   const links = [
@@ -81,7 +87,7 @@ export function SiteHeader({
             className="hidden md:block"
           />
           {give && <GiveLink {...give} className="hidden md:inline-flex" />}
-          {register("hidden md:inline-flex")}
+          {pill("hidden md:inline-flex")}
           <LanguageSwitch locale={locale} />
         </div>
       </div>
@@ -96,7 +102,7 @@ export function SiteHeader({
             <GiveLink {...give} />
           </li>
         )}
-        <li className={give ? "px-1.5" : "px-1.5 sm:ml-auto"}>{register("")}</li>
+        <li className={give ? "px-1.5" : "px-1.5 sm:ml-auto"}>{pill("")}</li>
       </NavLinks>
     </header>
   );
@@ -104,7 +110,7 @@ export function SiteHeader({
 
 /**
  * Give: an ink pill, set apart from the section links so it is noticed. Not blue:
- * Register holds the one blue pill (DESIGN.md §2). On /give itself it is outlined.
+ * Register or Vote holds the one blue pill (DESIGN.md §2). On /give itself it is outlined.
  */
 function GiveLink(props: { label: string; current: boolean; className?: string }) {
   const { label, current, className = "" } = props;
