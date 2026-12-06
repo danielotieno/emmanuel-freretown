@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import crest from "./crest.webp";
 import { getOnlineVotingState } from "@/app/_lib/public-data";
+import { headerPillHref } from "@/components/header-pill";
 import { LanguageSwitch } from "@/components/language-switch";
 import { PendingLink } from "@/components/pending-link";
 import type { Locale } from "@/i18n/locale";
@@ -37,10 +38,8 @@ export async function SiteHeader({
   // read from the same cache as the homepage's band. Outlined where the form's or ballot's own
   // button takes that place. A plain link, not <Link>: Turnstile's CSP is set per page load
   // (src/lib/csp.ts).
-  const [href, label] =
-    (await getOnlineVotingState()) === "open"
-      ? (["/vote", m.nav_vote({}, o)] as const)
-      : (["/registration", m.nav_register({}, o)] as const);
+  const href = headerPillHref(await getOnlineVotingState());
+  const label = href === "/vote" ? m.nav_vote({}, o) : m.nav_register({}, o);
   const pill = (className: string) => (
     <PendingLink
       href={href}

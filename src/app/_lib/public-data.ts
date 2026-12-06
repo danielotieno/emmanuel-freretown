@@ -20,7 +20,7 @@ export const getActiveHbcs = cache(async () =>
       DB_TIMEOUT_MS,
     ),
   ).catch(async (error: unknown) => {
-    (await getLogger()).error("home.hbcs_failed", error);
+    (await getLogger()).error("public.hbcs_failed", error);
     return [];
   }),
 );
@@ -40,7 +40,7 @@ export const getOnlineVotingState = cache(async () =>
         DB_TIMEOUT_MS,
       ),
   ).catch(async (error: unknown): Promise<OnlineVotingState> => {
-    (await getLogger()).error("home.voting_state_failed", error);
+    (await getLogger()).error("public.voting_state_failed", error);
     return "none";
   }),
 );

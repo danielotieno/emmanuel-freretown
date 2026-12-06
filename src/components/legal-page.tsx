@@ -15,8 +15,8 @@ export interface LegalSection {
 }
 
 /**
- * A plain, readable page for the privacy notice, terms and cookies (NFR-10, #27). Server-only
- * and static: no client JavaScript. The text is English only (D44); in Kiswahili a line points
+ * A plain, readable page for the privacy notice, terms and cookies (NFR-10, #27). Server-only,
+ * with no client JavaScript; its header reads the cached online-voting state (#248). The text is English only (D44); in Kiswahili a line points
  * to the church office for help.
  */
 export function LegalPage(props: {
