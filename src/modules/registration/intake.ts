@@ -284,6 +284,7 @@ export async function insertFirstRevision(
     phoneE164: details.phoneE164,
     hbcId: details.hbcId,
     adultDeclared: true,
+    // The privacy box was accepted, and it is the consent to storage outside Kenya (BR-15, D82).
     transferConsent: true,
     isNewMember: details.isNewMember,
     noPersonalPhone: details.noPersonalPhone ?? false,

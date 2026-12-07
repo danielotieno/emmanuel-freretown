@@ -306,7 +306,6 @@ describe("importParishList (FR-13, BR-03, BR-06)", () => {
           eventLabel: "Judea HBC AGM, 17 Jan 2027",
           adultDeclared: true,
           privacyAcknowledged: true,
-          transferConsent: true,
           readBackConfirmed: true,
         });
         if (!checked.ok) throw new Error("test fields invalid");

@@ -56,7 +56,6 @@ async function registered(tx: Transaction, over: Partial<AssistedRegistrationFie
     eventLabel: "Judea HBC AGM, 17 Jan 2027",
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     readBackConfirmed: true,
     ...over,
   });

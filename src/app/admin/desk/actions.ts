@@ -31,7 +31,6 @@ import { m } from "@/paraglide/messages";
 import {
   DESK_STEP_FIELDS,
   DESK_STEPS,
-  deskFields,
   deskStepOf,
   readDeskValues,
   type DeskAnswer,
@@ -48,6 +47,16 @@ import {
  * an FWO or phone is already in the registry: conflicts are flagged for the administrator.
  */
 
+/** The officer's form, as the registration module checks it. */
+function toFields(values: DeskValues) {
+  return {
+    ...values,
+    noPersonalPhone: values.phoneMode === "none",
+    verification:
+      values.phoneMode === "otp" ? "PHONE_OTP" : values.phoneMode === "" ? "" : "IN_PERSON",
+  };
+}
+
 /** The desk field that shows a module field's error. */
 const FIELD_OF: Record<AssistedFieldName, DeskField | null> = {
   fullName: "fullName",
@@ -63,8 +72,6 @@ const FIELD_OF: Record<AssistedFieldName, DeskField | null> = {
   eventLabel: "eventLabel",
   adultDeclared: "adultDeclared",
   privacyAcknowledged: "privacyAcknowledged",
-  // Never reported on its own: the same tick as the privacy notice (D82).
-  transferConsent: null,
   readBackConfirmed: "readBackConfirmed",
 };
 
@@ -87,7 +94,7 @@ type Checked =
 
 /** Checks the whole form; on errors, only those of `steps` and the first step that has one. */
 function check(values: DeskValues, locale: Locale, steps?: DeskStep[]): Checked {
-  const checked = checkAssistedRegistration(deskFields(values));
+  const checked = checkAssistedRegistration(toFields(values));
   if (checked.ok) return checked;
   const shown = steps ? new Set(steps.flatMap((s) => DESK_STEP_FIELDS[s] ?? [])) : null;
   const errors: DeskAnswer["errors"] = {};

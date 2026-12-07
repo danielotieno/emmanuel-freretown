@@ -68,7 +68,6 @@ async function fields(tx: Transaction, over: Partial<SelfRegistrationFields> = {
     departmentIds: [await idOf(tx, "department", "English Choir")],
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     ...over,
   };
   const checked = checkSelfRegistration(input);

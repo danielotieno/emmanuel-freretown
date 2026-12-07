@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { countedSteps, deskFields, emptyDeskValues, readDeskValues } from "./values";
+import { countedSteps, emptyDeskValues, readDeskValues } from "./values";
 
 describe("readDeskValues", () => {
   it("keeps only well-typed, bounded values from the browser", () => {
@@ -28,23 +28,6 @@ describe("readDeskValues", () => {
   it("reads nothing from something that isn't an object", () => {
     expect(readDeskValues(null)).toEqual(emptyDeskValues());
     expect(readDeskValues("values")).toEqual(emptyDeskValues());
-  });
-});
-
-describe("deskFields", () => {
-  // One tick records both the privacy notice and the consent to storage outside Kenya (D82).
-  it("sends the member's one agreement as the notice and the consent (BR-15)", () => {
-    const agreed = deskFields({ ...emptyDeskValues(), privacyAcknowledged: true });
-    expect(agreed.privacyAcknowledged).toBe(true);
-    expect(agreed.transferConsent).toBe(true);
-    const declined = deskFields(emptyDeskValues());
-    expect(declined.privacyAcknowledged).toBe(false);
-    expect(declined.transferConsent).toBe(false);
-  });
-
-  it("never reads a consent the officer did not tick", () => {
-    const values = readDeskValues({ transferConsent: true });
-    expect(deskFields(values).transferConsent).toBe(false);
   });
 });
 

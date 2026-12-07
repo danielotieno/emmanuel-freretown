@@ -30,10 +30,7 @@ export interface FormValues {
   hbcUnknown: boolean;
   departmentIds: string[];
   adultDeclared: boolean;
-  /**
-   * One tick agrees to the privacy notice and to storage outside Kenya (D82): it is sent to the
-   * module as both `privacyAcknowledged` and `transferConsent` (BR-15).
-   */
+  /** One box agrees to the privacy notice, including storage outside Kenya (D82). */
   privacyAcknowledged: boolean;
 }
 
@@ -88,12 +85,6 @@ export const EMPTY_VALUES: FormValues = {
 
 export function isStep(value: unknown): value is Step {
   return typeof value === "string" && (STEPS as readonly string[]).includes(value);
-}
-
-/** The form, as the registration module checks it. */
-export function registrationFields(values: FormValues) {
-  // One tick agrees to the privacy notice and to storage outside Kenya (D82, BR-15).
-  return { ...values, transferConsent: values.privacyAcknowledged };
 }
 
 /** Reads every field from a post: the current step's inputs and earlier steps' hidden fields. */

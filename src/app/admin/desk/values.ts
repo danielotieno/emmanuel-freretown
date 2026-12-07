@@ -35,10 +35,7 @@ export interface DeskValues {
   phone: string;
   readBackConfirmed: boolean;
   adultDeclared: boolean;
-  /**
-   * One tick: the member agrees, verbally, to the privacy notice and to storage outside Kenya
-   * (D82). It is sent to the module as both `privacyAcknowledged` and `transferConsent` (BR-15).
-   */
+  /** One box: the member agrees to the privacy notice, including storage outside Kenya (D82). */
   privacyAcknowledged: boolean;
 }
 
@@ -104,18 +101,6 @@ function text(input: Record<string, unknown>, name: string, max = 200): string {
 
 function ticked(input: Record<string, unknown>, name: string): boolean {
   return input[name] === true;
-}
-
-/** The officer's form, as the registration module checks it. */
-export function deskFields(values: DeskValues) {
-  return {
-    ...values,
-    // One tick agrees to the privacy notice and to storage outside Kenya (D82, BR-15).
-    transferConsent: values.privacyAcknowledged,
-    noPersonalPhone: values.phoneMode === "none",
-    verification:
-      values.phoneMode === "otp" ? "PHONE_OTP" : values.phoneMode === "" ? "" : "IN_PERSON",
-  };
 }
 
 /** Reads the values a client sent, keeping only well-typed, bounded ones. */
