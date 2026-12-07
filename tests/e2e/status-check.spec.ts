@@ -48,7 +48,6 @@ async function register(page: Page) {
   await next();
   await page.getByLabel(en.reg_adult_label).check();
   await page.getByLabel(en.reg_privacy_label).check();
-  await page.getByLabel(en.reg_consent_label).check();
   await next();
   await waitForTurnstile(page);
   await page.getByRole("button", { name: en.reg_send_code }).click();

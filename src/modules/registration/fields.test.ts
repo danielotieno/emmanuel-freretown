@@ -76,7 +76,6 @@ describe("checkSelfRegistration (FR-1, BR-07, BR-15)", () => {
     departmentIds: ["d1", "d1", " ", "d2"],
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
   };
 
   it("returns the cleaned values, with departments de-duplicated", () => {
@@ -93,19 +92,17 @@ describe("checkSelfRegistration (FR-1, BR-07, BR-15)", () => {
     });
   });
 
-  it("needs the 18+ declaration, the privacy notice and the separate consent, each ticked", () => {
+  it("needs the 18+ declaration and the privacy notice's box, which is also the consent (BR-15, D82)", () => {
     const result = checkSelfRegistration({
       ...valid,
       adultDeclared: false,
       privacyAcknowledged: false,
-      transferConsent: false,
     });
     expect(result).toEqual({
       ok: false,
       errors: {
         adultDeclared: "must_accept",
         privacyAcknowledged: "must_accept",
-        transferConsent: "must_accept",
       },
     });
   });
@@ -136,7 +133,6 @@ describe("an HBC not known yet (D49)", () => {
     departmentIds: [],
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
   };
 
   it("lets a new member leave the HBC for the Church Secretary to set", () => {
@@ -193,7 +189,6 @@ describe("checkAssistedRegistration (FR-3)", () => {
     eventLabel: "Judea HBC AGM, 17 Jan 2027",
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     readBackConfirmed: true,
   };
 
@@ -240,7 +235,6 @@ describe("checkAssistedRegistration (FR-3)", () => {
       eventLabel: " ",
       adultDeclared: false,
       privacyAcknowledged: false,
-      transferConsent: false,
       readBackConfirmed: false,
     });
     expect(checked).toEqual({
@@ -251,7 +245,6 @@ describe("checkAssistedRegistration (FR-3)", () => {
         eventLabel: "required",
         adultDeclared: "must_accept",
         privacyAcknowledged: "must_accept",
-        transferConsent: "must_accept",
         readBackConfirmed: "must_accept",
       },
     });

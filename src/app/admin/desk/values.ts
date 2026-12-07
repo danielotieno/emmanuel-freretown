@@ -35,8 +35,8 @@ export interface DeskValues {
   phone: string;
   readBackConfirmed: boolean;
   adultDeclared: boolean;
+  /** One box: the member agrees to the privacy notice, including storage outside Kenya (D82). */
   privacyAcknowledged: boolean;
-  transferConsent: boolean;
 }
 
 export type DeskField = keyof DeskValues;
@@ -48,7 +48,7 @@ export const DESK_STEP_FIELDS: Partial<Record<DeskStep, DeskField[]>> = {
   member: ["fullName", "isNewMember", "fwoNumber", "hbcId", "hbcUnknown", "departmentIds"],
   // The SMS language is asked with each member's phone, so it never carries over unseen.
   phone: ["phoneMode", "phone", "language"],
-  confirm: ["readBackConfirmed", "adultDeclared", "privacyAcknowledged", "transferConsent"],
+  confirm: ["readBackConfirmed", "adultDeclared", "privacyAcknowledged"],
 };
 
 export function deskStepOf(field: DeskField): DeskStep {
@@ -73,7 +73,6 @@ export function emptyDeskValues(event?: { eventLabel: string; language: "en" | "
     readBackConfirmed: false,
     adultDeclared: false,
     privacyAcknowledged: false,
-    transferConsent: false,
   } satisfies DeskValues;
 }
 
@@ -128,7 +127,6 @@ export function readDeskValues(input: unknown): DeskValues {
     readBackConfirmed: ticked(o, "readBackConfirmed"),
     adultDeclared: ticked(o, "adultDeclared"),
     privacyAcknowledged: ticked(o, "privacyAcknowledged"),
-    transferConsent: ticked(o, "transferConsent"),
   };
 }
 

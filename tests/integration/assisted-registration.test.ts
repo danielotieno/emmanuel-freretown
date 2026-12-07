@@ -92,7 +92,6 @@ async function fields(tx: Transaction, over: Partial<AssistedRegistrationFields>
     eventLabel: EVENT,
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     readBackConfirmed: true,
     ...over,
   };

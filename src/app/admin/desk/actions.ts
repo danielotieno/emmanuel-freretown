@@ -72,7 +72,6 @@ const FIELD_OF: Record<AssistedFieldName, DeskField | null> = {
   eventLabel: "eventLabel",
   adultDeclared: "adultDeclared",
   privacyAcknowledged: "privacyAcknowledged",
-  transferConsent: "transferConsent",
   readBackConfirmed: "readBackConfirmed",
 };
 

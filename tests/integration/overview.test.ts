@@ -62,7 +62,6 @@ async function registered(
     eventLabel: "Judea HBC AGM, 17 Jan 2027",
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     readBackConfirmed: true,
     ...over,
   });
@@ -96,7 +95,6 @@ async function selfRegistered(tx: Transaction) {
     departmentIds: [],
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
   });
   if (!checked.ok) throw new Error("test fields invalid");
   const sent: string[] = [];

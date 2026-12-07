@@ -73,7 +73,6 @@ async function registered(
     eventLabel: "Samaria HBC AGM, 24 Jan 2027",
     adultDeclared: true,
     privacyAcknowledged: true,
-    transferConsent: true,
     readBackConfirmed: true,
     ...over,
   });

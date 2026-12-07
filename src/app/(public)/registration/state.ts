@@ -30,8 +30,8 @@ export interface FormValues {
   hbcUnknown: boolean;
   departmentIds: string[];
   adultDeclared: boolean;
+  /** One box agrees to the privacy notice, including storage outside Kenya (D82). */
   privacyAcknowledged: boolean;
-  transferConsent: boolean;
 }
 
 export type ErrorField = keyof FormValues | "code";
@@ -43,7 +43,7 @@ export const STEP_FIELDS: Partial<Record<Step, (keyof FormValues)[]>> = {
   hbc: ["hbcId", "hbcUnknown"],
   departments: ["departmentIds"],
   phone: ["phone"],
-  declarations: ["adultDeclared", "privacyAcknowledged", "transferConsent"],
+  declarations: ["adultDeclared", "privacyAcknowledged"],
 };
 
 /** The step that asks for a field. */
@@ -81,7 +81,6 @@ export const EMPTY_VALUES: FormValues = {
   departmentIds: [],
   adultDeclared: false,
   privacyAcknowledged: false,
-  transferConsent: false,
 };
 
 export function isStep(value: unknown): value is Step {
@@ -108,6 +107,5 @@ export function readValues(form: FormData): FormValues {
       .slice(0, 20),
     adultDeclared: ticked("adultDeclared"),
     privacyAcknowledged: ticked("privacyAcknowledged"),
-    transferConsent: ticked("transferConsent"),
   };
 }

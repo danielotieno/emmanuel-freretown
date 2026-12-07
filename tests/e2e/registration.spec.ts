@@ -46,7 +46,6 @@ async function fillDetails(page: Page) {
   await next(page);
   await page.getByLabel(en.reg_adult_label).check();
   await page.getByLabel(en.reg_privacy_label).check();
-  await page.getByLabel(en.reg_consent_label).check();
   await next(page);
   await expect(page.getByRole("heading", { name: en.reg_review_title })).toBeVisible();
   return phone;
@@ -179,7 +178,6 @@ test("a new member who doesn't know their HBC registers; an existing member can'
   await next(page);
   await page.getByLabel(en.reg_adult_label).check();
   await page.getByLabel(en.reg_privacy_label).check();
-  await page.getByLabel(en.reg_consent_label).check();
   await next(page);
   // The review list (the member's card beside the form, on wide screens, shows it too).
   await expect(

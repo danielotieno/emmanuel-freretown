@@ -73,7 +73,6 @@ export function deskText(locale: Locale) {
     adultLabel: m.desk_adult_label({}, o),
     privacyLabel: m.desk_privacy_label({}, o),
     privacyLink: m.reg_privacy_link({}, o),
-    consentLabel: m.desk_consent_label({}, o),
     consentHint: m.desk_consent_hint({}, o),
     verificationLabel: m.desk_verification_label({}, o),
     verificationValues: {

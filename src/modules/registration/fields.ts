@@ -76,8 +76,11 @@ export interface SelfRegistrationFields {
   hbcUnknown?: boolean;
   departmentIds: string[];
   adultDeclared: boolean;
+  /**
+   * One box agrees to the privacy notice, including storage outside Kenya (D82): accepted, it is
+   * also the consent recorded as `transfer_consent` (BR-15).
+   */
   privacyAcknowledged: boolean;
-  transferConsent: boolean;
 }
 
 export interface ValidSelfRegistration {
@@ -105,7 +108,6 @@ export function checkSelfRegistration(
     hbcId: checkHbc(fields.hbcId, fields.hbcUnknown ?? false, fields.isNewMember),
     adultDeclared: checkAccepted(fields.adultDeclared),
     privacyAcknowledged: checkAccepted(fields.privacyAcknowledged),
-    transferConsent: checkAccepted(fields.transferConsent),
   };
   const errors: Partial<Record<FieldName, FieldError>> = {};
   for (const [name, result] of Object.entries(results)) {
@@ -157,10 +159,11 @@ export interface AssistedRegistrationFields {
   eventLabel: string;
   /** The member declared they are 18 or older (BR-07). */
   adultDeclared: boolean;
-  /** The member acknowledged the privacy notice (BR-07, FR-3). */
+  /**
+   * The member agreed, verbally, to the privacy notice, including storage outside Kenya (D82):
+   * accepted, it is also the consent recorded as `transfer_consent` (BR-15).
+   */
   privacyAcknowledged: boolean;
-  /** The member gave their consent to storage outside Kenya, verbally (BR-15). */
-  transferConsent: boolean;
   /** The officer read the details back and the member confirmed them (FR-3). */
   readBackConfirmed: boolean;
 }
@@ -214,7 +217,6 @@ export function checkAssistedRegistration(
     eventLabel: checkEventLabel(fields.eventLabel),
     adultDeclared: checkAccepted(fields.adultDeclared),
     privacyAcknowledged: checkAccepted(fields.privacyAcknowledged),
-    transferConsent: checkAccepted(fields.transferConsent),
     readBackConfirmed: checkAccepted(fields.readBackConfirmed),
   };
   const errors: Partial<Record<AssistedFieldName, FieldError>> = {};

@@ -20,7 +20,7 @@ import { generateReference } from "./reference";
  * The privacy notice the member acknowledges, recorded with every revision (BR-15). Raise it
  * whenever the notice at /privacy changes (#27).
  */
-export const PRIVACY_NOTICE_VERSION = "2026-12-05";
+export const PRIVACY_NOTICE_VERSION = "2026-12-07";
 
 /**
  * BR-03 and BR-06: whether the FWO is held by a member or another open registration, and whether
@@ -284,6 +284,7 @@ export async function insertFirstRevision(
     phoneE164: details.phoneE164,
     hbcId: details.hbcId,
     adultDeclared: true,
+    // The privacy box was accepted, and it is the consent to storage outside Kenya (BR-15, D82).
     transferConsent: true,
     isNewMember: details.isNewMember,
     noPersonalPhone: details.noPersonalPhone ?? false,
