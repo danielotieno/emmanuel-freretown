@@ -24,9 +24,11 @@ How code reaches staging and production, how to undo a bad deploy, and how the d
 |---|---|---|
 | When | Automatically, after CI passes on a push to `main` | When a maintainer runs **Actions → Deploy → Run workflow → production** on `main` |
 | Guard | CI must pass | The commit's CI on `main` must have passed (checked by the workflow) |
-| Before migrating | — | A Neon **restore branch** `pre-deploy-<sha>-<run>` is created (no compute; deleted after 7 days). Its name is in the run summary |
+| Before migrating | — | A Neon **restore branch** `pre-deploy-<sha7>-<run>-<attempt>` is created (no compute; deleted after 7 days). Its name is in the run summary. The attempt number lets a re-run make its own branch (#256) |
 | Steps | Build the Worker, `pnpm db:migrate` as owner, `opennextjs-cloudflare deploy --env staging`, live smoke test. Building first means a build failure stops the run before the database changes | Same, with `--env production` |
 | Smoke test | `scripts/live-smoke.sh`: the page renders in Kiswahili, the CSP is sent, http redirects to https, there's no `/admin` on the public host, and the staff host redirects to Cloudflare Access ||
+
+**If a deploy fails after migrating** (for example a transient Worker upload failure in "Deploy the Worker"), use **Re-run failed jobs** on the same run. The re-run builds again, makes a second restore branch (`…-<run>-2`), finds the migrations already applied, and deploys. That second branch is a copy of the already-migrated database: the first attempt's branch (`…-<run>-1`) is the pre-migration copy, and the one to go by in a database rollback. Before #256 a re-run failed with HTTP 409 on the restore branch name, and only a fresh **Run workflow** worked.
 
 Migrations are **forward-only**, in expand/contract steps: add the new thing, move the data, and remove the old thing in a later release. That way the previous Worker version still works if the Worker has to be rolled back.
 
@@ -82,7 +84,7 @@ Or use the dashboard: Workers → `ack-emmanuel-freretown-production` → Deploy
 
 **The database**: only when a migration damaged data. Every write since the restore point is lost, so agree it with the Vicar first and tell the office which registrations to re-enter.
 1. Put the site in maintenance: roll the Worker back, or deploy a maintenance page.
-2. Neon → `ack-production` → **Backup & Restore**: restore branch `production` to the time just before the deploy. The run summary shows the restore branch's name, which marks that moment. Neon keeps the pre-restore state as a backup branch.
+2. Neon → `ack-production` → **Backup & Restore**: restore branch `production` to the time just before the deploy. The run summary shows the restore branch's name, which marks that moment; if the deploy was re-run, use the first attempt's branch (`…-1`, in the summary of attempt 1: pick it from the run's attempt menu), which was made before the migrations. Neon keeps the pre-restore state as a backup branch.
 3. Run the drift check against production (**Actions → Schema drift check → Run workflow**).
 4. Deploy the matching code version.
 

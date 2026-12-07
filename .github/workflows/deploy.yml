@@ -106,7 +106,7 @@ jobs:
         run: |
           # A copy of production as it is right now, with no compute (storage only), deleted
           # automatically after 7 days. Restoring it undoes a bad migration (rollback runbook).
-          name="pre-deploy-${SHA:0:7}-${GITHUB_RUN_ID}"
+          name="pre-deploy-${SHA:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           expires="$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
           status="$(curl -s -o /tmp/neon-branch.json -w '%{http_code}' -X POST \
             "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches" \
