@@ -1052,7 +1052,9 @@ export async function getElection(
       .from(candidate)
       .innerJoin(member, eq(member.id, candidate.memberId))
       .where(eq(candidate.electionId, electionId))
-      .orderBy(asc(candidate.createdAt)),
+      // In the order entered. Candidates entered together, as a re-run's are in one transaction
+      // (one `now()`), are listed by name, as on the ballot, so the order never changes (#260).
+      .orderBy(asc(candidate.createdAt), asc(member.fullName), asc(candidate.id)),
   );
   const reruns = await safeQuery(() =>
     db
