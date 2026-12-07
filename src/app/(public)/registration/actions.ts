@@ -30,6 +30,7 @@ import {
   EMPTY_VALUES,
   isStep,
   readValues,
+  registrationFields,
   STEP_FIELDS,
   stepOf,
   STEPS,
@@ -102,14 +103,16 @@ function messages(
 ): RegistrationState["errors"] {
   const errors: RegistrationState["errors"] = {};
   for (const [field, error] of Object.entries(found)) {
-    if (error) errors[field as FieldName] = fieldMessage(field as FieldName, error, locale);
+    // The consent shares the privacy notice's tick (D82), which shows the error.
+    if (!error || field === "transferConsent") continue;
+    errors[field as ErrorField] = fieldMessage(field as ErrorField, error, locale);
   }
   return errors;
 }
 
 /** The current step's field errors: the whole form is checked, and its fields kept. */
 function checkStep(step: Step, values: FormValues, locale: Locale): RegistrationState["errors"] {
-  const checked = checkSelfRegistration(values);
+  const checked = checkSelfRegistration(registrationFields(values));
   if (checked.ok) return {};
   const fields = new Set<FieldName>(STEP_FIELDS[step] ?? []);
   const found: Partial<Record<FieldName, FieldError>> = {};
@@ -122,14 +125,14 @@ function checkStep(step: Step, values: FormValues, locale: Locale): Registration
 /** The first step with an error, so the member is sent back to fix it. */
 function firstStepWith(errors: RegistrationState["errors"]): Step {
   const steps = (Object.keys(errors) as ErrorField[])
-    .filter((field): field is FieldName => field !== "code")
+    .filter((field): field is keyof FormValues => field !== "code")
     .map(stepOf);
   return STEPS.find((step) => steps.includes(step)) ?? "review";
 }
 
 async function sendCode(values: FormValues, form: FormData, locale: Locale, at: At) {
   const o = { locale };
-  const checked = checkSelfRegistration(values);
+  const checked = checkSelfRegistration(registrationFields(values));
   if (!checked.ok) {
     const errors = messages(checked.errors, locale);
     return at(firstStepWith(errors), { errors });
@@ -211,7 +214,7 @@ async function verifyAndSubmit(
     return at("review", { notice });
   }
 
-  const checked = checkSelfRegistration(values);
+  const checked = checkSelfRegistration(registrationFields(values));
   if (!checked.ok) {
     const errors = messages(checked.errors, locale);
     return at(firstStepWith(errors), { errors });

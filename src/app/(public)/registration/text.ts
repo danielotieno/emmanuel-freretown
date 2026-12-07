@@ -42,7 +42,6 @@ export function registrationText(locale: Locale) {
     adultLabel: m.reg_adult_label({}, o),
     privacyLabel: m.reg_privacy_label({}, o),
     privacyLink: m.reg_privacy_link({}, o),
-    consentLabel: m.reg_consent_label({}, o),
     consentWhy: m.reg_consent_why({}, o),
     reviewTitle: m.reg_review_title({}, o),
     reviewHint: m.reg_review_hint({}, o),

@@ -548,20 +548,13 @@ function Desk({ text, officerId, hbcs, departments, turnstileSiteKey, privacyUrl
                   checked={values.privacyAcknowledged}
                   onChange={(privacyAcknowledged) => set({ privacyAcknowledged })}
                   label={text.privacyLabel}
+                  hint={text.consentHint}
                   error={errors.privacyAcknowledged}
                   extra={
                     <a href={privacyUrl} target="_blank" rel="noopener">
                       {text.privacyLink}
                     </a>
                   }
-                />
-                <Tick
-                  name="transferConsent"
-                  checked={values.transferConsent}
-                  onChange={(transferConsent) => set({ transferConsent })}
-                  label={text.consentLabel}
-                  hint={text.consentHint}
-                  error={errors.transferConsent}
                 />
               </div>
               {/* Every SMS the desk sends passes Turnstile (rule 8): the code, or the confirmation

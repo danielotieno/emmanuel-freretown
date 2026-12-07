@@ -35,8 +35,11 @@ export interface DeskValues {
   phone: string;
   readBackConfirmed: boolean;
   adultDeclared: boolean;
+  /**
+   * One tick: the member agrees, verbally, to the privacy notice and to storage outside Kenya
+   * (D82). It is sent to the module as both `privacyAcknowledged` and `transferConsent` (BR-15).
+   */
   privacyAcknowledged: boolean;
-  transferConsent: boolean;
 }
 
 export type DeskField = keyof DeskValues;
@@ -48,7 +51,7 @@ export const DESK_STEP_FIELDS: Partial<Record<DeskStep, DeskField[]>> = {
   member: ["fullName", "isNewMember", "fwoNumber", "hbcId", "hbcUnknown", "departmentIds"],
   // The SMS language is asked with each member's phone, so it never carries over unseen.
   phone: ["phoneMode", "phone", "language"],
-  confirm: ["readBackConfirmed", "adultDeclared", "privacyAcknowledged", "transferConsent"],
+  confirm: ["readBackConfirmed", "adultDeclared", "privacyAcknowledged"],
 };
 
 export function deskStepOf(field: DeskField): DeskStep {
@@ -73,7 +76,6 @@ export function emptyDeskValues(event?: { eventLabel: string; language: "en" | "
     readBackConfirmed: false,
     adultDeclared: false,
     privacyAcknowledged: false,
-    transferConsent: false,
   } satisfies DeskValues;
 }
 
@@ -104,6 +106,18 @@ function ticked(input: Record<string, unknown>, name: string): boolean {
   return input[name] === true;
 }
 
+/** The officer's form, as the registration module checks it. */
+export function deskFields(values: DeskValues) {
+  return {
+    ...values,
+    // One tick agrees to the privacy notice and to storage outside Kenya (D82, BR-15).
+    transferConsent: values.privacyAcknowledged,
+    noPersonalPhone: values.phoneMode === "none",
+    verification:
+      values.phoneMode === "otp" ? "PHONE_OTP" : values.phoneMode === "" ? "" : "IN_PERSON",
+  };
+}
+
 /** Reads the values a client sent, keeping only well-typed, bounded ones. */
 export function readDeskValues(input: unknown): DeskValues {
   const o = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
@@ -128,7 +142,6 @@ export function readDeskValues(input: unknown): DeskValues {
     readBackConfirmed: ticked(o, "readBackConfirmed"),
     adultDeclared: ticked(o, "adultDeclared"),
     privacyAcknowledged: ticked(o, "privacyAcknowledged"),
-    transferConsent: ticked(o, "transferConsent"),
   };
 }
 

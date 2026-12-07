@@ -30,8 +30,11 @@ export interface FormValues {
   hbcUnknown: boolean;
   departmentIds: string[];
   adultDeclared: boolean;
+  /**
+   * One tick agrees to the privacy notice and to storage outside Kenya (D82): it is sent to the
+   * module as both `privacyAcknowledged` and `transferConsent` (BR-15).
+   */
   privacyAcknowledged: boolean;
-  transferConsent: boolean;
 }
 
 export type ErrorField = keyof FormValues | "code";
@@ -43,7 +46,7 @@ export const STEP_FIELDS: Partial<Record<Step, (keyof FormValues)[]>> = {
   hbc: ["hbcId", "hbcUnknown"],
   departments: ["departmentIds"],
   phone: ["phone"],
-  declarations: ["adultDeclared", "privacyAcknowledged", "transferConsent"],
+  declarations: ["adultDeclared", "privacyAcknowledged"],
 };
 
 /** The step that asks for a field. */
@@ -81,11 +84,16 @@ export const EMPTY_VALUES: FormValues = {
   departmentIds: [],
   adultDeclared: false,
   privacyAcknowledged: false,
-  transferConsent: false,
 };
 
 export function isStep(value: unknown): value is Step {
   return typeof value === "string" && (STEPS as readonly string[]).includes(value);
+}
+
+/** The form, as the registration module checks it. */
+export function registrationFields(values: FormValues) {
+  // One tick agrees to the privacy notice and to storage outside Kenya (D82, BR-15).
+  return { ...values, transferConsent: values.privacyAcknowledged };
 }
 
 /** Reads every field from a post: the current step's inputs and earlier steps' hidden fields. */
@@ -108,6 +116,5 @@ export function readValues(form: FormData): FormValues {
       .slice(0, 20),
     adultDeclared: ticked("adultDeclared"),
     privacyAcknowledged: ticked("privacyAcknowledged"),
-    transferConsent: ticked("transferConsent"),
   };
 }

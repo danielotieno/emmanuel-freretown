@@ -323,12 +323,6 @@ function StepForm(props: {
                 </a>
               }
             />
-            <Tick
-              name="transferConsent"
-              checked={values.transferConsent}
-              label={text.consentLabel}
-              error={errors.transferConsent}
-            />
             <WhyWeAsk title={text.whyWeAsk}>{text.consentWhy}</WhyWeAsk>
           </fieldset>
         )}

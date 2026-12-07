@@ -228,7 +228,6 @@ export async function confirmAll(page: Page) {
   await page.getByRole("checkbox", { name: en.desk_read_back_label }).check();
   await page.getByRole("checkbox", { name: en.desk_adult_label }).check();
   await page.getByRole("checkbox", { name: en.desk_privacy_label }).check();
-  await page.getByRole("checkbox", { name: en.desk_consent_label }).check();
 }
 
 export async function expectNoAxeViolations(page: Page) {

@@ -51,6 +51,9 @@ const APPROVED_NOTICES: Record<string, string> = {
   // (D73, #232); committee members check people in (D72). Approved by the Vicar, via the
   // technical lead, 5 Dec 2026 (D39, #139).
   "2026-12-05": "a7b6b41fb4da0c35b263353c4cf56b4200cf2639c82cf6825c305e39e39c384a",
+  // One box agrees to the notice and to storage outside Kenya (D82); wording only, approved via
+  // the technical lead, 7 Dec 2026.
+  "2026-12-07": "bac0699b411ff9b28ae11e8c5b0d88635f858e3350967cd1d5aba84eceb40026",
 };
 
 describe("privacy notice version (BR-15, D35)", () => {
