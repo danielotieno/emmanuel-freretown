@@ -299,6 +299,7 @@ describe("creating a re-run (E3, D77)", () => {
       });
       expect(rerun.positions).toHaveLength(1);
       expect(position.title).toBe("Chairperson");
+      // Entered together, so listed by name, the same on every read (#260).
       expect(position.candidates.map((c) => [c.memberId, c.status])).toEqual([
         [t.memberIds.a, "ACCEPTED"],
         [t.memberIds.b, "ACCEPTED"],
